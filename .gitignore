@@ -1,0 +1,29 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+build/
+.turbo/
+*.tsbuildinfo
+
+# Legacy Discuz snapshots & local mounted assets (NEVER commit live forum secrets!)
+discuz/
+html/
+legacy/
+data/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Tests & coverage
+coverage/
+playwright-report/
+test-results/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*
+pnpm-debug.log*

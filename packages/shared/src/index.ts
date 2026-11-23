@@ -1,0 +1,65 @@
+import { z } from 'zod';
+
+export const RenderModeSchema = z.enum(['all-native', 'all-classic', 'hybrid']);
+export type RenderMode = z.infer<typeof RenderModeSchema>;
+
+export const UserRenderModePreferenceSchema = z.enum([
+  'site-default',
+  'all-native',
+  'all-classic',
+  'hybrid',
+]);
+export type UserRenderModePreference = z.infer<typeof UserRenderModePreferenceSchema>;
+
+export const ThemeEngineSchema = z.enum(['discuz-php', 'native-ts']);
+export type ThemeEngine = z.infer<typeof ThemeEngineSchema>;
+
+export const ThemeStatusSchema = z.enum(['staged', 'active', 'disabled']);
+export type ThemeStatus = z.infer<typeof ThemeStatusSchema>;
+
+export const PluginLifecycleStateSchema = z.enum([
+  'installed',
+  'staged',
+  'active',
+  'disabled',
+  'failed',
+  'rolled_back',
+]);
+export type PluginLifecycleState = z.infer<typeof PluginLifecycleStateSchema>;
+
+export const UserStatusSchema = z.enum(['active', 'pending', 'suspended', 'banned', 'deleted']);
+export type UserStatus = z.infer<typeof UserStatusSchema>;
+
+export const EnvConfigSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  HOST: z.string().default('0.0.0.0'),
+  RENDER_MODE: RenderModeSchema.default('hybrid'),
+  DB_HOST: z.string().default('127.0.0.1'),
+  DB_PORT: z.coerce.number().int().default(3306),
+  DB_NAME: z.string().default('moiradi'),
+  DB_USER: z.string().default('moiradi'),
+  DB_PASSWORD: z.string().default(''),
+  LEGACY_TABLE_PREFIX: z
+    .string()
+    .regex(/^[a-zA-Z0-9_]+$/, 'Invalid SQL table prefix')
+    .default('pre_'),
+  REDIS_URL: z.string().default('redis://127.0.0.1:6379'),
+});
+export type EnvConfig = z.infer<typeof EnvConfigSchema>;
+
+export class MoiradiError extends Error {
+  public readonly code: string;
+  public readonly statusCode: number;
+  public readonly details?: Record<string, unknown>;
+
+  constructor(code: string, message: string, statusCode = 500, details?: Record<string, unknown>) {
+    super(message);
+    this.name = 'MoiradiError';
+    this.code = code;
+    this.statusCode = statusCode;
+    if (details !== undefined) {
+      this.details = details;
+    }
+  }
+}

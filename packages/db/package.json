@@ -1,0 +1,22 @@
+{
+  "name": "@moiradi/db",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "clean": "rm -rf dist *.tsbuildinfo"
+  },
+  "dependencies": {
+    "@moiradi/shared": "workspace:*",
+    "drizzle-orm": "^0.44.0",
+    "mysql2": "^3.14.1"
+  }
+}

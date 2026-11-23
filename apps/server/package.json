@@ -1,0 +1,23 @@
+{
+  "name": "@moiradi/server",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "clean": "rm -rf dist *.tsbuildinfo"
+  },
+  "dependencies": {
+    "@moiradi/db": "workspace:*",
+    "@moiradi/kernel": "workspace:*",
+    "@moiradi/plugin-php-compat": "workspace:*",
+    "@moiradi/shared": "workspace:*",
+    "fastify": "^5.3.3"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.4"
+  }
+}
