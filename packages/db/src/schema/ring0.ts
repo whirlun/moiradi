@@ -192,3 +192,80 @@ export const mrCheckpoints = mysqlTable('mr_checkpoints', {
   snapshotJson: json('snapshot_json').$type<Record<string, unknown>>().notNull(),
   createdAt: datetime('created_at').notNull(),
 });
+
+export const mrVerificationTokens = mysqlTable(
+  'mr_verification_tokens',
+  {
+    id: int('id', { unsigned: true }).autoincrement().primaryKey(),
+    userId: int('user_id', { unsigned: true }).references(() => mrUsers.id, {
+      onDelete: 'cascade',
+    }),
+    type: mysqlEnum('type', [
+      'email_verify',
+      'password_reset',
+      'magic_login',
+      'email_change',
+      'invite',
+    ]).notNull(),
+    identifier: varchar('identifier', { length: 255 }).notNull(),
+    tokenHash: varchar('token_hash', { length: 128 }).notNull(),
+    expiresAt: datetime('expires_at').notNull(),
+    consumedAt: datetime('consumed_at'),
+    createdAt: datetime('created_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('uq_mr_verif_token_hash').on(t.tokenHash),
+    index('idx_mr_verif_identifier').on(t.type, t.identifier),
+  ],
+);
+
+export const mrUserGroups = mysqlTable('mr_user_groups', {
+  id: int('id', { unsigned: true }).autoincrement().primaryKey(),
+  type: mysqlEnum('type', ['system', 'special', 'member']).notNull().default('member'),
+  adminRole: tinyint('admin_role', { unsigned: true }).notNull().default(0),
+  title: varchar('title', { length: 128 }).notNull(),
+  color: varchar('color', { length: 32 }).notNull().default(''),
+  icon: varchar('icon', { length: 255 }).notNull().default(''),
+  stars: tinyint('stars', { unsigned: true }).notNull().default(0),
+  creditLower: int('credit_lower').notNull().default(0),
+  creditHigher: int('credit_higher').notNull().default(0),
+  readAccess: int('read_access', { unsigned: true }).notNull().default(10),
+  permissions: json('permissions').$type<Record<string, boolean | number>>().notNull().default({}),
+});
+
+export const mrSettings = mysqlTable('mr_settings', {
+  key: varchar('key', { length: 128 }).primaryKey(),
+  valueJson: json('value_json').$type<unknown>().notNull(),
+  updatedAt: datetime('updated_at').notNull(),
+});
+
+export const mrPluginKv = mysqlTable(
+  'mr_plugin_kv',
+  {
+    pluginId: varchar('plugin_id', { length: 128 }).notNull(),
+    key: varchar('key', { length: 191 }).notNull(),
+    valueJson: json('value_json').$type<unknown>().notNull(),
+    expiresAt: datetime('expires_at'),
+    updatedAt: datetime('updated_at').notNull(),
+  },
+  (t) => [uniqueIndex('uq_mr_plugin_kv').on(t.pluginId, t.key)],
+);
+
+export const mrAuditLog = mysqlTable(
+  'mr_audit_log',
+  {
+    id: int('id', { unsigned: true }).autoincrement().primaryKey(),
+    actorUserId: int('actor_user_id', { unsigned: true }),
+    action: varchar('action', { length: 128 }).notNull(),
+    targetType: varchar('target_type', { length: 64 }).notNull(),
+    targetId: varchar('target_id', { length: 128 }).notNull(),
+    ip: varchar('ip', { length: 45 }).notNull().default(''),
+    metadataJson: json('metadata_json').$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: datetime('created_at').notNull(),
+  },
+  (t) => [
+    index('idx_mr_audit_actor').on(t.actorUserId),
+    index('idx_mr_audit_target').on(t.targetType, t.targetId),
+    index('idx_mr_audit_created').on(t.createdAt),
+  ],
+);
