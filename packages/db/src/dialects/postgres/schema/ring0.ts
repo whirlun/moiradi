@@ -42,6 +42,7 @@ export const pgMrUserCredentials = pgTable('mr_user_credentials', {
   passwordHash: varchar('password_hash', { length: 255 }),
   legacyUcHash: varchar('legacy_uc_hash', { length: 255 }),
   legacyUcSalt: varchar('legacy_uc_salt', { length: 32 }),
+  legacyUcSecques: varchar('legacy_uc_secques', { length: 16 }),
   passwordUpdatedAt: timestamp('password_updated_at', { withTimezone: true }).notNull(),
 });
 

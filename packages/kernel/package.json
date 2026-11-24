@@ -17,6 +17,7 @@
   "dependencies": {
     "@moiradi/plugin-sdk": "workspace:*",
     "@moiradi/shared": "workspace:*",
-    "@moiradi/theme-sdk": "workspace:*"
+    "@moiradi/theme-sdk": "workspace:*",
+    "bcryptjs": "^3.0.2"
   }
 }

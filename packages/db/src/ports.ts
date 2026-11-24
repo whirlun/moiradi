@@ -1,4 +1,5 @@
-import type { PluginLifecycleState, UserStatus } from '@moiradi/shared';
+import type { AuthPolicyRecord, PluginLifecycleState, UserStatus } from '@moiradi/shared';
+export type { AuthPolicyRecord };
 
 export interface UserRecord {
   readonly id: number;
@@ -29,20 +30,6 @@ export interface RoleAssignmentRecord {
   readonly scopeId: string | null;
   readonly isPrimary: boolean;
   readonly expiresAt: Date | null;
-}
-
-export interface AuthPolicyRecord {
-  readonly id: number;
-  readonly name: string;
-  readonly effect: 'allow' | 'deny';
-  readonly subjectType: 'role' | 'user' | 'everyone';
-  readonly subjectId: string | null;
-  readonly action: string;
-  readonly resourceType: string;
-  readonly resourceId: string | null;
-  readonly conditionsJson: Record<string, unknown>;
-  readonly priority: number;
-  readonly isEnabled: boolean;
 }
 
 export interface CurrencyRecord {

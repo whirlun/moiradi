@@ -33,6 +33,26 @@ export type PluginLifecycleState = z.infer<typeof PluginLifecycleStateSchema>;
 export const UserStatusSchema = z.enum(['active', 'pending', 'suspended', 'banned', 'deleted']);
 export type UserStatus = z.infer<typeof UserStatusSchema>;
 
+export const PolicyEffectSchema = z.enum(['allow', 'deny']);
+export type PolicyEffect = z.infer<typeof PolicyEffectSchema>;
+
+export const PolicySubjectTypeSchema = z.enum(['role', 'user', 'everyone']);
+export type PolicySubjectType = z.infer<typeof PolicySubjectTypeSchema>;
+
+export interface AuthPolicyRecord {
+  readonly id: number;
+  readonly name: string;
+  readonly effect: PolicyEffect;
+  readonly subjectType: PolicySubjectType;
+  readonly subjectId: string | null;
+  readonly action: string;
+  readonly resourceType: string;
+  readonly resourceId: string | null;
+  readonly conditionsJson: Record<string, unknown>;
+  readonly priority: number;
+  readonly isEnabled: boolean;
+}
+
 export const EnvConfigSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
