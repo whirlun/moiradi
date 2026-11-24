@@ -10,22 +10,17 @@ declare(strict_types=1);
  *   2. invoke-hooks
  *   3. run-plugin
  *   4. lifecycle-cron
- *
- * Runtime Invariant — Archive/Split Features Disabled:
- *   All legacy member/thread/post split tables are unified into mr_* during import.
- *   The Discuz Compat Shim forces:
- *     $_G['setting']['membersplit'] = 0;
- *     $_G['setting']['threadtableids'] = [0];
- *     $_G['setting']['posttableids'] = [0];
- *   so legacy PHP code never queries *_archive, forum_thread_{N}, or forum_post_{N}.
  */
 
 require_once __DIR__ . '/lib/BridgeAuth.php';
+require_once __DIR__ . '/lib/SideEffectCollector.php';
+require_once __DIR__ . '/shim/DiscuzShim.php';
 
 header('Content-Type: application/json; charset=utf-8');
 
 $secret = getenv('PHP_BRIDGE_SECRET') ?: '';
 $rawBody = file_get_contents('php://input') ?: '';
+$collector = new SideEffectCollector();
 
 $auth = BridgeAuth::verify($_SERVER, $rawBody, $secret);
 if (!$auth['valid']) {
@@ -36,11 +31,7 @@ if (!$auth['valid']) {
         'status' => $status,
         'contentType' => 'application/json; charset=utf-8',
         'headers' => new stdClass(),
-        'sideEffects' => [
-            'invalidateCaches' => [],
-            'events' => [],
-            'setCookies' => [],
-        ],
+        'sideEffects' => $collector->toArray(),
         'error' => [
             'code' => $auth['code'] ?? 'FORBIDDEN',
             'message' => $auth['message'] ?? 'Forbidden.',
@@ -49,15 +40,23 @@ if (!$auth['valid']) {
     exit;
 }
 
-echo json_encode([
-    'ok' => true,
-    'status' => 200,
-    'contentType' => 'application/json; charset=utf-8',
-    'headers' => new stdClass(),
-    'body' => json_encode(['mode' => $auth['mode'], 'ready' => true]),
-    'sideEffects' => [
-        'invalidateCaches' => [],
-        'events' => [],
-        'setCookies' => [],
-    ],
-]);
+$decoded = json_decode($rawBody, true);
+if (!is_array($decoded)) {
+    http_response_code(400);
+    echo json_encode([
+        'ok' => false,
+        'status' => 400,
+        'contentType' => 'application/json; charset=utf-8',
+        'headers' => new stdClass(),
+        'sideEffects' => $collector->toArray(),
+        'error' => [
+            'code' => 'INVALID_ENVELOPE_JSON',
+            'message' => 'Bridge request body must be a JSON object.',
+        ],
+    ]);
+    exit;
+}
+
+$response = DiscuzShim::dispatch((string) $auth['mode'], $decoded, $collector);
+http_response_code((int) ($response['status'] ?? 200));
+echo json_encode($response);
