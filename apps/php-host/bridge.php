@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- * Moiradi PHP Compatibility Host — Internal RPC Bridge Entry Point (Phase 0 Skeleton)
+ * Moiradi PHP Compatibility Host — Internal RPC Bridge Entry Point
  *
  * Accepts HMAC-SHA256 authenticated requests from @moiradi/plugin-php-compat over
  * a private Unix domain socket in four modes:
@@ -20,29 +20,44 @@ declare(strict_types=1);
  *   so legacy PHP code never queries *_archive, forum_thread_{N}, or forum_post_{N}.
  */
 
+require_once __DIR__ . '/lib/BridgeAuth.php';
+
 header('Content-Type: application/json; charset=utf-8');
 
 $secret = getenv('PHP_BRIDGE_SECRET') ?: '';
-$signature = $_SERVER['HTTP_X_MOIRADI_SIGNATURE'] ?? '';
-$timestamp = $_SERVER['HTTP_X_MOIRADI_TIMESTAMP'] ?? '';
-$mode = $_SERVER['HTTP_X_MOIRADI_MODE'] ?? '';
 $rawBody = file_get_contents('php://input') ?: '';
 
-if ($secret === '' || $signature === '' || $timestamp === '') {
-    http_response_code(401);
-    echo json_encode(['error' => 'UNAUTHORIZED', 'message' => 'Missing bridge authentication headers.']);
-    exit;
-}
-
-$expected = hash_hmac('sha256', $timestamp . '.' . $rawBody, $secret);
-if (!hash_equals($expected, $signature)) {
-    http_response_code(403);
-    echo json_encode(['error' => 'FORBIDDEN', 'message' => 'Invalid bridge signature.']);
+$auth = BridgeAuth::verify($_SERVER, $rawBody, $secret);
+if (!$auth['valid']) {
+    $status = $auth['status'] ?? 403;
+    http_response_code($status);
+    echo json_encode([
+        'ok' => false,
+        'status' => $status,
+        'contentType' => 'application/json; charset=utf-8',
+        'headers' => new stdClass(),
+        'sideEffects' => [
+            'invalidateCaches' => [],
+            'events' => [],
+            'setCookies' => [],
+        ],
+        'error' => [
+            'code' => $auth['code'] ?? 'FORBIDDEN',
+            'message' => $auth['message'] ?? 'Forbidden.',
+        ],
+    ]);
     exit;
 }
 
 echo json_encode([
     'ok' => true,
-    'mode' => $mode,
-    'phase' => 'phase-0-skeleton',
+    'status' => 200,
+    'contentType' => 'application/json; charset=utf-8',
+    'headers' => new stdClass(),
+    'body' => json_encode(['mode' => $auth['mode'], 'ready' => true]),
+    'sideEffects' => [
+        'invalidateCaches' => [],
+        'events' => [],
+        'setCookies' => [],
+    ],
 ]);
