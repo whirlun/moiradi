@@ -1,5 +1,8 @@
 import { z } from 'zod';
 
+export const DbDialectSchema = z.enum(['mysql', 'postgres']);
+export type DbDialect = z.infer<typeof DbDialectSchema>;
+
 export const RenderModeSchema = z.enum(['all-native', 'all-classic', 'hybrid']);
 export type RenderMode = z.infer<typeof RenderModeSchema>;
 
@@ -35,6 +38,7 @@ export const EnvConfigSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   HOST: z.string().default('0.0.0.0'),
   RENDER_MODE: RenderModeSchema.default('hybrid'),
+  DB_DIALECT: DbDialectSchema.default('mysql'),
   DB_HOST: z.string().default('127.0.0.1'),
   DB_PORT: z.coerce.number().int().default(3306),
   DB_NAME: z.string().default('moiradi'),

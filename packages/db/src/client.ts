@@ -1,61 +1,36 @@
-import { type MySql2Database, drizzle } from 'drizzle-orm/mysql2';
-import mysql, { type Pool } from 'mysql2/promise';
-import * as dmSchema from './schema/dm.js';
-import * as forumSchema from './schema/forum.js';
-import * as ring0Schema from './schema/ring0.js';
+import type { DbDialect } from '@moiradi/shared';
+import {
+  type MysqlConnectionConfig,
+  type MysqlDbHandle,
+  createMysqlDb,
+} from './dialects/mysql/client.js';
+import {
+  type PostgresConnectionConfig,
+  type PostgresDbHandle,
+  createPostgresDb,
+} from './dialects/postgres/client.js';
 
-export const moiradiSchema = {
-  ...ring0Schema,
-  ...forumSchema,
-  ...dmSchema,
-};
+export type DbConnectionConfig = MysqlConnectionConfig | PostgresConnectionConfig;
+export type DbHandle = MysqlDbHandle | PostgresDbHandle;
 
-export type MoiradiSchema = typeof moiradiSchema;
-export type MoiradiDb = MySql2Database<MoiradiSchema>;
-
-export interface DbConnectionConfig {
-  readonly host: string;
-  readonly port: number;
-  readonly database: string;
-  readonly user: string;
-  readonly password: string;
-  readonly connectionLimit?: number;
-}
-
-export interface DbHandle {
-  readonly db: MoiradiDb;
-  readonly pool: Pool;
-  close(): Promise<void>;
-}
-
+export function createDb(config: MysqlConnectionConfig): MysqlDbHandle;
+export function createDb(config: PostgresConnectionConfig): PostgresDbHandle;
+export function createDb(config: DbConnectionConfig): DbHandle;
 export function createDb(config: DbConnectionConfig): DbHandle {
-  const pool = mysql.createPool({
-    host: config.host,
-    port: config.port,
-    database: config.database,
-    user: config.user,
-    password: config.password,
-    connectionLimit: config.connectionLimit ?? 10,
-    charset: 'utf8mb4',
-    supportBigNumbers: true,
-  });
-
-  const db = drizzle(pool, { schema: moiradiSchema, mode: 'default' });
-
-  return {
-    db,
-    pool,
-    async close() {
-      await pool.end();
-    },
-  };
+  switch (config.dialect) {
+    case 'mysql':
+      return createMysqlDb(config);
+    case 'postgres':
+      return createPostgresDb(config);
+  }
 }
 
-export type MoiradiTransaction = Parameters<Parameters<MoiradiDb['transaction']>[0]>[0];
-
-export async function withTransaction<TResult>(
-  db: MoiradiDb,
-  fn: (tx: MoiradiTransaction) => Promise<TResult>,
-): Promise<TResult> {
-  return db.transaction(fn);
+export function isMysqlHandle(handle: DbHandle): handle is MysqlDbHandle {
+  return handle.dialect === 'mysql';
 }
+
+export function isPostgresHandle(handle: DbHandle): handle is PostgresDbHandle {
+  return handle.dialect === 'postgres';
+}
+
+export type { DbDialect };

@@ -144,7 +144,7 @@ flowchart TD
 | **Language & Runtime** | **TypeScript 5.x** on **Node.js 22 LTS** | Strict static typing, native ESM, high performance, mature ecosystem. |
 | **Monorepo & Build** | **pnpm** workspaces + **Turborepo** | Fast incremental builds, strict package boundaries, shared configs. |
 | **HTTP / API Server** | **Fastify 5** (or **Hono** on Node) | Low overhead, typed schemas (Zod), native streaming, dynamic route registration for microkernel plugins. |
-| **Database & ORM** | **MySQL 8.0 / MariaDB 10.11+** + **Drizzle ORM** | Moiradi owns only clean `mr_*` base tables with zero-overhead typed SQL; MySQL `ALGORITHM=MERGE` `VIEW`s project `pre_*` on the fly for `@moiradi/plugin-php-compat` in the same single database. |
+| **Database & ORM** | **MySQL 8.0 / MariaDB 10.11+** or **PostgreSQL 16+** via **Drizzle ORM** (`dialects/mysql`, `dialects/postgres`) | Multi-DB dialect isolation behind repository ports; pure `mr_*` base tables on both MySQL & Postgres. (`@moiradi/plugin-php-compat` requires `mysql` for legacy PHP `mysqli` + `pre_*` SQL views and fails fast on non-MySQL dialects.) |
 | **Validation & Contracts** | **Zod** | Single source of truth (DRY): runtime validation, TypeScript types, OpenAPI docs, and auto-generated AdminCP plugin setting forms. |
 | **Cache & Job Queue** | **Redis 7+** + **BullMQ** | Reliable scheduled crons, shared sessions/syscache, and multi-instance kernel/theme reload Pub/Sub. |
 | **Native UI & SSR** | **React 19** + **Vite SSR** + **Tailwind CSS v4** (CSS var tokens) | Fast SSR for SEO, interactive SPA UX, browser `<script type="importmap">` for zero-duplication React theme packs. |

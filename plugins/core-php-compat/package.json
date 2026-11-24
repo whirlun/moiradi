@@ -18,5 +18,8 @@
     "@moiradi/db": "workspace:*",
     "@moiradi/plugin-sdk": "workspace:*",
     "@moiradi/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@moiradi/kernel": "workspace:*"
   }
 }

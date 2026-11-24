@@ -1,5 +1,11 @@
 export * from './client.js';
-export * from './compat-views.js';
-export * from './schema/dm.js';
-export * from './schema/forum.js';
-export * from './schema/ring0.js';
+export * from './ports.js';
+export * from './dialects/mysql/compat-views.js';
+export * from './dialects/mysql/client.js';
+export * from './dialects/postgres/client.js';
+export * as mysqlSchema from './dialects/mysql/schema/ring0.js';
+export * as mysqlForumSchema from './dialects/mysql/schema/forum.js';
+export * as mysqlDmSchema from './dialects/mysql/schema/dm.js';
+export * as postgresSchema from './dialects/postgres/schema/ring0.js';
+export * as postgresForumSchema from './dialects/postgres/schema/forum.js';
+export * as postgresDmSchema from './dialects/postgres/schema/dm.js';

@@ -6,7 +6,12 @@ import Fastify from 'fastify';
 export async function createServer() {
   const env = EnvConfigSchema.parse(process.env);
   const kernel = new MoiradiKernel();
-  kernel.registerPlugin(phpCompatPlugin);
+  if (env.DB_DIALECT === 'mysql') {
+    kernel.registerPlugin(phpCompatPlugin, {
+      dbDialect: env.DB_DIALECT,
+      legacyTablePrefix: env.LEGACY_TABLE_PREFIX,
+    });
+  }
   await kernel.start();
 
   const app = Fastify({ logger: true });
