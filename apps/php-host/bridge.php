@@ -10,6 +10,14 @@ declare(strict_types=1);
  *   2. invoke-hooks
  *   3. run-plugin
  *   4. lifecycle-cron
+ *
+ * Runtime Invariant — Archive/Split Features Disabled:
+ *   All legacy member/thread/post split tables are unified into mr_* during import.
+ *   The Discuz Compat Shim forces:
+ *     $_G['setting']['membersplit'] = 0;
+ *     $_G['setting']['threadtableids'] = [0];
+ *     $_G['setting']['posttableids'] = [0];
+ *   so legacy PHP code never queries *_archive, forum_thread_{N}, or forum_post_{N}.
  */
 
 header('Content-Type: application/json; charset=utf-8');

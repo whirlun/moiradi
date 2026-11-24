@@ -49,6 +49,15 @@ importers:
         specifier: ^4.19.4
         version: 4.23.15
 
+  packages/cli:
+    dependencies:
+      '@moiradi/db':
+        specifier: workspace:*
+        version: link:../db
+      '@moiradi/shared':
+        specifier: workspace:*
+        version: link:../shared
+
   packages/db:
     dependencies:
       '@moiradi/shared':
