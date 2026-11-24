@@ -101,8 +101,21 @@ export const EnvConfigSchema = z.object({
     .regex(/^[a-zA-Z0-9_]+$/, 'Invalid SQL table prefix')
     .default('pre_'),
   REDIS_URL: z.string().default('redis://127.0.0.1:6379'),
+  SESSION_SECRET: z.string().min(1).default('dev-insecure-session-secret'),
 });
 export type EnvConfig = z.infer<typeof EnvConfigSchema>;
+
+export const LoginBodySchema = z.object({
+  identifier: z.string().min(1),
+  password: z.string().min(1),
+  secques: z
+    .object({
+      questionId: z.number().int().positive(),
+      answer: z.string().min(1),
+    })
+    .optional(),
+});
+export type LoginBody = z.infer<typeof LoginBodySchema>;
 
 export class MoiradiError extends Error {
   public readonly code: string;

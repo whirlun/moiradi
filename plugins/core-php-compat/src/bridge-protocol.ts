@@ -103,6 +103,21 @@ export type SignedBridgeHeaders = {
   readonly [BRIDGE_HEADER_MODE]: BridgeMode;
 };
 
+export const DISCUZ_GUEST_GROUP_ID = 7;
+
+/** Derives Discuz! legacy `adminid` (0..3) strictly inside @moiradi/plugin-php-compat. */
+export function deriveLegacyAdminId(roleSlugs: readonly string[]): 0 | 1 | 2 | 3 {
+  if (roleSlugs.includes('admin')) return 1;
+  if (roleSlugs.includes('super_moderator')) return 2;
+  if (roleSlugs.includes('moderator')) return 3;
+  return 0;
+}
+
+/** Derives Discuz! legacy 8-char (32-bit) FORMHASH from the first 32 bits of Moiradi's 128-bit CSRF token. */
+export function deriveLegacyFormhash(csrfToken: string): string {
+  return csrfToken.slice(0, 8);
+}
+
 export function computeBridgeHmac(
   timestampSec: string,
   mode: BridgeMode,

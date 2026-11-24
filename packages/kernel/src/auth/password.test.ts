@@ -168,8 +168,13 @@ describe('PasswordService & Legacy Upgrade Flow', () => {
       legacyUcSecques: secques,
     };
 
-    const persist = vi.fn(async (next: StoredCredential) => {
-      stored = next;
+    const persist = vi.fn(async (passwordHash: string) => {
+      stored = {
+        passwordHash,
+        legacyUcHash: null,
+        legacyUcSalt: null,
+        legacyUcSecques: null,
+      };
     });
 
     // Attempt 1a: missing security question -> rejected without persisting

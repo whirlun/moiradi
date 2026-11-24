@@ -1,3 +1,4 @@
+export * from './auth-store.js';
 export * from './client.js';
 export * from './ports.js';
 export * from './dialects/mysql/compat-views.js';

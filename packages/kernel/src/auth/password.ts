@@ -16,13 +16,6 @@ export interface StoredCredential {
   readonly legacyUcSecques?: string | null;
 }
 
-export interface UpgradedCredentialPayload {
-  readonly passwordHash: string;
-  readonly legacyUcHash: null;
-  readonly legacyUcSalt: null;
-  readonly legacyUcSecques: null;
-}
-
 export interface LegacySecquesInput {
   readonly questionId: number;
   readonly answer: string;
@@ -226,7 +219,7 @@ export async function verifyPassword(
 export async function authenticateAndUpgradeCredential(
   plaintext: string,
   credential: StoredCredential,
-  persistUpgrade: (next: UpgradedCredentialPayload) => Promise<void>,
+  persistUpgrade: (passwordHash: string) => Promise<void>,
   secquesInput?: LegacySecquesInput,
 ): Promise<AuthenticateAndUpgradeResult> {
   const verification = await verifyPassword(plaintext, credential, secquesInput);
@@ -241,12 +234,7 @@ export async function authenticateAndUpgradeCredential(
 
   if (verification.needsUpgrade || verification.clearLegacySecques) {
     const nextHash = await hashPassword(plaintext);
-    await persistUpgrade({
-      passwordHash: nextHash,
-      legacyUcHash: null,
-      legacyUcSalt: null,
-      legacyUcSecques: null,
-    });
+    await persistUpgrade(nextHash);
     return {
       authenticated: true,
       upgraded: true,

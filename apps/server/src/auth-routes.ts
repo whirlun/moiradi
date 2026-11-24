@@ -1,0 +1,118 @@
+import type { AuthService, RequestAuthContext } from '@moiradi/kernel';
+import { LoginBodySchema } from '@moiradi/shared';
+import type { FastifyInstance } from 'fastify';
+
+export const SESSION_COOKIE_NAME = 'mr_session';
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    auth: RequestAuthContext;
+  }
+}
+
+export function parseCookieHeader(header: string | undefined): Readonly<Record<string, string>> {
+  if (!header) {
+    return {};
+  }
+  const map = new Map<string, string>();
+  for (const part of header.split(';')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = part.slice(0, eqIdx).trim();
+    const val = part.slice(eqIdx + 1).trim();
+    if (key) {
+      map.set(key, decodeURIComponent(val));
+    }
+  }
+  return Object.fromEntries(map.entries());
+}
+
+export function serializeSessionCookie(
+  token: string,
+  options: { readonly maxAgeSec: number; readonly secure: boolean },
+): string {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${options.maxAgeSec}`,
+  ];
+  if (options.secure) {
+    parts.push('Secure');
+  }
+  return parts.join('; ');
+}
+
+export function registerAuthMiddlewareAndRoutes(
+  app: FastifyInstance,
+  authService: AuthService,
+  options: { readonly isProduction: boolean },
+): void {
+  app.addHook('onRequest', async (request) => {
+    const cookies = parseCookieHeader(request.headers.cookie);
+    const rawToken = Object.hasOwn(cookies, SESSION_COOKIE_NAME)
+      ? cookies[SESSION_COOKIE_NAME]
+      : undefined;
+    request.auth = await authService.resolveSession(rawToken, request.ip);
+  });
+
+  app.get('/api/v1/auth/me', async (request) => ({
+    authenticated: request.auth.userId !== null,
+    auth: request.auth,
+  }));
+
+  app.post('/api/v1/auth/login', async (request, reply) => {
+    const parsed = LoginBodySchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: 'VALIDATION_ERROR',
+        message: 'Invalid login payload.',
+      });
+    }
+
+    const result = await authService.loginWithPassword({
+      identifier: parsed.data.identifier,
+      password: parsed.data.password,
+      ...(parsed.data.secques !== undefined ? { secques: parsed.data.secques } : {}),
+      ip: request.ip,
+      userAgent: request.headers['user-agent'] ?? '',
+    });
+
+    if (!result.ok) {
+      const status =
+        result.code === 'ACCOUNT_INACTIVE' ? 403 : result.code === 'REQUIRES_SECQUES' ? 428 : 401;
+      return reply.code(status).send({
+        error: result.code,
+        requiresSecques: result.requiresSecques,
+      });
+    }
+
+    reply.header(
+      'Set-Cookie',
+      serializeSessionCookie(result.rawToken, {
+        maxAgeSec: 60 * 60 * 24 * 30,
+        secure: options.isProduction,
+      }),
+    );
+
+    return reply.code(200).send({
+      ok: true,
+      upgraded: result.upgraded,
+      user: result.user,
+    });
+  });
+
+  app.post('/api/v1/auth/logout', async (request, reply) => {
+    const cookies = parseCookieHeader(request.headers.cookie);
+    const rawToken = Object.hasOwn(cookies, SESSION_COOKIE_NAME)
+      ? cookies[SESSION_COOKIE_NAME]
+      : undefined;
+    await authService.logout(rawToken);
+    reply.header(
+      'Set-Cookie',
+      serializeSessionCookie('', { maxAgeSec: 0, secure: options.isProduction }),
+    );
+    return reply.code(200).send({ ok: true });
+  });
+}
