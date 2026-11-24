@@ -1,5 +1,6 @@
 import { type MySql2Database, drizzle } from 'drizzle-orm/mysql2';
 import mysql, { type Pool } from 'mysql2/promise';
+import * as creditsSchema from './schema/credits.js';
 import * as dmSchema from './schema/dm.js';
 import * as forumSchema from './schema/forum.js';
 import * as ring0Schema from './schema/ring0.js';
@@ -7,6 +8,7 @@ import * as ring0Schema from './schema/ring0.js';
 export const mysqlMoiradiSchema = {
   ...ring0Schema,
   ...forumSchema,
+  ...creditsSchema,
   ...dmSchema,
 };
 

@@ -202,9 +202,9 @@ moiradi/
 
 To keep Moiradi completely free of legacy Discuz schema debt (no `mediumint(8)`, no 10-table attachment sharding, no serialized PHP arrays in core tables) while still supporting arbitrary raw SQL `JOIN`s from legacy PHP plugins—**without requiring `CREATE DATABASE` privileges on managed/shared hosts**—all objects live in a **single MySQL 8 / MariaDB database** separated strictly by prefix:
 
-1. **`mr_*` Base Tables (Sole Source of Truth — Owned by Kernel & TS Plugins):**
-   - **Ring 0 (Kernel):** `mr_users`, `mr_user_credentials`, `mr_user_oauth_accounts`, `mr_user_passkeys`, `mr_user_mfa`, `mr_user_sessions`, `mr_verification_tokens`, `mr_user_profiles`, `mr_user_preferences`, `mr_user_groups`, `mr_settings`, `mr_themes`, `mr_plugins`, `mr_plugin_kv`, `mr_checkpoints`, `mr_audit_log`.
-   - **Ring 1 Plugins:** `mr_forums`, `mr_forum_permissions`, `mr_threads`, `mr_posts` (single indexed table, no manual post splitting), `mr_attachments` (single indexed table, no 0..9 sharding), `mr_user_stats` (posts/threads/extcredits1..8), `mr_credit_rules`, `mr_credit_logs`, `mr_notifications`, `mr_moderation_queue`, `mr_dm_conversations`, `mr_dm_participants`, `mr_dm_messages`.
+1. **`mr_*` Base Tables (Sole Source of Truth — Owned by Kernel & TS Plugins, Zero Legacy Remnants):**
+   - **Ring 0 (Kernel):** `mr_users`, `mr_user_credentials`, `mr_user_oauth_accounts`, `mr_user_passkeys`, `mr_user_mfa`, `mr_user_sessions`, `mr_verification_tokens`, `mr_user_profiles`, `mr_user_preferences`, **Rule-Based Authorization** (`mr_roles`, `mr_role_assignments`, `mr_auth_policies` — no magic `adminid`/`readperm`/100-column usergroup tables), `mr_settings`, `mr_themes`, `mr_plugins`, `mr_plugin_kv`, `mr_checkpoints`, `mr_audit_log`.
+   - **Ring 1 Plugins:** `mr_forums` (explicit `visibility`, `is_category`), `mr_threads` (explicit `status`, `pin_scope`, no negative `displayorder`, no denormalized `authorName` or baked-in `price`), `mr_posts` (explicit `status`, no `invisible` magic numbers), `mr_attachments` (polymorphic media table, no 0..9 sharding), `mr_user_stats` (pure activity counters), **Optional Normalized Currencies** (`mr_currencies`, `mr_user_balances`, `mr_credit_ledger` — admins can disable credits completely or define arbitrary currencies instead of hardcoded `extcredits1..8`), `mr_notifications`, `mr_dm_conversations`, `mr_dm_participants`, `mr_dm_messages`.
    - TypeScript code **never queries or mutates any `pre_*` object**.
 
 2. **`pre_*` Legacy Projections (Owned & Managed Strictly by `@moiradi/plugin-php-compat`):**

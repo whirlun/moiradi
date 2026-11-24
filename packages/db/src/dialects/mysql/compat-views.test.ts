@@ -23,6 +23,13 @@ describe('compat SQL views', () => {
       expect(view.sql).toContain('ALGORITHM=MERGE SQL SECURITY INVOKER');
       expect(view.sql).toContain(`VIEW \`${view.viewName}\``);
     }
+
+    // Verify dynamic currency projection from mr_currencies/mr_user_balances into extcredits1..8
+    const memberCountView = views.find((v) => v.viewName === 'pre_common_member_count');
+    expect(memberCountView?.sql).toContain('mr_user_balances');
+    expect(memberCountView?.sql).toContain('mr_currencies');
+    expect(memberCountView?.sql).toContain('AS extcredits1');
+    expect(memberCountView?.sql).toContain('AS extcredits8');
   });
 
   it('supports custom legacy prefixes and generates matching teardown DROP VIEW statements', () => {

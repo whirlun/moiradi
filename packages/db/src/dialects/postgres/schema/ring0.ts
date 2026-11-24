@@ -5,7 +5,6 @@ import {
   jsonb,
   pgTable,
   serial,
-  smallint,
   text,
   timestamp,
   uniqueIndex,
@@ -23,20 +22,16 @@ export const pgMrUsers = pgTable(
     phone: varchar('phone', { length: 32 }),
     avatarUrl: varchar('avatar_url', { length: 512 }),
     status: varchar('status', { length: 16 }).notNull().default('active'),
-    primaryGroupId: integer('primary_group_id').notNull().default(10),
-    extraGroupIds: jsonb('extra_group_ids').$type<number[]>().notNull().default([]),
-    adminRole: smallint('admin_role').notNull().default(0),
-    groupExpiresAt: timestamp('group_expires_at', { withTimezone: true }),
-    credits: integer('credits').notNull().default(0),
     timezone: varchar('timezone', { length: 64 }).notNull().default('UTC'),
     locale: varchar('locale', { length: 16 }).notNull().default('zh-CN'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
   },
   (t) => [
     uniqueIndex('uq_mr_users_username').on(t.username),
     uniqueIndex('uq_mr_users_email').on(t.email),
-    index('idx_mr_users_group').on(t.primaryGroupId),
+    index('idx_mr_users_status').on(t.status),
   ],
 );
 
@@ -128,8 +123,6 @@ export const pgMrUserProfiles = pgTable('mr_user_profiles', {
     .primaryKey()
     .references(() => pgMrUsers.id, { onDelete: 'cascade' }),
   bio: text('bio'),
-  gender: smallint('gender').notNull().default(0),
-  birthday: varchar('birthday', { length: 10 }),
   location: varchar('location', { length: 128 }),
   website: varchar('website', { length: 255 }),
   signatureRaw: text('signature_raw'),
@@ -152,6 +145,69 @@ export const pgMrUserPreferences = pgTable('mr_user_preferences', {
   privacyPrefs: jsonb('privacy_prefs').$type<Record<string, unknown>>().notNull().default({}),
 });
 
+export const pgMrRoles = pgTable(
+  'mr_roles',
+  {
+    id: serial('id').primaryKey(),
+    slug: varchar('slug', { length: 64 }).notNull(),
+    name: varchar('name', { length: 128 }).notNull(),
+    description: text('description'),
+    color: varchar('color', { length: 32 }).notNull().default(''),
+    icon: varchar('icon', { length: 255 }).notNull().default(''),
+    priority: integer('priority').notNull().default(0),
+    isSystem: boolean('is_system').notNull().default(false),
+    metadataJson: jsonb('metadata_json').$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [uniqueIndex('uq_mr_roles_slug').on(t.slug)],
+);
+
+export const pgMrRoleAssignments = pgTable(
+  'mr_role_assignments',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => pgMrUsers.id, { onDelete: 'cascade' }),
+    roleId: integer('role_id')
+      .notNull()
+      .references(() => pgMrRoles.id, { onDelete: 'cascade' }),
+    scopeType: varchar('scope_type', { length: 16 }).notNull().default('global'),
+    scopeId: varchar('scope_id', { length: 128 }),
+    isPrimary: boolean('is_primary').notNull().default(false),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    index('idx_mr_role_assign_user').on(t.userId),
+    index('idx_mr_role_assign_scope').on(t.scopeType, t.scopeId),
+  ],
+);
+
+export const pgMrAuthPolicies = pgTable(
+  'mr_auth_policies',
+  {
+    id: serial('id').primaryKey(),
+    name: varchar('name', { length: 128 }).notNull(),
+    effect: varchar('effect', { length: 16 }).notNull().default('allow'),
+    subjectType: varchar('subject_type', { length: 16 }).notNull(),
+    subjectId: varchar('subject_id', { length: 128 }),
+    action: varchar('action', { length: 128 }).notNull(),
+    resourceType: varchar('resource_type', { length: 64 }).notNull().default('global'),
+    resourceId: varchar('resource_id', { length: 128 }),
+    conditionsJson: jsonb('conditions_json').$type<Record<string, unknown>>().notNull().default({}),
+    priority: integer('priority').notNull().default(0),
+    isEnabled: boolean('is_enabled').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    index('idx_mr_policy_subject').on(t.subjectType, t.subjectId),
+    index('idx_mr_policy_resource').on(t.resourceType, t.resourceId, t.action),
+  ],
+);
+
 export const pgMrThemes = pgTable('mr_themes', {
   id: varchar('id', { length: 128 }).primaryKey(),
   engine: varchar('engine', { length: 16 }).notNull(),
@@ -162,8 +218,8 @@ export const pgMrThemes = pgTable('mr_themes', {
   author: varchar('author', { length: 128 }).notNull().default(''),
   supportsDesktop: boolean('supports_desktop').notNull().default(true),
   supportsMobile: boolean('supports_mobile').notNull().default(true),
-  discuzStyleId: integer('discuz_style_id'),
   colorSchemes: jsonb('color_schemes').$type<Record<string, unknown>[]>().notNull().default([]),
+  metadataJson: jsonb('metadata_json').$type<Record<string, unknown>>().notNull().default({}),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
 });
@@ -172,7 +228,7 @@ export const pgMrPlugins = pgTable('mr_plugins', {
   id: varchar('id', { length: 128 }).primaryKey(),
   name: varchar('name', { length: 128 }).notNull(),
   version: varchar('version', { length: 32 }).notNull(),
-  ring: smallint('ring').notNull().default(2),
+  ring: integer('ring').notNull().default(2),
   state: varchar('state', { length: 16 }).notNull().default('installed'),
   settingsJson: jsonb('settings_json').$type<Record<string, unknown>>().notNull().default({}),
   installedAt: timestamp('installed_at', { withTimezone: true }).notNull(),
@@ -204,20 +260,6 @@ export const pgMrVerificationTokens = pgTable(
     index('idx_mr_verif_identifier').on(t.type, t.identifier),
   ],
 );
-
-export const pgMrUserGroups = pgTable('mr_user_groups', {
-  id: serial('id').primaryKey(),
-  type: varchar('type', { length: 16 }).notNull().default('member'),
-  adminRole: smallint('admin_role').notNull().default(0),
-  title: varchar('title', { length: 128 }).notNull(),
-  color: varchar('color', { length: 32 }).notNull().default(''),
-  icon: varchar('icon', { length: 255 }).notNull().default(''),
-  stars: smallint('stars').notNull().default(0),
-  creditLower: integer('credit_lower').notNull().default(0),
-  creditHigher: integer('credit_higher').notNull().default(0),
-  readAccess: integer('read_access').notNull().default(10),
-  permissions: jsonb('permissions').$type<Record<string, boolean | number>>().notNull().default({}),
-});
 
 export const pgMrSettings = pgTable('mr_settings', {
   key: varchar('key', { length: 128 }).primaryKey(),

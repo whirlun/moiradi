@@ -1,5 +1,6 @@
 import { type NodePgDatabase, drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
+import * as creditsSchema from './schema/credits.js';
 import * as dmSchema from './schema/dm.js';
 import * as forumSchema from './schema/forum.js';
 import * as ring0Schema from './schema/ring0.js';
@@ -7,6 +8,7 @@ import * as ring0Schema from './schema/ring0.js';
 export const postgresMoiradiSchema = {
   ...ring0Schema,
   ...forumSchema,
+  ...creditsSchema,
   ...dmSchema,
 };
 

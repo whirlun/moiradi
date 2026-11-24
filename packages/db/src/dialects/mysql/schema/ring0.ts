@@ -7,7 +7,6 @@ import {
   mysqlEnum,
   mysqlTable,
   text,
-  tinyint,
   uniqueIndex,
   varchar,
 } from 'drizzle-orm/mysql-core';
@@ -25,20 +24,16 @@ export const mrUsers = mysqlTable(
     status: mysqlEnum('status', ['active', 'pending', 'suspended', 'banned', 'deleted'])
       .notNull()
       .default('active'),
-    primaryGroupId: int('primary_group_id', { unsigned: true }).notNull().default(10),
-    extraGroupIds: json('extra_group_ids').$type<number[]>().notNull().default([]),
-    adminRole: tinyint('admin_role', { unsigned: true }).notNull().default(0),
-    groupExpiresAt: datetime('group_expires_at'),
-    credits: int('credits').notNull().default(0),
     timezone: varchar('timezone', { length: 64 }).notNull().default('UTC'),
     locale: varchar('locale', { length: 16 }).notNull().default('zh-CN'),
     createdAt: datetime('created_at').notNull(),
     updatedAt: datetime('updated_at').notNull(),
+    deletedAt: datetime('deleted_at'),
   },
   (t) => [
     uniqueIndex('uq_mr_users_username').on(t.username),
     uniqueIndex('uq_mr_users_email').on(t.email),
-    index('idx_mr_users_group').on(t.primaryGroupId),
+    index('idx_mr_users_status').on(t.status),
   ],
 );
 
@@ -130,8 +125,6 @@ export const mrUserProfiles = mysqlTable('mr_user_profiles', {
     .primaryKey()
     .references(() => mrUsers.id, { onDelete: 'cascade' }),
   bio: text('bio'),
-  gender: tinyint('gender', { unsigned: true }).notNull().default(0),
-  birthday: varchar('birthday', { length: 10 }),
   location: varchar('location', { length: 128 }),
   website: varchar('website', { length: 255 }),
   signatureRaw: text('signature_raw'),
@@ -156,6 +149,74 @@ export const mrUserPreferences = mysqlTable('mr_user_preferences', {
   privacyPrefs: json('privacy_prefs').$type<Record<string, unknown>>().notNull().default({}),
 });
 
+/**
+ * Rule-Based Authorization (RBAC + Declarative Policy Rules)
+ * Replaces Discuz!'s hardcoded adminid (0..3), common_usergroup_field (100+ boolean cols),
+ * extgroupids, forum_access, and readperm magic numbers.
+ */
+export const mrRoles = mysqlTable(
+  'mr_roles',
+  {
+    id: int('id', { unsigned: true }).autoincrement().primaryKey(),
+    slug: varchar('slug', { length: 64 }).notNull(),
+    name: varchar('name', { length: 128 }).notNull(),
+    description: text('description'),
+    color: varchar('color', { length: 32 }).notNull().default(''),
+    icon: varchar('icon', { length: 255 }).notNull().default(''),
+    priority: int('priority').notNull().default(0),
+    isSystem: boolean('is_system').notNull().default(false),
+    metadataJson: json('metadata_json').$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: datetime('created_at').notNull(),
+    updatedAt: datetime('updated_at').notNull(),
+  },
+  (t) => [uniqueIndex('uq_mr_roles_slug').on(t.slug)],
+);
+
+export const mrRoleAssignments = mysqlTable(
+  'mr_role_assignments',
+  {
+    id: int('id', { unsigned: true }).autoincrement().primaryKey(),
+    userId: int('user_id', { unsigned: true })
+      .notNull()
+      .references(() => mrUsers.id, { onDelete: 'cascade' }),
+    roleId: int('role_id', { unsigned: true })
+      .notNull()
+      .references(() => mrRoles.id, { onDelete: 'cascade' }),
+    scopeType: mysqlEnum('scope_type', ['global', 'forum', 'plugin']).notNull().default('global'),
+    scopeId: varchar('scope_id', { length: 128 }),
+    isPrimary: boolean('is_primary').notNull().default(false),
+    expiresAt: datetime('expires_at'),
+    createdAt: datetime('created_at').notNull(),
+  },
+  (t) => [
+    index('idx_mr_role_assign_user').on(t.userId),
+    index('idx_mr_role_assign_scope').on(t.scopeType, t.scopeId),
+  ],
+);
+
+export const mrAuthPolicies = mysqlTable(
+  'mr_auth_policies',
+  {
+    id: int('id', { unsigned: true }).autoincrement().primaryKey(),
+    name: varchar('name', { length: 128 }).notNull(),
+    effect: mysqlEnum('effect', ['allow', 'deny']).notNull().default('allow'),
+    subjectType: mysqlEnum('subject_type', ['role', 'user', 'everyone']).notNull(),
+    subjectId: varchar('subject_id', { length: 128 }),
+    action: varchar('action', { length: 128 }).notNull(),
+    resourceType: varchar('resource_type', { length: 64 }).notNull().default('global'),
+    resourceId: varchar('resource_id', { length: 128 }),
+    conditionsJson: json('conditions_json').$type<Record<string, unknown>>().notNull().default({}),
+    priority: int('priority').notNull().default(0),
+    isEnabled: boolean('is_enabled').notNull().default(true),
+    createdAt: datetime('created_at').notNull(),
+    updatedAt: datetime('updated_at').notNull(),
+  },
+  (t) => [
+    index('idx_mr_policy_subject').on(t.subjectType, t.subjectId),
+    index('idx_mr_policy_resource').on(t.resourceType, t.resourceId, t.action),
+  ],
+);
+
 export const mrThemes = mysqlTable('mr_themes', {
   id: varchar('id', { length: 128 }).primaryKey(),
   engine: mysqlEnum('engine', ['discuz-php', 'native-ts']).notNull(),
@@ -166,8 +227,8 @@ export const mrThemes = mysqlTable('mr_themes', {
   author: varchar('author', { length: 128 }).notNull().default(''),
   supportsDesktop: boolean('supports_desktop').notNull().default(true),
   supportsMobile: boolean('supports_mobile').notNull().default(true),
-  discuzStyleId: int('discuz_style_id', { unsigned: true }),
   colorSchemes: json('color_schemes').$type<Record<string, unknown>[]>().notNull().default([]),
+  metadataJson: json('metadata_json').$type<Record<string, unknown>>().notNull().default({}),
   createdAt: datetime('created_at').notNull(),
   updatedAt: datetime('updated_at').notNull(),
 });
@@ -176,7 +237,7 @@ export const mrPlugins = mysqlTable('mr_plugins', {
   id: varchar('id', { length: 128 }).primaryKey(),
   name: varchar('name', { length: 128 }).notNull(),
   version: varchar('version', { length: 32 }).notNull(),
-  ring: tinyint('ring', { unsigned: true }).notNull().default(2),
+  ring: int('ring', { unsigned: true }).notNull().default(2),
   state: mysqlEnum('state', ['installed', 'staged', 'active', 'disabled', 'failed', 'rolled_back'])
     .notNull()
     .default('installed'),
@@ -218,20 +279,6 @@ export const mrVerificationTokens = mysqlTable(
     index('idx_mr_verif_identifier').on(t.type, t.identifier),
   ],
 );
-
-export const mrUserGroups = mysqlTable('mr_user_groups', {
-  id: int('id', { unsigned: true }).autoincrement().primaryKey(),
-  type: mysqlEnum('type', ['system', 'special', 'member']).notNull().default('member'),
-  adminRole: tinyint('admin_role', { unsigned: true }).notNull().default(0),
-  title: varchar('title', { length: 128 }).notNull(),
-  color: varchar('color', { length: 32 }).notNull().default(''),
-  icon: varchar('icon', { length: 255 }).notNull().default(''),
-  stars: tinyint('stars', { unsigned: true }).notNull().default(0),
-  creditLower: int('credit_lower').notNull().default(0),
-  creditHigher: int('credit_higher').notNull().default(0),
-  readAccess: int('read_access', { unsigned: true }).notNull().default(10),
-  permissions: json('permissions').$type<Record<string, boolean | number>>().notNull().default({}),
-});
 
 export const mrSettings = mysqlTable('mr_settings', {
   key: varchar('key', { length: 128 }).primaryKey(),

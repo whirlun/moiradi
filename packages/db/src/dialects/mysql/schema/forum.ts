@@ -9,79 +9,53 @@ import {
   mysqlEnum,
   mysqlTable,
   text,
-  tinyint,
   varchar,
 } from 'drizzle-orm/mysql-core';
 import { mrUsers } from './ring0.js';
 
+/**
+ * Pure activity counters (no hardcoded extcredits1..8 currencies).
+ */
 export const mrUserStats = mysqlTable('mr_user_stats', {
   userId: int('user_id', { unsigned: true })
     .primaryKey()
     .references(() => mrUsers.id, { onDelete: 'cascade' }),
-  extcredits1: int('extcredits1').notNull().default(0),
-  extcredits2: int('extcredits2').notNull().default(0),
-  extcredits3: int('extcredits3').notNull().default(0),
-  extcredits4: int('extcredits4').notNull().default(0),
-  extcredits5: int('extcredits5').notNull().default(0),
-  extcredits6: int('extcredits6').notNull().default(0),
-  extcredits7: int('extcredits7').notNull().default(0),
-  extcredits8: int('extcredits8').notNull().default(0),
-  posts: int('posts', { unsigned: true }).notNull().default(0),
-  threads: int('threads', { unsigned: true }).notNull().default(0),
-  digestPosts: int('digest_posts', { unsigned: true }).notNull().default(0),
-  friends: int('friends', { unsigned: true }).notNull().default(0),
-  followers: int('followers', { unsigned: true }).notNull().default(0),
-  following: int('following', { unsigned: true }).notNull().default(0),
+  postsCount: int('posts_count', { unsigned: true }).notNull().default(0),
+  threadsCount: int('threads_count', { unsigned: true }).notNull().default(0),
+  featuredPostsCount: int('featured_posts_count', { unsigned: true }).notNull().default(0),
+  followersCount: int('followers_count', { unsigned: true }).notNull().default(0),
+  followingCount: int('following_count', { unsigned: true }).notNull().default(0),
   onlineMinutes: int('online_minutes', { unsigned: true }).notNull().default(0),
-  views: int('views', { unsigned: true }).notNull().default(0),
+  profileViews: int('profile_views', { unsigned: true }).notNull().default(0),
 });
 
 export const mrForums = mysqlTable(
   'mr_forums',
   {
     id: int('id', { unsigned: true }).autoincrement().primaryKey(),
-    parentId: int('parent_id', { unsigned: true }).notNull().default(0),
-    type: mysqlEnum('type', ['group', 'forum', 'sub']).notNull().default('forum'),
+    parentId: int('parent_id', { unsigned: true }),
+    isCategory: boolean('is_category').notNull().default(false),
     name: varchar('name', { length: 128 }).notNull(),
     slug: varchar('slug', { length: 128 }).notNull().default(''),
     description: text('description'),
     rules: text('rules'),
     iconUrl: varchar('icon_url', { length: 512 }),
     displayOrder: int('display_order').notNull().default(0),
-    status: tinyint('status').notNull().default(1),
+    visibility: mysqlEnum('visibility', ['public', 'private', 'unlisted', 'archived'])
+      .notNull()
+      .default('public'),
     themeOverrideId: varchar('theme_override_id', { length: 128 }),
     threadsCount: int('threads_count', { unsigned: true }).notNull().default(0),
     postsCount: int('posts_count', { unsigned: true }).notNull().default(0),
     todayPostsCount: int('today_posts_count', { unsigned: true }).notNull().default(0),
-    lastPostJson: json('last_post_json').$type<Record<string, unknown>>(),
+    lastPostId: int('last_post_id', { unsigned: true }),
+    metadataJson: json('metadata_json').$type<Record<string, unknown>>().notNull().default({}),
     createdAt: datetime('created_at').notNull(),
     updatedAt: datetime('updated_at').notNull(),
   },
   (t) => [
     index('idx_mr_forums_parent').on(t.parentId, t.displayOrder),
-    index('idx_mr_forums_status').on(t.status),
-  ],
-);
-
-export const mrForumPermissions = mysqlTable(
-  'mr_forum_permissions',
-  {
-    id: int('id', { unsigned: true }).autoincrement().primaryKey(),
-    forumId: int('forum_id', { unsigned: true })
-      .notNull()
-      .references(() => mrForums.id, { onDelete: 'cascade' }),
-    groupId: int('group_id', { unsigned: true }),
-    userId: int('user_id', { unsigned: true }),
-    canView: boolean('can_view'),
-    canPostThread: boolean('can_post_thread'),
-    canReply: boolean('can_reply'),
-    canGetAttach: boolean('can_get_attach'),
-    canPostAttach: boolean('can_post_attach'),
-    isModerator: boolean('is_moderator').notNull().default(false),
-  },
-  (t) => [
-    index('idx_mr_fperm_forum_group').on(t.forumId, t.groupId),
-    index('idx_mr_fperm_forum_user').on(t.forumId, t.userId),
+    index('idx_mr_forums_visibility').on(t.visibility),
   ],
 );
 
@@ -92,26 +66,32 @@ export const mrThreads = mysqlTable(
     forumId: int('forum_id', { unsigned: true })
       .notNull()
       .references(() => mrForums.id, { onDelete: 'cascade' }),
-    authorId: int('author_id', { unsigned: true }).notNull(),
-    authorName: varchar('author_name', { length: 64 }).notNull(),
+    authorId: int('author_id', { unsigned: true })
+      .notNull()
+      .references(() => mrUsers.id, { onDelete: 'restrict' }),
     subject: varchar('subject', { length: 255 }).notNull(),
-    typeId: int('type_id', { unsigned: true }).notNull().default(0),
-    specialType: varchar('special_type', { length: 64 }).notNull().default('normal'),
-    readPerm: int('read_perm', { unsigned: true }).notNull().default(0),
-    price: int('price').notNull().default(0),
-    views: int('views', { unsigned: true }).notNull().default(0),
-    replies: int('replies', { unsigned: true }).notNull().default(0),
-    displayOrder: tinyint('display_order').notNull().default(0),
-    digest: tinyint('digest').notNull().default(0),
-    isClosed: boolean('is_closed').notNull().default(false),
-    hasAttachment: tinyint('has_attachment', { unsigned: true }).notNull().default(0),
-    lastPosterName: varchar('last_poster_name', { length: 64 }).notNull().default(''),
+    threadKind: varchar('thread_kind', { length: 64 }).notNull().default('discussion'),
+    status: mysqlEnum('status', ['published', 'pending_review', 'draft', 'hidden', 'deleted'])
+      .notNull()
+      .default('published'),
+    pinScope: mysqlEnum('pin_scope', ['none', 'forum', 'category', 'global'])
+      .notNull()
+      .default('none'),
+    isFeatured: boolean('is_featured').notNull().default(false),
+    isLocked: boolean('is_locked').notNull().default(false),
+    viewsCount: int('views_count', { unsigned: true }).notNull().default(0),
+    repliesCount: int('replies_count', { unsigned: true }).notNull().default(0),
+    lastPosterId: int('last_poster_id', { unsigned: true }).references(() => mrUsers.id, {
+      onDelete: 'set null',
+    }),
     lastPostAt: datetime('last_post_at').notNull(),
+    metadataJson: json('metadata_json').$type<Record<string, unknown>>().notNull().default({}),
     createdAt: datetime('created_at').notNull(),
     updatedAt: datetime('updated_at').notNull(),
+    deletedAt: datetime('deleted_at'),
   },
   (t) => [
-    index('idx_mr_threads_forum_order').on(t.forumId, t.displayOrder, t.lastPostAt),
+    index('idx_mr_threads_forum_listing').on(t.forumId, t.status, t.pinScope, t.lastPostAt),
     index('idx_mr_threads_author').on(t.authorId, t.createdAt),
   ],
 );
@@ -124,21 +104,25 @@ export const mrPosts = mysqlTable(
       .notNull()
       .references(() => mrThreads.id, { onDelete: 'cascade' }),
     forumId: int('forum_id', { unsigned: true }).notNull(),
-    authorId: int('author_id', { unsigned: true }).notNull(),
-    authorName: varchar('author_name', { length: 64 }).notNull(),
+    authorId: int('author_id', { unsigned: true })
+      .notNull()
+      .references(() => mrUsers.id, { onDelete: 'restrict' }),
     isFirst: boolean('is_first').notNull().default(false),
     position: int('position', { unsigned: true }).notNull().default(1),
     subject: varchar('subject', { length: 255 }).notNull().default(''),
     contentRaw: mediumtext('content_raw').notNull(),
-    contentFormat: mysqlEnum('content_format', ['bbcode', 'markdown', 'html'])
+    contentFormat: mysqlEnum('content_format', ['markdown', 'bbcode', 'html'])
       .notNull()
-      .default('bbcode'),
+      .default('markdown'),
+    status: mysqlEnum('status', ['published', 'pending_review', 'hidden', 'deleted'])
+      .notNull()
+      .default('published'),
     authorIp: varchar('author_ip', { length: 45 }).notNull().default(''),
-    invisible: tinyint('invisible').notNull().default(0),
-    anonymous: boolean('anonymous').notNull().default(false),
-    usesig: boolean('usesig').notNull().default(true),
+    isAnonymous: boolean('is_anonymous').notNull().default(false),
+    showSignature: boolean('show_signature').notNull().default(true),
     createdAt: datetime('created_at').notNull(),
     updatedAt: datetime('updated_at').notNull(),
+    deletedAt: datetime('deleted_at'),
   },
   (t) => [
     index('idx_mr_posts_thread_pos').on(t.threadId, t.position),
@@ -150,25 +134,24 @@ export const mrAttachments = mysqlTable(
   'mr_attachments',
   {
     id: int('id', { unsigned: true }).autoincrement().primaryKey(),
-    threadId: int('thread_id', { unsigned: true }).notNull().default(0),
-    postId: int('post_id', { unsigned: true }).notNull().default(0),
-    userId: int('user_id', { unsigned: true }).notNull(),
+    ownerUserId: int('owner_user_id', { unsigned: true })
+      .notNull()
+      .references(() => mrUsers.id, { onDelete: 'restrict' }),
+    entityType: varchar('entity_type', { length: 32 }).notNull().default('post'),
+    entityId: int('entity_id', { unsigned: true }).notNull().default(0),
     filename: varchar('filename', { length: 255 }).notNull(),
-    storagePath: varchar('storage_path', { length: 512 }).notNull(),
+    storageDriver: mysqlEnum('storage_driver', ['local', 's3']).notNull().default('local'),
+    storageKey: varchar('storage_key', { length: 512 }).notNull(),
     mimeType: varchar('mime_type', { length: 128 }).notNull().default('application/octet-stream'),
     fileSize: bigint('file_size', { mode: 'number', unsigned: true }).notNull().default(0),
     isImage: boolean('is_image').notNull().default(false),
-    width: int('width', { unsigned: true }).notNull().default(0),
-    readPerm: int('read_perm', { unsigned: true }).notNull().default(0),
-    price: int('price').notNull().default(0),
-    downloads: int('downloads', { unsigned: true }).notNull().default(0),
-    isRemote: boolean('is_remote').notNull().default(false),
+    downloadsCount: int('downloads_count', { unsigned: true }).notNull().default(0),
+    metadataJson: json('metadata_json').$type<Record<string, unknown>>().notNull().default({}),
     createdAt: datetime('created_at').notNull(),
   },
   (t) => [
-    index('idx_mr_attach_thread').on(t.threadId),
-    index('idx_mr_attach_post').on(t.postId),
-    index('idx_mr_attach_user').on(t.userId),
+    index('idx_mr_attach_entity').on(t.entityType, t.entityId),
+    index('idx_mr_attach_owner').on(t.ownerUserId),
   ],
 );
 
@@ -182,33 +165,11 @@ export const mrNotifications = mysqlTable(
     type: varchar('type', { length: 64 }).notNull(),
     category: varchar('category', { length: 32 }).notNull().default('system'),
     actorUserId: int('actor_user_id', { unsigned: true }),
-    message: text('message').notNull(),
+    title: varchar('title', { length: 255 }).notNull().default(''),
+    body: text('body').notNull(),
     payloadJson: json('payload_json').$type<Record<string, unknown>>().notNull().default({}),
     readAt: datetime('read_at'),
     createdAt: datetime('created_at').notNull(),
   },
   (t) => [index('idx_mr_notif_user_unread').on(t.userId, t.readAt, t.createdAt)],
-);
-
-export const mrCreditLogs = mysqlTable(
-  'mr_credit_logs',
-  {
-    id: int('id', { unsigned: true }).autoincrement().primaryKey(),
-    userId: int('user_id', { unsigned: true })
-      .notNull()
-      .references(() => mrUsers.id, { onDelete: 'cascade' }),
-    operation: varchar('operation', { length: 32 }).notNull(),
-    relatedId: int('related_id', { unsigned: true }).notNull().default(0),
-    extcredits1: int('extcredits1').notNull().default(0),
-    extcredits2: int('extcredits2').notNull().default(0),
-    extcredits3: int('extcredits3').notNull().default(0),
-    extcredits4: int('extcredits4').notNull().default(0),
-    extcredits5: int('extcredits5').notNull().default(0),
-    extcredits6: int('extcredits6').notNull().default(0),
-    extcredits7: int('extcredits7').notNull().default(0),
-    extcredits8: int('extcredits8').notNull().default(0),
-    reason: varchar('reason', { length: 255 }).notNull().default(''),
-    createdAt: datetime('created_at').notNull(),
-  },
-  (t) => [index('idx_mr_credit_log_user').on(t.userId, t.createdAt)],
 );
