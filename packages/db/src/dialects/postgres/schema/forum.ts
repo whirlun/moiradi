@@ -8,6 +8,7 @@ import {
   serial,
   text,
   timestamp,
+  uniqueIndex,
   varchar,
 } from 'drizzle-orm/pg-core';
 import { pgMrUsers } from './ring0.js';
@@ -60,9 +61,7 @@ export const pgMrThreads = pgTable(
     forumId: integer('forum_id')
       .notNull()
       .references(() => pgMrForums.id, { onDelete: 'cascade' }),
-    authorId: integer('author_id')
-      .notNull()
-      .references(() => pgMrUsers.id, { onDelete: 'restrict' }),
+    authorId: integer('author_id').references(() => pgMrUsers.id, { onDelete: 'set null' }),
     subject: varchar('subject', { length: 255 }).notNull(),
     threadKind: varchar('thread_kind', { length: 64 }).notNull().default('discussion'),
     status: varchar('status', { length: 16 }).notNull().default('published'),
@@ -94,9 +93,7 @@ export const pgMrPosts = pgTable(
       .notNull()
       .references(() => pgMrThreads.id, { onDelete: 'cascade' }),
     forumId: integer('forum_id').notNull(),
-    authorId: integer('author_id')
-      .notNull()
-      .references(() => pgMrUsers.id, { onDelete: 'restrict' }),
+    authorId: integer('author_id').references(() => pgMrUsers.id, { onDelete: 'set null' }),
     isFirst: boolean('is_first').notNull().default(false),
     position: integer('position').notNull().default(1),
     subject: varchar('subject', { length: 255 }).notNull().default(''),
@@ -158,4 +155,147 @@ export const pgMrNotifications = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
   },
   (t) => [index('idx_mr_notif_user_unread').on(t.userId, t.readAt, t.createdAt)],
+);
+
+export const pgMrTags = pgTable(
+  'mr_tags',
+  {
+    id: serial('id').primaryKey(),
+    slug: varchar('slug', { length: 64 }).notNull(),
+    name: varchar('name', { length: 64 }).notNull(),
+    forumId: integer('forum_id').references(() => pgMrForums.id, { onDelete: 'cascade' }),
+    color: varchar('color', { length: 32 }).notNull().default(''),
+    displayOrder: integer('display_order').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    uniqueIndex('uq_mr_tags_scope_slug').on(t.forumId, t.slug),
+    index('idx_mr_tags_forum').on(t.forumId),
+  ],
+);
+
+export const pgMrEntityTags = pgTable(
+  'mr_entity_tags',
+  {
+    tagId: integer('tag_id')
+      .notNull()
+      .references(() => pgMrTags.id, { onDelete: 'cascade' }),
+    entityType: varchar('entity_type', { length: 32 }).notNull(),
+    entityId: integer('entity_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    uniqueIndex('uq_mr_entity_tag').on(t.tagId, t.entityType, t.entityId),
+    index('idx_mr_entity_tags_lookup').on(t.entityType, t.entityId),
+  ],
+);
+
+export const pgMrBookmarks = pgTable(
+  'mr_bookmarks',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => pgMrUsers.id, { onDelete: 'cascade' }),
+    targetType: varchar('target_type', { length: 32 }).notNull(),
+    targetId: integer('target_id').notNull(),
+    note: varchar('note', { length: 255 }).notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    uniqueIndex('uq_mr_bookmark_user_target').on(t.userId, t.targetType, t.targetId),
+    index('idx_mr_bookmark_user_time').on(t.userId, t.createdAt),
+  ],
+);
+
+export const pgMrUserRelations = pgTable(
+  'mr_user_relations',
+  {
+    userId: integer('user_id')
+      .notNull()
+      .references(() => pgMrUsers.id, { onDelete: 'cascade' }),
+    targetUserId: integer('target_user_id')
+      .notNull()
+      .references(() => pgMrUsers.id, { onDelete: 'cascade' }),
+    relationType: varchar('relation_type', { length: 16 }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    uniqueIndex('uq_mr_user_relation').on(t.userId, t.targetUserId, t.relationType),
+    index('idx_mr_user_relation_target').on(t.targetUserId, t.relationType),
+  ],
+);
+
+export const pgMrReactions = pgTable(
+  'mr_reactions',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => pgMrUsers.id, { onDelete: 'cascade' }),
+    entityType: varchar('entity_type', { length: 32 }).notNull(),
+    entityId: integer('entity_id').notNull(),
+    reaction: varchar('reaction', { length: 32 }).notNull(),
+    weight: integer('weight').notNull().default(1),
+    reason: varchar('reason', { length: 255 }).notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    uniqueIndex('uq_mr_reaction_unique').on(t.userId, t.entityType, t.entityId, t.reaction),
+    index('idx_mr_reaction_entity').on(t.entityType, t.entityId),
+  ],
+);
+
+export const pgMrAnnouncements = pgTable(
+  'mr_announcements',
+  {
+    id: serial('id').primaryKey(),
+    authorId: integer('author_id')
+      .notNull()
+      .references(() => pgMrUsers.id, { onDelete: 'restrict' }),
+    title: varchar('title', { length: 255 }).notNull(),
+    content: text('content').notNull(),
+    scopeForumIds: jsonb('scope_forum_ids').$type<number[]>().notNull().default([]),
+    displayOrder: integer('display_order').notNull().default(0),
+    startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
+    endsAt: timestamp('ends_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [index('idx_mr_announcements_window').on(t.startsAt, t.endsAt)],
+);
+
+export const pgMrReports = pgTable(
+  'mr_reports',
+  {
+    id: serial('id').primaryKey(),
+    reporterId: integer('reporter_id')
+      .notNull()
+      .references(() => pgMrUsers.id, { onDelete: 'cascade' }),
+    targetType: varchar('target_type', { length: 32 }).notNull(),
+    targetId: integer('target_id').notNull(),
+    reason: text('reason').notNull(),
+    status: varchar('status', { length: 16 }).notNull().default('open'),
+    resolvedBy: integer('resolved_by').references(() => pgMrUsers.id, { onDelete: 'set null' }),
+    resolutionNote: varchar('resolution_note', { length: 255 }).notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+  },
+  (t) => [
+    index('idx_mr_reports_status').on(t.status, t.createdAt),
+    index('idx_mr_reports_target').on(t.targetType, t.targetId),
+  ],
+);
+
+export const pgMrContentFilters = pgTable(
+  'mr_content_filters',
+  {
+    id: serial('id').primaryKey(),
+    pattern: varchar('pattern', { length: 255 }).notNull(),
+    matchType: varchar('match_type', { length: 16 }).notNull().default('literal'),
+    action: varchar('action', { length: 16 }).notNull().default('replace'),
+    replacement: varchar('replacement', { length: 255 }).notNull().default('***'),
+    isEnabled: boolean('is_enabled').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [index('idx_mr_filters_enabled').on(t.isEnabled)],
 );

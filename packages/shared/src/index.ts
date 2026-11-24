@@ -33,6 +33,38 @@ export type PluginLifecycleState = z.infer<typeof PluginLifecycleStateSchema>;
 export const UserStatusSchema = z.enum(['active', 'pending', 'suspended', 'banned', 'deleted']);
 export type UserStatus = z.infer<typeof UserStatusSchema>;
 
+/**
+ * Canonical built-in entity types used across polymorphic tables
+ * (mr_entity_tags, mr_attachments, mr_bookmarks, mr_reactions, mr_reports, mr_audit_log).
+ * Plugins register custom entities using `pluginEntityType(pluginId, entity)`.
+ */
+export const CoreEntityTypeSchema = z.enum([
+  'user',
+  'role',
+  'forum',
+  'thread',
+  'post',
+  'attachment',
+  'dm_message',
+  'announcement',
+  'report',
+  'plugin',
+  'theme',
+  'url',
+]);
+export type CoreEntityType = z.infer<typeof CoreEntityTypeSchema>;
+
+export type EntityType = CoreEntityType | `plugin:${string}:${string}`;
+
+export interface EntityRef {
+  readonly entityType: EntityType;
+  readonly entityId: number | string;
+}
+
+export function pluginEntityType(pluginId: string, entity: string): `plugin:${string}:${string}` {
+  return `plugin:${pluginId}:${entity}`;
+}
+
 export const PolicyEffectSchema = z.enum(['allow', 'deny']);
 export type PolicyEffect = z.infer<typeof PolicyEffectSchema>;
 

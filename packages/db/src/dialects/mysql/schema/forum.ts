@@ -9,6 +9,7 @@ import {
   mysqlEnum,
   mysqlTable,
   text,
+  uniqueIndex,
   varchar,
 } from 'drizzle-orm/mysql-core';
 import { mrUsers } from './ring0.js';
@@ -66,9 +67,9 @@ export const mrThreads = mysqlTable(
     forumId: int('forum_id', { unsigned: true })
       .notNull()
       .references(() => mrForums.id, { onDelete: 'cascade' }),
-    authorId: int('author_id', { unsigned: true })
-      .notNull()
-      .references(() => mrUsers.id, { onDelete: 'restrict' }),
+    authorId: int('author_id', { unsigned: true }).references(() => mrUsers.id, {
+      onDelete: 'set null',
+    }),
     subject: varchar('subject', { length: 255 }).notNull(),
     threadKind: varchar('thread_kind', { length: 64 }).notNull().default('discussion'),
     status: mysqlEnum('status', ['published', 'pending_review', 'draft', 'hidden', 'deleted'])
@@ -104,9 +105,9 @@ export const mrPosts = mysqlTable(
       .notNull()
       .references(() => mrThreads.id, { onDelete: 'cascade' }),
     forumId: int('forum_id', { unsigned: true }).notNull(),
-    authorId: int('author_id', { unsigned: true })
-      .notNull()
-      .references(() => mrUsers.id, { onDelete: 'restrict' }),
+    authorId: int('author_id', { unsigned: true }).references(() => mrUsers.id, {
+      onDelete: 'set null',
+    }),
     isFirst: boolean('is_first').notNull().default(false),
     position: int('position', { unsigned: true }).notNull().default(1),
     subject: varchar('subject', { length: 255 }).notNull().default(''),
@@ -172,4 +173,151 @@ export const mrNotifications = mysqlTable(
     createdAt: datetime('created_at').notNull(),
   },
   (t) => [index('idx_mr_notif_user_unread').on(t.userId, t.readAt, t.createdAt)],
+);
+
+export const mrTags = mysqlTable(
+  'mr_tags',
+  {
+    id: int('id', { unsigned: true }).autoincrement().primaryKey(),
+    slug: varchar('slug', { length: 64 }).notNull(),
+    name: varchar('name', { length: 64 }).notNull(),
+    forumId: int('forum_id', { unsigned: true }).references(() => mrForums.id, {
+      onDelete: 'cascade',
+    }),
+    color: varchar('color', { length: 32 }).notNull().default(''),
+    displayOrder: int('display_order').notNull().default(0),
+    createdAt: datetime('created_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('uq_mr_tags_scope_slug').on(t.forumId, t.slug),
+    index('idx_mr_tags_forum').on(t.forumId),
+  ],
+);
+
+export const mrEntityTags = mysqlTable(
+  'mr_entity_tags',
+  {
+    tagId: int('tag_id', { unsigned: true })
+      .notNull()
+      .references(() => mrTags.id, { onDelete: 'cascade' }),
+    entityType: varchar('entity_type', { length: 32 }).notNull(),
+    entityId: int('entity_id', { unsigned: true }).notNull(),
+    createdAt: datetime('created_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('uq_mr_entity_tag').on(t.tagId, t.entityType, t.entityId),
+    index('idx_mr_entity_tags_lookup').on(t.entityType, t.entityId),
+  ],
+);
+
+export const mrBookmarks = mysqlTable(
+  'mr_bookmarks',
+  {
+    id: int('id', { unsigned: true }).autoincrement().primaryKey(),
+    userId: int('user_id', { unsigned: true })
+      .notNull()
+      .references(() => mrUsers.id, { onDelete: 'cascade' }),
+    targetType: varchar('target_type', { length: 32 }).notNull(),
+    targetId: int('target_id', { unsigned: true }).notNull(),
+    note: varchar('note', { length: 255 }).notNull().default(''),
+    createdAt: datetime('created_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('uq_mr_bookmark_user_target').on(t.userId, t.targetType, t.targetId),
+    index('idx_mr_bookmark_user_time').on(t.userId, t.createdAt),
+  ],
+);
+
+export const mrUserRelations = mysqlTable(
+  'mr_user_relations',
+  {
+    userId: int('user_id', { unsigned: true })
+      .notNull()
+      .references(() => mrUsers.id, { onDelete: 'cascade' }),
+    targetUserId: int('target_user_id', { unsigned: true })
+      .notNull()
+      .references(() => mrUsers.id, { onDelete: 'cascade' }),
+    relationType: mysqlEnum('relation_type', ['follow', 'block']).notNull(),
+    createdAt: datetime('created_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('uq_mr_user_relation').on(t.userId, t.targetUserId, t.relationType),
+    index('idx_mr_user_relation_target').on(t.targetUserId, t.relationType),
+  ],
+);
+
+export const mrReactions = mysqlTable(
+  'mr_reactions',
+  {
+    id: int('id', { unsigned: true }).autoincrement().primaryKey(),
+    userId: int('user_id', { unsigned: true })
+      .notNull()
+      .references(() => mrUsers.id, { onDelete: 'cascade' }),
+    entityType: varchar('entity_type', { length: 32 }).notNull(),
+    entityId: int('entity_id', { unsigned: true }).notNull(),
+    reaction: varchar('reaction', { length: 32 }).notNull(),
+    weight: int('weight').notNull().default(1),
+    reason: varchar('reason', { length: 255 }).notNull().default(''),
+    createdAt: datetime('created_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('uq_mr_reaction_unique').on(t.userId, t.entityType, t.entityId, t.reaction),
+    index('idx_mr_reaction_entity').on(t.entityType, t.entityId),
+  ],
+);
+
+export const mrAnnouncements = mysqlTable(
+  'mr_announcements',
+  {
+    id: int('id', { unsigned: true }).autoincrement().primaryKey(),
+    authorId: int('author_id', { unsigned: true })
+      .notNull()
+      .references(() => mrUsers.id, { onDelete: 'restrict' }),
+    title: varchar('title', { length: 255 }).notNull(),
+    content: text('content').notNull(),
+    scopeForumIds: json('scope_forum_ids').$type<number[]>().notNull().default([]),
+    displayOrder: int('display_order').notNull().default(0),
+    startsAt: datetime('starts_at').notNull(),
+    endsAt: datetime('ends_at'),
+    createdAt: datetime('created_at').notNull(),
+  },
+  (t) => [index('idx_mr_announcements_window').on(t.startsAt, t.endsAt)],
+);
+
+export const mrReports = mysqlTable(
+  'mr_reports',
+  {
+    id: int('id', { unsigned: true }).autoincrement().primaryKey(),
+    reporterId: int('reporter_id', { unsigned: true })
+      .notNull()
+      .references(() => mrUsers.id, { onDelete: 'cascade' }),
+    targetType: varchar('target_type', { length: 32 }).notNull(),
+    targetId: int('target_id', { unsigned: true }).notNull(),
+    reason: text('reason').notNull(),
+    status: mysqlEnum('status', ['open', 'resolved', 'dismissed']).notNull().default('open'),
+    resolvedBy: int('resolved_by', { unsigned: true }).references(() => mrUsers.id, {
+      onDelete: 'set null',
+    }),
+    resolutionNote: varchar('resolution_note', { length: 255 }).notNull().default(''),
+    createdAt: datetime('created_at').notNull(),
+    resolvedAt: datetime('resolved_at'),
+  },
+  (t) => [
+    index('idx_mr_reports_status').on(t.status, t.createdAt),
+    index('idx_mr_reports_target').on(t.targetType, t.targetId),
+  ],
+);
+
+export const mrContentFilters = mysqlTable(
+  'mr_content_filters',
+  {
+    id: int('id', { unsigned: true }).autoincrement().primaryKey(),
+    pattern: varchar('pattern', { length: 255 }).notNull(),
+    matchType: mysqlEnum('match_type', ['literal', 'regex']).notNull().default('literal'),
+    action: mysqlEnum('action', ['replace', 'moderate', 'block']).notNull().default('replace'),
+    replacement: varchar('replacement', { length: 255 }).notNull().default('***'),
+    isEnabled: boolean('is_enabled').notNull().default(true),
+    createdAt: datetime('created_at').notNull(),
+  },
+  (t) => [index('idx_mr_filters_enabled').on(t.isEnabled)],
 );
