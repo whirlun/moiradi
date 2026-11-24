@@ -6,8 +6,6 @@ A fullstack TypeScript rewrite of Discuz! built on a **Pragmatic 3-Ring Microker
 - **Dual-UI & Unified Theme System (`@moiradi/theme-sdk`)**: Supports `all-native`, `all-classic`, and `hybrid` render modes with installable React TypeScript theme packs (zero-downtime hot loading + staged preview) alongside legacy Discuz! templates.
 - **Removable PHP Compatibility Plugin (`@moiradi/plugin-php-compat`)**: Isolated PHP-FPM sidecar running legacy Discuz! plugins and templates against on-the-fly `pre_*` SQL `VIEW` projections of Moiradi's clean `mr_*` database tables.
 
-See [DESIGN.md](./DESIGN.md) for the complete architecture and roadmap.
-
 ## Quick Start
 
 ```bash
