@@ -2,6 +2,8 @@ import { generateCompatTeardownSql, generateCompatViewsSql } from '@moiradi/db';
 import { definePlugin, z } from '@moiradi/plugin-sdk';
 import { DbDialectSchema, MoiradiError } from '@moiradi/shared';
 
+export * from './classic-router.js';
+
 export const PhpCompatSettingsSchema = z.object({
   dbDialect: DbDialectSchema.default('mysql'),
   socketPath: z.string().default('/run/moiradi/php-host.sock'),
