@@ -1,0 +1,680 @@
+import type { MoiradiKernel } from '@moiradi/kernel';
+import {
+  ATTACHMENT_SERVICE_TOKEN,
+  AttachmentError,
+  type AttachmentService,
+} from '@moiradi/plugin-attachments';
+import { CREDIT_SERVICE_TOKEN, CreditError, type CreditService } from '@moiradi/plugin-credits';
+import { DM_SERVICE_TOKEN, DmError, type DmService } from '@moiradi/plugin-dm';
+import { FORUM_SERVICE_TOKEN, ForumError, type ForumService } from '@moiradi/plugin-forum';
+import {
+  NOTIFICATION_SERVICE_TOKEN,
+  type NotificationService,
+} from '@moiradi/plugin-notifications';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { z } from 'zod';
+
+const positiveInt = z.coerce.number().int().positive();
+
+const paginationQuerySchema = z.object({
+  page: positiveInt.optional(),
+  pageSize: positiveInt.max(100).optional(),
+});
+
+const forumIdParamsSchema = z.object({ forumId: positiveInt });
+const threadIdParamsSchema = z.object({ threadId: positiveInt });
+const postIdParamsSchema = z.object({ postId: positiveInt });
+const attachmentIdParamsSchema = z.object({ attachmentId: positiveInt });
+const notificationIdParamsSchema = z.object({ id: positiveInt });
+const conversationIdParamsSchema = z.object({ conversationId: positiveInt });
+
+const createThreadBodySchema = z.object({
+  subject: z.string().min(1).max(255),
+  contentRaw: z.string().min(1),
+  contentFormat: z.enum(['markdown', 'bbcode']).default('markdown'),
+  threadKind: z.string().max(64).optional(),
+  isAnonymous: z.boolean().optional(),
+  showSignature: z.boolean().optional(),
+  tagIds: z.array(z.number().int().positive()).optional(),
+});
+
+const createReplyBodySchema = z.object({
+  subject: z.string().max(255).optional(),
+  contentRaw: z.string().min(1),
+  contentFormat: z.enum(['markdown', 'bbcode']).default('markdown'),
+  isAnonymous: z.boolean().optional(),
+  showSignature: z.boolean().optional(),
+});
+
+const editPostBodySchema = z.object({
+  subject: z.string().max(255).optional(),
+  contentRaw: z.string().min(1),
+  contentFormat: z.enum(['markdown', 'bbcode']).optional(),
+});
+
+const moderateThreadBodySchema = z.object({
+  pinScope: z.enum(['none', 'forum', 'category', 'global']).optional(),
+  isFeatured: z.boolean().optional(),
+  isLocked: z.boolean().optional(),
+  status: z.enum(['published', 'pending_review', 'draft', 'hidden', 'deleted']).optional(),
+  targetForumId: z.number().int().positive().optional(),
+});
+
+const reactionBodySchema = z.object({
+  reaction: z.string().min(1).max(32),
+});
+
+const bookmarkBodySchema = z
+  .object({
+    note: z.string().max(255).optional(),
+  })
+  .optional();
+
+const transferBodySchema = z.object({
+  toUserId: z.number().int().positive(),
+  currencyCode: z.string().min(1).max(32),
+  amount: z.number().int().positive(),
+  reason: z.string().max(255).optional(),
+});
+
+const uploadAttachmentBodySchema = z.object({
+  filename: z.string().min(1).max(255),
+  contentBase64: z.string().min(1),
+  entityType: z.string().max(32).optional(),
+  entityId: z.number().int().nonnegative().optional(),
+});
+
+const downloadQuerySchema = z.object({
+  token: z.string().min(1),
+});
+
+const notificationsQuerySchema = paginationQuerySchema.extend({
+  unreadOnly: z.enum(['true', 'false']).optional(),
+  category: z.string().min(1).max(32).optional(),
+});
+
+const startDirectDmBodySchema = z.object({
+  targetUserId: z.number().int().positive(),
+});
+
+const sendDmBodySchema = z.object({
+  body: z.string().min(1).max(10_000),
+});
+
+const markDmReadBodySchema = z.object({
+  lastReadMessageId: z.number().int().nonnegative(),
+});
+
+function isModerator(request: FastifyRequest): boolean {
+  const roles = request.auth?.roleSlugs ?? [];
+  return (
+    roles.includes('admin') || roles.includes('super_moderator') || roles.includes('moderator')
+  );
+}
+
+function requireUserId(request: FastifyRequest, reply: FastifyReply): number | null {
+  if (!request.auth || request.auth.userId === null) {
+    reply.code(401).send({ error: 'UNAUTHENTICATED', message: 'Authentication required.' });
+    return null;
+  }
+  return request.auth.userId;
+}
+
+function sendDomainError(reply: FastifyReply, err: unknown) {
+  if (err instanceof ForumError) {
+    const status =
+      err.code === 'FORUM_NOT_FOUND' ||
+      err.code === 'THREAD_NOT_FOUND' ||
+      err.code === 'POST_NOT_FOUND'
+        ? 404
+        : err.code === 'FORBIDDEN' || err.code === 'THREAD_LOCKED'
+          ? 403
+          : err.code === 'CONTENT_BLOCKED'
+            ? 422
+            : 400;
+    return reply.code(status).send({
+      error: err.code,
+      message: err.message,
+      ...(err.details ? { details: err.details } : {}),
+    });
+  }
+  if (err instanceof CreditError) {
+    const status =
+      err.code === 'CURRENCY_NOT_FOUND'
+        ? 404
+        : err.code === 'CREDITS_DISABLED'
+          ? 403
+          : err.code === 'INSUFFICIENT_BALANCE'
+            ? 409
+            : 400;
+    return reply.code(status).send({ error: err.code, message: err.message });
+  }
+  if (err instanceof AttachmentError) {
+    const status =
+      err.code === 'ATTACHMENT_NOT_FOUND'
+        ? 404
+        : err.code === 'FORBIDDEN' || err.code === 'INVALID_TOKEN'
+          ? 403
+          : err.code === 'FILE_TOO_LARGE'
+            ? 413
+            : 400;
+    return reply.code(status).send({ error: err.code, message: err.message });
+  }
+  if (err instanceof DmError) {
+    const status =
+      err.code === 'NOT_FOUND'
+        ? 404
+        : err.code === 'FORBIDDEN' || err.code === 'USER_BLOCKED'
+          ? 403
+          : 400;
+    return reply.code(status).send({ error: err.code, message: err.message });
+  }
+  throw err;
+}
+
+function tryGetService<T>(kernel: MoiradiKernel, token: string): T | null {
+  try {
+    return kernel.getService<T>(token);
+  } catch {
+    return null;
+  }
+}
+
+export function registerCoreApiRoutes(app: FastifyInstance, kernel: MoiradiKernel): void {
+  const api = app.withTypeProvider<ZodTypeProvider>();
+  const forumService = tryGetService<ForumService>(kernel, FORUM_SERVICE_TOKEN);
+  const creditService = tryGetService<CreditService>(kernel, CREDIT_SERVICE_TOKEN);
+  const attachmentService = tryGetService<AttachmentService>(kernel, ATTACHMENT_SERVICE_TOKEN);
+  const notificationService = tryGetService<NotificationService>(
+    kernel,
+    NOTIFICATION_SERVICE_TOKEN,
+  );
+  const dmService = tryGetService<DmService>(kernel, DM_SERVICE_TOKEN);
+
+  // ---------- Forum API ----------
+  if (forumService) {
+    api.get('/api/v1/forums', async () => ({
+      forums: await forumService.getForumTree(),
+    }));
+
+    api.get(
+      '/api/v1/forums/:forumId/threads',
+      { schema: { params: forumIdParamsSchema, querystring: paginationQuerySchema } },
+      async (request) =>
+        forumService.listThreads({
+          forumId: request.params.forumId,
+          ...(request.query.page !== undefined ? { page: request.query.page } : {}),
+          ...(request.query.pageSize !== undefined ? { pageSize: request.query.pageSize } : {}),
+        }),
+    );
+
+    api.post(
+      '/api/v1/forums/:forumId/threads',
+      { schema: { params: forumIdParamsSchema, body: createThreadBodySchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+
+        try {
+          const result = await forumService.createThread({
+            forumId: request.params.forumId,
+            actor: { userId, isModerator: isModerator(request), ip: request.ip },
+            subject: request.body.subject,
+            contentRaw: request.body.contentRaw,
+            contentFormat: request.body.contentFormat,
+            ...(request.body.threadKind !== undefined
+              ? { threadKind: request.body.threadKind }
+              : {}),
+            ...(request.body.isAnonymous !== undefined
+              ? { isAnonymous: request.body.isAnonymous }
+              : {}),
+            ...(request.body.showSignature !== undefined
+              ? { showSignature: request.body.showSignature }
+              : {}),
+            ...(request.body.tagIds !== undefined ? { tagIds: request.body.tagIds } : {}),
+          });
+          return reply.code(201).send(result);
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
+    api.get(
+      '/api/v1/threads/:threadId',
+      { schema: { params: threadIdParamsSchema, querystring: paginationQuerySchema } },
+      async (request, reply) => {
+        try {
+          const { thread, tags } = await forumService.getThread(request.params.threadId, {
+            incrementViews: true,
+          });
+          const postsPage = await forumService.listPosts({
+            threadId: request.params.threadId,
+            ...(request.query.page !== undefined ? { page: request.query.page } : {}),
+            ...(request.query.pageSize !== undefined ? { pageSize: request.query.pageSize } : {}),
+          });
+          const viewerId = request.auth?.userId ?? null;
+          const viewerMod = isModerator(request);
+
+          const renderedPosts = await Promise.all(
+            postsPage.items.map(async (post) => {
+              const attached = attachmentService
+                ? await attachmentService.listByEntity('post', post.id)
+                : [];
+              const byId = new Map(attached.map((a) => [a.id, a]));
+              return forumService.renderPostForViewer(post, {
+                userId: viewerId,
+                isModerator: viewerMod,
+                ...(attachmentService
+                  ? {
+                      resolveAttachment: (aid) => {
+                        const rec = byId.get(aid);
+                        return rec ? attachmentService.toResolvedAttachment(rec, viewerId) : null;
+                      },
+                    }
+                  : {}),
+              });
+            }),
+          );
+
+          return {
+            thread,
+            tags,
+            posts: {
+              items: renderedPosts,
+              total: postsPage.total,
+              page: postsPage.page,
+              pageSize: postsPage.pageSize,
+            },
+          };
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
+    api.post(
+      '/api/v1/threads/:threadId/replies',
+      { schema: { params: threadIdParamsSchema, body: createReplyBodySchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+
+        try {
+          const post = await forumService.createReply({
+            threadId: request.params.threadId,
+            actor: { userId, isModerator: isModerator(request), ip: request.ip },
+            contentRaw: request.body.contentRaw,
+            contentFormat: request.body.contentFormat,
+            ...(request.body.subject !== undefined ? { subject: request.body.subject } : {}),
+            ...(request.body.isAnonymous !== undefined
+              ? { isAnonymous: request.body.isAnonymous }
+              : {}),
+            ...(request.body.showSignature !== undefined
+              ? { showSignature: request.body.showSignature }
+              : {}),
+          });
+          return reply.code(201).send({ post });
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
+    api.patch(
+      '/api/v1/threads/:threadId/moderate',
+      { schema: { params: threadIdParamsSchema, body: moderateThreadBodySchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+
+        try {
+          const thread = await forumService.moderateThread({
+            threadId: request.params.threadId,
+            actor: { userId, isModerator: isModerator(request) },
+            ...(request.body.pinScope !== undefined ? { pinScope: request.body.pinScope } : {}),
+            ...(request.body.isFeatured !== undefined
+              ? { isFeatured: request.body.isFeatured }
+              : {}),
+            ...(request.body.isLocked !== undefined ? { isLocked: request.body.isLocked } : {}),
+            ...(request.body.status !== undefined ? { status: request.body.status } : {}),
+            ...(request.body.targetForumId !== undefined
+              ? { targetForumId: request.body.targetForumId }
+              : {}),
+          });
+          return { thread };
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
+    api.patch(
+      '/api/v1/posts/:postId',
+      { schema: { params: postIdParamsSchema, body: editPostBodySchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+
+        try {
+          const post = await forumService.editPost({
+            postId: request.params.postId,
+            actor: { userId, isModerator: isModerator(request) },
+            contentRaw: request.body.contentRaw,
+            ...(request.body.subject !== undefined ? { subject: request.body.subject } : {}),
+            ...(request.body.contentFormat !== undefined
+              ? { contentFormat: request.body.contentFormat }
+              : {}),
+          });
+          return { post };
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
+    api.delete(
+      '/api/v1/posts/:postId',
+      { schema: { params: postIdParamsSchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+
+        try {
+          await forumService.deletePost(request.params.postId, {
+            userId,
+            isModerator: isModerator(request),
+          });
+          return { ok: true };
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
+    api.post(
+      '/api/v1/posts/:postId/reactions',
+      { schema: { params: postIdParamsSchema, body: reactionBodySchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+
+        try {
+          return await forumService.toggleReaction(
+            { userId },
+            'post',
+            request.params.postId,
+            request.body.reaction,
+          );
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
+    api.post(
+      '/api/v1/threads/:threadId/bookmark',
+      { schema: { params: threadIdParamsSchema, body: bookmarkBodySchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+        return forumService.toggleBookmark(
+          { userId },
+          'thread',
+          request.params.threadId,
+          request.body?.note,
+        );
+      },
+    );
+  }
+
+  // ---------- Credits API ----------
+  if (creditService) {
+    api.get('/api/v1/credits/currencies', async () => ({
+      enabled: creditService.isEnabled(),
+      currencies: await creditService.listCurrencies(),
+    }));
+
+    api.get('/api/v1/credits/balances', async (request, reply) => {
+      const userId = requireUserId(request, reply);
+      if (userId === null) return;
+      return {
+        enabled: creditService.isEnabled(),
+        balances: await creditService.getUserBalances(userId),
+      };
+    });
+
+    api.get(
+      '/api/v1/credits/ledger',
+      { schema: { querystring: paginationQuerySchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+        return creditService.listLedger({
+          userId,
+          ...(request.query.page !== undefined ? { page: request.query.page } : {}),
+          ...(request.query.pageSize !== undefined ? { pageSize: request.query.pageSize } : {}),
+        });
+      },
+    );
+
+    api.post(
+      '/api/v1/credits/transfer',
+      { schema: { body: transferBodySchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+        try {
+          return await creditService.transfer({
+            fromUserId: userId,
+            toUserId: request.body.toUserId,
+            currencyCode: request.body.currencyCode,
+            amount: request.body.amount,
+            ...(request.body.reason !== undefined ? { reason: request.body.reason } : {}),
+          });
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+  }
+
+  // ---------- Attachments API ----------
+  if (attachmentService) {
+    api.post(
+      '/api/v1/attachments',
+      { schema: { body: uploadAttachmentBodySchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+
+        try {
+          const data = Buffer.from(request.body.contentBase64, 'base64');
+          const attachment = await attachmentService.upload({
+            ownerUserId: userId,
+            filename: request.body.filename,
+            data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength),
+            ...(request.body.entityType !== undefined
+              ? { entityType: request.body.entityType }
+              : {}),
+            ...(request.body.entityId !== undefined ? { entityId: request.body.entityId } : {}),
+          });
+          const downloadUrl = attachmentService.toResolvedAttachment(attachment, userId).url;
+          return reply.code(201).send({ attachment, downloadUrl });
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
+    api.get(
+      '/api/v1/attachments/:attachmentId/download',
+      { schema: { params: attachmentIdParamsSchema, querystring: downloadQuerySchema } },
+      async (request, reply) => {
+        try {
+          const viewerId = request.auth?.userId ?? null;
+          const { record, data } = await attachmentService.downloadWithToken(
+            request.params.attachmentId,
+            request.query.token,
+            viewerId,
+          );
+          const disposition = record.isImage ? 'inline' : 'attachment';
+          return reply
+            .header('Content-Type', record.mimeType)
+            .header('X-Content-Type-Options', 'nosniff')
+            .header('Content-Disposition', `${disposition}; filename="${record.filename}"`)
+            .send(Buffer.from(data));
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
+    api.delete(
+      '/api/v1/attachments/:attachmentId',
+      { schema: { params: attachmentIdParamsSchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+
+        try {
+          await attachmentService.deleteAttachment(request.params.attachmentId, {
+            userId,
+            isModerator: isModerator(request),
+          });
+          return { ok: true };
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+  }
+
+  // ---------- Notifications API ----------
+  if (notificationService) {
+    api.get(
+      '/api/v1/notifications',
+      { schema: { querystring: notificationsQuerySchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+        const unreadCount = await notificationService.countUnread(userId);
+        const list = await notificationService.listForUser({
+          userId,
+          unreadOnly: request.query.unreadOnly === 'true',
+          ...(request.query.category !== undefined ? { category: request.query.category } : {}),
+          ...(request.query.page !== undefined ? { page: request.query.page } : {}),
+          ...(request.query.pageSize !== undefined ? { pageSize: request.query.pageSize } : {}),
+        });
+        return { ...list, unreadCount };
+      },
+    );
+
+    api.post(
+      '/api/v1/notifications/:id/read',
+      { schema: { params: notificationIdParamsSchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+        const marked = await notificationService.markRead(userId, request.params.id);
+        return { ok: true, marked };
+      },
+    );
+
+    api.post('/api/v1/notifications/read-all', async (request, reply) => {
+      const userId = requireUserId(request, reply);
+      if (userId === null) return;
+      const count = await notificationService.markAllRead(userId);
+      return { ok: true, count };
+    });
+  }
+
+  // ---------- Direct Messages API ----------
+  if (dmService) {
+    api.get(
+      '/api/v1/dm/conversations',
+      { schema: { querystring: paginationQuerySchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+        return dmService.listConversations(userId, request.query.page, request.query.pageSize);
+      },
+    );
+
+    api.post(
+      '/api/v1/dm/conversations/direct',
+      { schema: { body: startDirectDmBodySchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+        try {
+          const conversation = await dmService.startDirectConversation(
+            userId,
+            request.body.targetUserId,
+          );
+          return reply.code(201).send({ conversation });
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
+    api.get(
+      '/api/v1/dm/conversations/:conversationId/messages',
+      { schema: { params: conversationIdParamsSchema, querystring: paginationQuerySchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+        try {
+          return await dmService.listMessages(
+            request.params.conversationId,
+            userId,
+            request.query.page,
+            request.query.pageSize,
+          );
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
+    api.post(
+      '/api/v1/dm/conversations/:conversationId/messages',
+      { schema: { params: conversationIdParamsSchema, body: sendDmBodySchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+        try {
+          const message = await dmService.sendMessage(
+            request.params.conversationId,
+            userId,
+            request.body.body,
+          );
+          return reply.code(201).send({ message });
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
+    api.post(
+      '/api/v1/dm/conversations/:conversationId/read',
+      { schema: { params: conversationIdParamsSchema, body: markDmReadBodySchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+        try {
+          await dmService.markRead(
+            request.params.conversationId,
+            userId,
+            request.body.lastReadMessageId,
+          );
+          return { ok: true };
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+  }
+}
