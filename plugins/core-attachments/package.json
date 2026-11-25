@@ -1,0 +1,25 @@
+{
+  "name": "@moiradi/plugin-attachments",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "clean": "rm -rf dist *.tsbuildinfo"
+  },
+  "dependencies": {
+    "@moiradi/db": "workspace:*",
+    "@moiradi/plugin-sdk": "workspace:*",
+    "@moiradi/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@moiradi/kernel": "workspace:*"
+  }
+}
