@@ -1,3 +1,4 @@
+export * from './attachment-store.js';
 export * from './auth-store.js';
 export * from './client.js';
 export * from './credit-store.js';

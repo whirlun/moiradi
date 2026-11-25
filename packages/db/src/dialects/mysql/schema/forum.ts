@@ -141,7 +141,9 @@ export const mrAttachments = mysqlTable(
     entityType: varchar('entity_type', { length: 32 }).notNull().default('post'),
     entityId: int('entity_id', { unsigned: true }).notNull().default(0),
     filename: varchar('filename', { length: 255 }).notNull(),
-    storageDriver: mysqlEnum('storage_driver', ['local', 's3']).notNull().default('local'),
+    storageDriver: mysqlEnum('storage_driver', ['local', 's3', 'memory'])
+      .notNull()
+      .default('local'),
     storageKey: varchar('storage_key', { length: 512 }).notNull(),
     mimeType: varchar('mime_type', { length: 128 }).notNull().default('application/octet-stream'),
     fileSize: bigint('file_size', { mode: 'number', unsigned: true }).notNull().default(0),
