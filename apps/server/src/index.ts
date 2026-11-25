@@ -1,9 +1,17 @@
-import type {
-  AttachmentStore,
-  CreditStore,
-  DmStore,
-  ForumStore,
-  NotificationStore,
+import {
+  type AttachmentStore,
+  type CreditStore,
+  type DbHandle,
+  type DmStore,
+  type ForumStore,
+  type NotificationStore,
+  createAttachmentStore,
+  createAuthStore,
+  createCreditStore,
+  createDb,
+  createDmStore,
+  createForumStore,
+  createNotificationStore,
 } from '@moiradi/db';
 import { AuthService, type AuthStore, MoiradiKernel, resolveRenderEngine } from '@moiradi/kernel';
 import {
@@ -19,7 +27,12 @@ import {
 } from '@moiradi/plugin-credits';
 import { DM_STORE_TOKEN, coreDmPlugin } from '@moiradi/plugin-dm';
 import { FORUM_STORE_TOKEN, coreForumPlugin } from '@moiradi/plugin-forum';
-import { NOTIFICATION_STORE_TOKEN, coreNotificationsPlugin } from '@moiradi/plugin-notifications';
+import {
+  NOTIFICATION_STORE_TOKEN,
+  USER_LOOKUP_TOKEN,
+  type UserLookupPort,
+  coreNotificationsPlugin,
+} from '@moiradi/plugin-notifications';
 import { type PhpHostClient, phpCompatPlugin } from '@moiradi/plugin-php-compat';
 import { definePlugin } from '@moiradi/plugin-sdk';
 import { EnvConfigSchema, type RenderMode } from '@moiradi/shared';
@@ -31,6 +44,9 @@ import { registerCsrfGuard } from './csrf-guard.js';
 import { registerStranglerGateway } from './gateway-routes.js';
 
 export interface CreateServerOptions {
+  readonly dbHandle?: DbHandle;
+  /** When true (default outside `NODE_ENV=test` if no stores are injected), auto-connects DB from env. */
+  readonly autoConnectDb?: boolean;
   readonly authStore?: AuthStore;
   readonly forumStore?: ForumStore;
   readonly creditStore?: CreditStore;
@@ -39,6 +55,7 @@ export interface CreateServerOptions {
   readonly attachmentStorage?: StorageDriver;
   readonly notificationStore?: NotificationStore;
   readonly dmStore?: DmStore;
+  readonly userLookup?: UserLookupPort;
   readonly sessionSecret?: string;
   readonly renderMode?: RenderMode;
   readonly phpHostClient?: PhpHostClient;
@@ -49,9 +66,55 @@ export async function createServer(options: CreateServerOptions = {}) {
   const env = EnvConfigSchema.parse(process.env);
   const renderMode = options.renderMode ?? env.RENDER_MODE;
   const sessionSecret = options.sessionSecret ?? env.SESSION_SECRET;
+
+  const hasInjectedStores = Boolean(
+    options.authStore ||
+      options.forumStore ||
+      options.creditStore ||
+      options.attachmentStore ||
+      options.notificationStore ||
+      options.dmStore,
+  );
+  const shouldAutoConnect =
+    options.autoConnectDb ?? (!options.dbHandle && !hasInjectedStores && env.NODE_ENV !== 'test');
+
+  let ownedDbHandle: DbHandle | null = null;
+  let dbHandle: DbHandle | null = options.dbHandle ?? null;
+  if (!dbHandle && shouldAutoConnect) {
+    ownedDbHandle = createDb({
+      dialect: env.DB_DIALECT,
+      host: env.DB_HOST,
+      port: env.DB_PORT,
+      database: env.DB_NAME,
+      user: env.DB_USER,
+      password: env.DB_PASSWORD,
+    });
+    dbHandle = ownedDbHandle;
+  }
+
+  const authStore = options.authStore ?? (dbHandle ? createAuthStore(dbHandle) : undefined);
+  const forumStore = options.forumStore ?? (dbHandle ? createForumStore(dbHandle) : undefined);
+  const creditStore = options.creditStore ?? (dbHandle ? createCreditStore(dbHandle) : undefined);
+  const attachmentStore =
+    options.attachmentStore ?? (dbHandle ? createAttachmentStore(dbHandle) : undefined);
+  const notificationStore =
+    options.notificationStore ?? (dbHandle ? createNotificationStore(dbHandle) : undefined);
+  const dmStore = options.dmStore ?? (dbHandle ? createDmStore(dbHandle) : undefined);
+
+  const userLookup: UserLookupPort | undefined =
+    options.userLookup ??
+    (authStore
+      ? {
+          async findUserIdByUsername(username) {
+            const found = await authStore.findUserForLogin(username);
+            return found ? found.user.id : null;
+          },
+        }
+      : undefined);
+
   const kernel = new MoiradiKernel();
 
-  // Provide injected Ring-1 stores to plugins via kernel DI without leaking DB drivers
+  // Provide Ring-1 stores to plugins via kernel DI without leaking DB drivers
   const storeProviderPlugin = definePlugin({
     manifest: {
       id: '@moiradi/server-stores',
@@ -60,40 +123,43 @@ export async function createServer(options: CreateServerOptions = {}) {
       ring: 1,
     },
     register(ctx) {
-      if (options.forumStore) ctx.services.provide(FORUM_STORE_TOKEN, options.forumStore);
-      if (options.creditStore) ctx.services.provide(CREDIT_STORE_TOKEN, options.creditStore);
-      if (options.attachmentStore) {
-        ctx.services.provide(ATTACHMENT_STORE_TOKEN, options.attachmentStore);
-      }
+      if (forumStore) ctx.services.provide(FORUM_STORE_TOKEN, forumStore);
+      if (creditStore) ctx.services.provide(CREDIT_STORE_TOKEN, creditStore);
+      if (attachmentStore) ctx.services.provide(ATTACHMENT_STORE_TOKEN, attachmentStore);
       if (options.attachmentStorage) {
         ctx.services.provide(ATTACHMENT_STORAGE_TOKEN, options.attachmentStorage);
       }
-      if (options.notificationStore) {
-        ctx.services.provide(NOTIFICATION_STORE_TOKEN, options.notificationStore);
-      }
-      if (options.dmStore) ctx.services.provide(DM_STORE_TOKEN, options.dmStore);
+      if (notificationStore) ctx.services.provide(NOTIFICATION_STORE_TOKEN, notificationStore);
+      if (dmStore) ctx.services.provide(DM_STORE_TOKEN, dmStore);
+      if (userLookup) ctx.services.provide(USER_LOOKUP_TOKEN, userLookup);
     },
   });
 
   kernel.registerPlugin(storeProviderPlugin);
-  if (options.forumStore) {
+  if (forumStore) {
     kernel.registerPlugin(coreForumPlugin);
   }
-  if (options.creditStore) {
+  if (creditStore) {
     kernel.registerPlugin(coreCreditsPlugin, {
       enabled: options.creditsSettings?.enabled ?? true,
       rewardRules: options.creditsSettings?.rewardRules ?? [],
+      ...(options.creditsSettings?.defaultHideCurrencyCode !== undefined
+        ? { defaultHideCurrencyCode: options.creditsSettings.defaultHideCurrencyCode }
+        : {}),
+      ...(options.creditsSettings?.disabledHidePolicy !== undefined
+        ? { disabledHidePolicy: options.creditsSettings.disabledHidePolicy }
+        : {}),
     });
   }
-  if (options.attachmentStore) {
+  if (attachmentStore) {
     kernel.registerPlugin(coreAttachmentsPlugin, {
       signingSecret: sessionSecret,
     });
   }
-  if (options.notificationStore) {
+  if (notificationStore) {
     kernel.registerPlugin(coreNotificationsPlugin);
   }
-  if (options.dmStore) {
+  if (dmStore) {
     kernel.registerPlugin(coreDmPlugin);
   }
   if (env.DB_DIALECT === 'mysql') {
@@ -108,9 +174,9 @@ export async function createServer(options: CreateServerOptions = {}) {
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
 
-  if (options.authStore) {
+  if (authStore) {
     const authService = new AuthService({
-      store: options.authStore,
+      store: authStore,
       sessionSecret,
     });
     registerAuthMiddlewareAndRoutes(app, authService, {
@@ -145,6 +211,9 @@ export async function createServer(options: CreateServerOptions = {}) {
 
   app.addHook('onClose', async () => {
     await kernel.shutdown();
+    if (ownedDbHandle) {
+      await ownedDbHandle.close();
+    }
   });
 
   return { app, env, kernel };
