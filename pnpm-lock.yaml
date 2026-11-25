@@ -161,7 +161,39 @@ importers:
         specifier: workspace:*
         version: link:../../packages/kernel
 
+  plugins/core-dm:
+    dependencies:
+      '@moiradi/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@moiradi/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@moiradi/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+    devDependencies:
+      '@moiradi/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+
   plugins/core-forum:
+    dependencies:
+      '@moiradi/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@moiradi/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@moiradi/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+    devDependencies:
+      '@moiradi/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+
+  plugins/core-notifications:
     dependencies:
       '@moiradi/db':
         specifier: workspace:*
