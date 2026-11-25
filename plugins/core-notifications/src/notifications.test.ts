@@ -6,6 +6,7 @@ import {
   NOTIFICATION_SERVICE_TOKEN,
   NOTIFICATION_STORE_TOKEN,
   type NotificationService,
+  USER_LOOKUP_TOKEN,
   coreNotificationsPlugin,
   extractMentionedUsernames,
 } from './index.js';
@@ -85,6 +86,12 @@ describe('@moiradi/plugin-notifications', () => {
       manifest: { id: 'notif-harness', name: 'Harness', version: '0.1.0', ring: 2 },
       register(ctx) {
         ctx.services.provide(NOTIFICATION_STORE_TOKEN, store);
+        ctx.services.provide(USER_LOOKUP_TOKEN, {
+          async findUserIdByUsername(username: string) {
+            const directory: Record<string, number> = { alice: 10, bob: 20, charlie: 30 };
+            return Object.hasOwn(directory, username) ? (directory[username] ?? null) : null;
+          },
+        });
         emitEvent = (event, payload) => ctx.events.emit(event, payload);
       },
     });
@@ -104,13 +111,16 @@ describe('@moiradi/plugin-notifications', () => {
     });
     expect(await notifs.countUnread(10)).toBe(0);
 
-    // Reply by user 20 notifies thread author 10
+    // Reply by user 20 notifies thread author 10 AND mentioned @charlie (30) without duplicating @alice (10)
     await emitEvent?.('forum.post.created', {
       actorUserId: 20,
       thread: { id: 1, authorId: 10, subject: 'Hello' },
-      post: { id: 3, contentRaw: 'Nice post!' },
+      post: { id: 3, contentRaw: 'Nice post @alice, cc @charlie!' },
     });
     expect(await notifs.countUnread(10)).toBe(1);
+    expect(await notifs.countUnread(30)).toBe(1);
+    const charlieList = await notifs.listForUser({ userId: 30, unreadOnly: true });
+    expect(charlieList.items[0]?.type).toBe('forum.mention');
 
     const list = await notifs.listForUser({ userId: 10, unreadOnly: true });
     expect(list.items[0]?.type).toBe('forum.reply');

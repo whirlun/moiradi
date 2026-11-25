@@ -1,9 +1,14 @@
 import type { NotificationStore } from '@moiradi/db';
 import { definePlugin } from '@moiradi/plugin-sdk';
-import { NotificationService } from './service.js';
+import { NotificationService, extractMentionedUsernames } from './service.js';
 
 export const NOTIFICATION_SERVICE_TOKEN = 'notifications.service';
 export const NOTIFICATION_STORE_TOKEN = 'db.notificationStore';
+export const USER_LOOKUP_TOKEN = 'db.userLookup';
+
+export interface UserLookupPort {
+  findUserIdByUsername(username: string): Promise<number | null>;
+}
 
 interface ForumPostCreatedPayload {
   readonly actorUserId?: number;
@@ -14,6 +19,8 @@ interface ForumPostCreatedPayload {
   };
   readonly post?: { readonly id: number; readonly contentRaw: string };
 }
+
+const MAX_MENTIONS_PER_POST = 10;
 
 export const coreNotificationsPlugin = definePlugin({
   manifest: {
@@ -33,23 +40,49 @@ export const coreNotificationsPlugin = definePlugin({
     const service = new NotificationService({ store, events: ctx.events });
     ctx.services.provide(NOTIFICATION_SERVICE_TOKEN, service);
 
-    // Auto-notify thread author when another user replies
+    // Auto-notify thread author and @mentioned users when a post is created
     ctx.events.on<ForumPostCreatedPayload>('forum.post.created', async (payload) => {
       const thread = payload.thread;
       const post = payload.post;
       const actorId = payload.actorUserId;
-      if (!thread || !post || !thread.authorId || !actorId || thread.authorId === actorId) {
+      if (!thread || !post || !actorId) {
         return;
       }
-      await service.notify({
-        userId: thread.authorId,
-        type: 'forum.reply',
-        category: 'forum',
-        actorUserId: actorId,
-        title: `New reply in "${thread.subject}"`,
-        body: post.contentRaw.slice(0, 200),
-        payloadJson: { threadId: thread.id, postId: post.id },
-      });
+
+      const notifiedUserIds = new Set<number>([actorId]);
+      if (thread.authorId && !notifiedUserIds.has(thread.authorId)) {
+        notifiedUserIds.add(thread.authorId);
+        await service.notify({
+          userId: thread.authorId,
+          type: 'forum.reply',
+          category: 'forum',
+          actorUserId: actorId,
+          title: `New reply in "${thread.subject}"`,
+          body: post.contentRaw.slice(0, 200),
+          payloadJson: { threadId: thread.id, postId: post.id },
+        });
+      }
+
+      if (ctx.services.has(USER_LOOKUP_TOKEN)) {
+        const userLookup = ctx.services.get<UserLookupPort>(USER_LOOKUP_TOKEN);
+        const mentions = extractMentionedUsernames(post.contentRaw).slice(0, MAX_MENTIONS_PER_POST);
+        for (const username of mentions) {
+          const targetUserId = await userLookup.findUserIdByUsername(username);
+          if (!targetUserId || notifiedUserIds.has(targetUserId)) {
+            continue;
+          }
+          notifiedUserIds.add(targetUserId);
+          await service.notify({
+            userId: targetUserId,
+            type: 'forum.mention',
+            category: 'forum',
+            actorUserId: actorId,
+            title: `You were mentioned in "${thread.subject}"`,
+            body: post.contentRaw.slice(0, 200),
+            payloadJson: { threadId: thread.id, postId: post.id },
+          });
+        }
+      }
     });
 
     ctx.logger.info('Core Notifications plugin booted');
