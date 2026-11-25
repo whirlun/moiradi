@@ -128,7 +128,22 @@ export const FORUM_EVENTS = {
 export const FORUM_HOOKS = {
   POST_BEFORE_SAVE: 'forum.post.beforeSave',
   POST_AFTER_RENDER: 'forum.post.afterRender',
+  HIDE_CAN_VIEW: 'forum.hide.canView',
 } as const;
+
+export interface HideCanViewState {
+  readonly allowed: boolean;
+  readonly handled: boolean;
+}
+
+export interface HideCanViewContext {
+  readonly post: PostRecord;
+  readonly viewer: ForumViewer;
+  readonly requirement: string;
+}
+
+const HIDE_TAG_REQUIREMENT_RE = /\[hide(?:=([^\]]+))?\]/gi;
+const HIDE_EXPIRE_RE = /^d(\d+)(?:,(.*))?$/i;
 
 export function buildForumTree(forums: readonly ForumRecord[]): readonly ForumTreeNode[] {
   const byParent = new Map<number | null, ForumRecord[]>();
@@ -211,11 +226,56 @@ export class ForumService {
   async renderPostForViewer(post: PostRecord, viewer: ForumViewer): Promise<RenderedPost> {
     const isAuthor = viewer.userId !== null && post.authorId === viewer.userId;
     const isMod = Boolean(viewer.isModerator);
-    let repliedCache: boolean | null = null;
+    const resolvedGates = new Map<string, boolean>();
 
-    // Pre-check reply status if post contains a [hide] block and viewer isn't author/mod
-    if (!isAuthor && !isMod && viewer.userId !== null && /\[hide[\]=]/i.test(post.contentRaw)) {
-      repliedCache = await this.store.hasUserRepliedToThread(post.threadId, viewer.userId);
+    if (!isAuthor && !isMod && /\[hide[\]=]/i.test(post.contentRaw)) {
+      const uniqueReqs = new Set<string>();
+      const tagRe = new RegExp(HIDE_TAG_REQUIREMENT_RE.source, 'gi');
+      for (;;) {
+        const m = tagRe.exec(post.contentRaw);
+        if (!m) break;
+        uniqueReqs.add((m[1] ?? '').trim());
+      }
+
+      let repliedCache: boolean | null = null;
+      const checkReplied = async (): Promise<boolean> => {
+        if (viewer.userId === null) return false;
+        if (repliedCache === null) {
+          repliedCache = await this.store.hasUserRepliedToThread(post.threadId, viewer.userId);
+        }
+        return repliedCache;
+      };
+
+      const nowMs = this.clock().getTime();
+      for (const rawReq of uniqueReqs) {
+        let effectiveReq = rawReq;
+        const expMatch = HIDE_EXPIRE_RE.exec(rawReq);
+        if (expMatch) {
+          const expireDays = Number.parseInt(expMatch[1] ?? '0', 10);
+          const elapsedDays = (nowMs - post.createdAt.getTime()) / 86_400_000;
+          if (expireDays > 0 && elapsedDays >= expireDays) {
+            resolvedGates.set(rawReq, true);
+            continue;
+          }
+          effectiveReq = (expMatch[2] ?? '').trim();
+        }
+
+        if (!effectiveReq || effectiveReq.toLowerCase() === 'reply') {
+          resolvedGates.set(rawReq, await checkReplied());
+          continue;
+        }
+
+        if (this.hooks) {
+          const hookResult = await this.hooks.apply<HideCanViewState, HideCanViewContext>(
+            FORUM_HOOKS.HIDE_CAN_VIEW,
+            { allowed: false, handled: false },
+            { post, viewer, requirement: effectiveReq },
+          );
+          resolvedGates.set(rawReq, hookResult.allowed);
+        } else {
+          resolvedGates.set(rawReq, false);
+        }
+      }
     }
 
     const rendered = renderContent({
@@ -225,11 +285,7 @@ export class ForumService {
         if (isAuthor || isMod) {
           return true;
         }
-        // Default Discuz! [hide] or [hide=reply]: unlocked once viewer has replied
-        if (!requirement || requirement.toLowerCase() === 'reply') {
-          return repliedCache === true;
-        }
-        return false;
+        return resolvedGates.get((requirement ?? '').trim()) === true;
       },
       ...(viewer.resolveAttachment ? { resolveAttachment: viewer.resolveAttachment } : {}),
     });

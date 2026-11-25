@@ -246,5 +246,88 @@ describe('@moiradi/plugin-credits', () => {
         operation: 'admin_grant',
       }),
     ).rejects.toMatchObject({ code: 'CREDITS_DISABLED' });
+
+    // Disabled credits plugin unlocks legacy [hide=50] by default (disabledHidePolicy: 'unlock')
+    const unlockedByPolicy = await kernel.applyHook(
+      'forum.hide.canView',
+      { allowed: false, handled: false },
+      { viewer: { userId: 20 }, requirement: '50' },
+    );
+    expect(unlockedByPolicy).toEqual({ allowed: true, handled: true });
+
+    // Unknown non-credit [hide=vip_only] remains untouched (fails closed)
+    const unknownGate = await kernel.applyHook(
+      'forum.hide.canView',
+      { allowed: false, handled: false },
+      { viewer: { userId: 20 }, requirement: 'vip_only' },
+    );
+    expect(unknownGate).toEqual({ allowed: false, handled: false });
+  });
+
+  it('evaluates [hide=50] against user balance when enabled and respects disabledHidePolicy=keep_locked', async () => {
+    const store = createMemoryCreditStore(seedCurrencies);
+    const harness = definePlugin({
+      manifest: { id: 'credits-hide-harness', name: 'Harness', version: '0.1.0', ring: 2 },
+      register(ctx) {
+        ctx.services.provide(CREDIT_STORE_TOKEN, store);
+      },
+    });
+
+    const kernel = new MoiradiKernel();
+    kernel.registerPlugin(harness);
+    kernel.registerPlugin(coreCreditsPlugin, {
+      enabled: true,
+      defaultHideCurrencyCode: 'gold',
+    });
+    await kernel.start();
+
+    const credits = kernel.getService<CreditService>(CREDIT_SERVICE_TOKEN);
+    await credits.adjustBalance({
+      userId: 20,
+      currencyCode: 'gold',
+      delta: 60,
+      operation: 'grant',
+    });
+
+    // Guest is locked
+    expect(
+      await kernel.applyHook(
+        'forum.hide.canView',
+        { allowed: false, handled: false },
+        { viewer: { userId: null }, requirement: '50' },
+      ),
+    ).toEqual({ allowed: false, handled: true });
+
+    // User 20 (60 gold) unlocks [hide=50] but not [hide=100]
+    expect(
+      await kernel.applyHook(
+        'forum.hide.canView',
+        { allowed: false, handled: false },
+        { viewer: { userId: 20 }, requirement: '50' },
+      ),
+    ).toEqual({ allowed: true, handled: true });
+    expect(
+      await kernel.applyHook(
+        'forum.hide.canView',
+        { allowed: false, handled: false },
+        { viewer: { userId: 20 }, requirement: '100' },
+      ),
+    ).toEqual({ allowed: false, handled: true });
+
+    // keep_locked policy keeps [hide=50] locked when credits are disabled
+    const lockedKernel = new MoiradiKernel();
+    lockedKernel.registerPlugin(harness);
+    lockedKernel.registerPlugin(coreCreditsPlugin, {
+      enabled: false,
+      disabledHidePolicy: 'keep_locked',
+    });
+    await lockedKernel.start();
+    expect(
+      await lockedKernel.applyHook(
+        'forum.hide.canView',
+        { allowed: false, handled: false },
+        { viewer: { userId: 20 }, requirement: '50' },
+      ),
+    ).toEqual({ allowed: false, handled: true });
   });
 });
