@@ -129,6 +129,22 @@ importers:
         specifier: ^3.25.30
         version: 3.25.76
 
+  plugins/core-credits:
+    dependencies:
+      '@moiradi/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@moiradi/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@moiradi/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+    devDependencies:
+      '@moiradi/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+
   plugins/core-forum:
     dependencies:
       '@moiradi/db':
