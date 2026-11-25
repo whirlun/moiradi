@@ -1,6 +1,7 @@
 import type { AuthService, RequestAuthContext } from '@moiradi/kernel';
 import { LoginBodySchema } from '@moiradi/shared';
 import type { FastifyInstance } from 'fastify';
+import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 
 export const SESSION_COOKIE_NAME = 'mr_session';
 
@@ -62,46 +63,44 @@ export function registerAuthMiddlewareAndRoutes(
     auth: request.auth,
   }));
 
-  app.post('/api/v1/auth/login', async (request, reply) => {
-    const parsed = LoginBodySchema.safeParse(request.body);
-    if (!parsed.success) {
-      return reply.code(400).send({
-        error: 'VALIDATION_ERROR',
-        message: 'Invalid login payload.',
+  const typedApp = app.withTypeProvider<ZodTypeProvider>();
+
+  typedApp.post(
+    '/api/v1/auth/login',
+    { schema: { body: LoginBodySchema } },
+    async (request, reply) => {
+      const result = await authService.loginWithPassword({
+        identifier: request.body.identifier,
+        password: request.body.password,
+        ...(request.body.secques !== undefined ? { secques: request.body.secques } : {}),
+        ip: request.ip,
+        userAgent: request.headers['user-agent'] ?? '',
       });
-    }
 
-    const result = await authService.loginWithPassword({
-      identifier: parsed.data.identifier,
-      password: parsed.data.password,
-      ...(parsed.data.secques !== undefined ? { secques: parsed.data.secques } : {}),
-      ip: request.ip,
-      userAgent: request.headers['user-agent'] ?? '',
-    });
+      if (!result.ok) {
+        const status =
+          result.code === 'ACCOUNT_INACTIVE' ? 403 : result.code === 'REQUIRES_SECQUES' ? 428 : 401;
+        return reply.code(status).send({
+          error: result.code,
+          requiresSecques: result.requiresSecques,
+        });
+      }
 
-    if (!result.ok) {
-      const status =
-        result.code === 'ACCOUNT_INACTIVE' ? 403 : result.code === 'REQUIRES_SECQUES' ? 428 : 401;
-      return reply.code(status).send({
-        error: result.code,
-        requiresSecques: result.requiresSecques,
+      reply.header(
+        'Set-Cookie',
+        serializeSessionCookie(result.rawToken, {
+          maxAgeSec: 60 * 60 * 24 * 30,
+          secure: options.isProduction,
+        }),
+      );
+
+      return reply.code(200).send({
+        ok: true,
+        upgraded: result.upgraded,
+        user: result.user,
       });
-    }
-
-    reply.header(
-      'Set-Cookie',
-      serializeSessionCookie(result.rawToken, {
-        maxAgeSec: 60 * 60 * 24 * 30,
-        secure: options.isProduction,
-      }),
-    );
-
-    return reply.code(200).send({
-      ok: true,
-      upgraded: result.upgraded,
-      user: result.user,
-    });
-  });
+    },
+  );
 
   app.post('/api/v1/auth/logout', async (request, reply) => {
     const cookies = parseCookieHeader(request.headers.cookie);

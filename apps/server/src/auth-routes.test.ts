@@ -77,13 +77,14 @@ describe('Fastify Auth Middleware & /api/v1/auth/* routes', () => {
       expect(meRes.statusCode).toBe(200);
       expect(meRes.json().authenticated).toBe(true);
       expect(meRes.json().auth.userId).toBe(101);
-      expect(meRes.json().auth.csrfToken).toHaveLength(32);
+      const csrfToken = String(meRes.json().auth.csrfToken);
+      expect(csrfToken).toHaveLength(32);
 
-      // Logout
+      // Logout requires 128-bit X-CSRF-Token
       const logoutRes = await app.inject({
         method: 'POST',
         url: '/api/v1/auth/logout',
-        headers: { cookie: cookiePair },
+        headers: { cookie: cookiePair, 'x-csrf-token': csrfToken },
       });
       expect(logoutRes.statusCode).toBe(200);
 
