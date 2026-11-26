@@ -2,6 +2,8 @@ import type { ThemeForumNode, ThemePostEntry, ThemeThreadSummary } from '@moirad
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  Composer,
+  ComposerPage,
   DefaultLayout,
   ForumPage,
   HomePage,
@@ -91,6 +93,7 @@ describe('@moiradi/theme-default-native', () => {
     expect(typeof defaultNativeTheme.pages?.home).toBe('function');
     expect(typeof defaultNativeTheme.pages?.forum).toBe('function');
     expect(typeof defaultNativeTheme.pages?.thread).toBe('function');
+    expect(typeof defaultNativeTheme.pages?.composer).toBe('function');
     expect(typeof defaultNativeTheme.pages?.notFound).toBe('function');
   });
 
@@ -251,5 +254,74 @@ describe('@moiradi/theme-default-native', () => {
     expect(formatRelativeTime('2026-11-26T19:00:00.000Z', now)).toBe('3h ago');
     expect(formatRelativeTime('2026-11-24T22:00:00.000Z', now)).toBe('2d ago');
     expect(formatRelativeTime('not-a-date', now)).toBe('not-a-date');
+  });
+
+  it('renders dual-format Composer, ComposerPage, and ThreadPage reply/locked states', () => {
+    const composerHtml = renderToStaticMarkup(
+      <Composer
+        mode="thread"
+        initialFormat="bbcode"
+        initialContent="[b]Hello[/b]"
+        submitting={false}
+        error={null}
+        onSubmit={vi.fn()}
+        onPreview={vi.fn(async () => '<p><strong>Hello</strong></p>')}
+        onConvertBbcode={vi.fn(async () => '**Hello**')}
+        onUploadAttachment={vi.fn(async () => ({ id: 1, filename: 'a.png', downloadUrl: '/a' }))}
+        renderSlot={(name) => <span data-slot={name} />}
+      />,
+    );
+    expect(composerHtml).toContain('Topic title');
+    expect(composerHtml).toContain('Markdown');
+    expect(composerHtml).toContain('BBCode');
+    expect(composerHtml).toContain('Convert to Markdown');
+    expect(composerHtml).toContain('Attach');
+    expect(composerHtml).toContain('Publish topic');
+    expect(composerHtml).toContain('data-slot="composer.toolbar"');
+
+    const pageHtml = renderToStaticMarkup(
+      <ComposerPage
+        forumId={2}
+        forum={SAMPLE_FORUMS[0]?.children[0] ?? null}
+        parentForum={SAMPLE_FORUMS[0] ?? null}
+        canCreateThread={true}
+        submitting={false}
+        error={null}
+        onNavigate={vi.fn()}
+        onSubmit={vi.fn()}
+        onPreview={vi.fn(async () => '')}
+        onConvertBbcode={vi.fn(async () => '')}
+        onUploadAttachment={vi.fn(async () => ({ id: 1, filename: 'a.png', downloadUrl: '/a' }))}
+        renderSlot={() => null}
+      />,
+    );
+    expect(pageHtml).toContain('New topic');
+    expect(pageHtml).toContain('General Discussion');
+
+    const lockedHtml = renderToStaticMarkup(
+      <ThreadPage
+        threadId={101}
+        thread={{ ...SAMPLE_THREAD, isLocked: true }}
+        forum={SAMPLE_FORUMS[0]?.children[0] ?? null}
+        tags={[]}
+        posts={SAMPLE_POSTS}
+        pagination={{ page: 1, pageSize: 20, total: 1 }}
+        loading={false}
+        error={null}
+        bookmarked={false}
+        likedPostIds={new Set()}
+        canInteract={true}
+        onNavigate={vi.fn()}
+        onPageChange={vi.fn()}
+        onToggleBookmark={vi.fn()}
+        onToggleReaction={vi.fn()}
+        onSubmitReply={vi.fn()}
+        onPreviewContent={vi.fn(async () => '')}
+        onRetry={vi.fn()}
+        renderSlot={() => null}
+      />,
+    );
+    expect(lockedHtml).toContain('This topic is locked.');
+    expect(lockedHtml).not.toContain('Post reply');
   });
 });

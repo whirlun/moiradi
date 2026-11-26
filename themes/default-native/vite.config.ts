@@ -30,6 +30,7 @@ export default defineConfig({
         '@moiradi/theme-sdk',
       ],
       output: {
+        chunkFileNames: 'chunks/[name]-[hash].js',
         assetFileNames: (assetInfo) => {
           if (assetInfo.names.some((n) => n.endsWith('.css'))) {
             return 'theme.css';

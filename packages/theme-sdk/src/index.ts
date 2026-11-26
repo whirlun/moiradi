@@ -1,6 +1,8 @@
 import { type ContentFormat, type RenderMode, ThemeEngineSchema } from '@moiradi/shared';
 import { z } from 'zod';
 
+export type { ContentFormat, RenderMode };
+
 export const ThemeColorSchemeSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -203,6 +205,60 @@ export interface ForumPageProps<TNode = unknown> {
   readonly renderSlot: (name: ThemeSlotName) => TNode;
 }
 
+export interface ThemeUploadedAttachment {
+  readonly id: number;
+  readonly filename: string;
+  readonly downloadUrl: string;
+}
+
+export interface ComposerSubmitInput {
+  readonly subject?: string;
+  readonly contentRaw: string;
+  readonly contentFormat: ContentFormat;
+}
+
+export interface ComposerWidgetProps<TNode = unknown> {
+  readonly mode: 'thread' | 'reply';
+  readonly initialSubject?: string;
+  readonly initialContent?: string;
+  readonly initialFormat?: ContentFormat;
+  readonly submitting: boolean;
+  readonly error: string | null;
+  readonly onSubmit: (input: ComposerSubmitInput) => Promise<void> | void;
+  readonly onPreview: (contentRaw: string, format: ContentFormat) => Promise<string>;
+  readonly onConvertBbcode?: (contentRaw: string) => Promise<string>;
+  readonly onUploadAttachment?: (file: {
+    readonly filename: string;
+    readonly contentBase64: string;
+  }) => Promise<ThemeUploadedAttachment>;
+  readonly onDeleteAttachment?: (attachmentId: number) => Promise<void>;
+  readonly onCancel?: () => void;
+  readonly renderSlot: (name: ThemeSlotName) => TNode;
+}
+
+export interface ComposerPageProps<TNode = unknown> {
+  readonly forumId: number;
+  readonly forum: ThemeForumNode | null;
+  readonly parentForum: ThemeForumNode | null;
+  readonly canCreateThread: boolean;
+  readonly submitting: boolean;
+  readonly error: string | null;
+  readonly onNavigate: (path: string) => void;
+  readonly onSubmit: (input: {
+    readonly subject: string;
+    readonly contentRaw: string;
+    readonly contentFormat: ContentFormat;
+  }) => Promise<void> | void;
+  readonly onPreview: (contentRaw: string, format: ContentFormat) => Promise<string>;
+  readonly onConvertBbcode: (contentRaw: string) => Promise<string>;
+  readonly onUploadAttachment: (file: {
+    readonly filename: string;
+    readonly contentBase64: string;
+  }) => Promise<ThemeUploadedAttachment>;
+  readonly onDeleteAttachment?: (attachmentId: number) => Promise<void>;
+  readonly renderSlot: (name: ThemeSlotName) => TNode;
+}
+
 export interface ThreadPageProps<TNode = unknown> {
   readonly threadId: number;
   readonly thread: ThemeThreadSummary | null;
@@ -215,10 +271,23 @@ export interface ThreadPageProps<TNode = unknown> {
   readonly bookmarked: boolean;
   readonly likedPostIds: ReadonlySet<number>;
   readonly canInteract: boolean;
+  readonly replySubmitting?: boolean;
+  readonly replyError?: string | null;
   readonly onNavigate: (path: string) => void;
   readonly onPageChange: (page: number) => void;
   readonly onToggleBookmark: () => void;
   readonly onToggleReaction: (postId: number, reaction: string) => void;
+  readonly onSubmitReply?: (input: {
+    readonly contentRaw: string;
+    readonly contentFormat: ContentFormat;
+  }) => Promise<void> | void;
+  readonly onPreviewContent?: (contentRaw: string, format: ContentFormat) => Promise<string>;
+  readonly onConvertBbcode?: (contentRaw: string) => Promise<string>;
+  readonly onUploadAttachment?: (file: {
+    readonly filename: string;
+    readonly contentBase64: string;
+  }) => Promise<ThemeUploadedAttachment>;
+  readonly onDeleteAttachment?: (attachmentId: number) => Promise<void>;
   readonly onRetry: () => void;
   readonly renderSlot: (name: ThemeSlotName) => TNode;
 }

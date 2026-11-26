@@ -1,5 +1,6 @@
 import type { ThreadPageProps } from '@moiradi/theme-sdk';
 import type { ReactNode } from 'react';
+import { Composer } from '../components/Composer.js';
 import { Pagination } from '../components/Pagination.js';
 import { TimeLabel } from '../components/TimeLabel.js';
 
@@ -15,10 +16,17 @@ export function ThreadPage({
   bookmarked,
   likedPostIds,
   canInteract,
+  replySubmitting = false,
+  replyError = null,
   onNavigate,
   onPageChange,
   onToggleBookmark,
   onToggleReaction,
+  onSubmitReply,
+  onPreviewContent,
+  onConvertBbcode,
+  onUploadAttachment,
+  onDeleteAttachment,
   onRetry,
   renderSlot,
 }: ThreadPageProps<ReactNode>) {
@@ -210,6 +218,32 @@ export function ThreadPage({
       )}
 
       <Pagination pagination={pagination} onPageChange={onPageChange} />
+
+      {thread?.isLocked ? (
+        <div className="card bg-base-100 border border-base-300 px-5 py-4 text-sm text-base-content/60">
+          This topic is locked.
+        </div>
+      ) : canInteract && thread && onSubmitReply && onPreviewContent ? (
+        <section className="space-y-3 pt-2">
+          <h2 className="text-base font-semibold tracking-tight">Reply</h2>
+          <Composer
+            mode="reply"
+            submitting={replySubmitting}
+            error={replyError}
+            onSubmit={(input) =>
+              onSubmitReply({
+                contentRaw: input.contentRaw,
+                contentFormat: input.contentFormat,
+              })
+            }
+            onPreview={onPreviewContent}
+            {...(onConvertBbcode ? { onConvertBbcode } : {})}
+            {...(onUploadAttachment ? { onUploadAttachment } : {})}
+            {...(onDeleteAttachment ? { onDeleteAttachment } : {})}
+            renderSlot={renderSlot}
+          />
+        </section>
+      ) : null}
     </div>
   );
 }

@@ -1,14 +1,18 @@
 import './styles/theme.css';
 import { defineTheme } from '@moiradi/theme-sdk';
+import { Composer } from './components/Composer.js';
 import { DefaultLayout } from './components/Layout.js';
+import { ComposerPage } from './pages/ComposerPage.js';
 import { ForumPage } from './pages/ForumPage.js';
 import { HomePage } from './pages/HomePage.js';
 import { NotFoundPage } from './pages/NotFoundPage.js';
 import { ThreadPage } from './pages/ThreadPage.js';
 
+export { Composer } from './components/Composer.js';
 export { DefaultLayout } from './components/Layout.js';
 export { Pagination } from './components/Pagination.js';
 export { TimeLabel, formatRelativeTime } from './components/TimeLabel.js';
+export { ComposerPage } from './pages/ComposerPage.js';
 export { ForumPage } from './pages/ForumPage.js';
 export { HomePage } from './pages/HomePage.js';
 export { NotFoundPage } from './pages/NotFoundPage.js';
@@ -33,7 +37,11 @@ export const defaultNativeTheme = defineTheme({
     home: HomePage,
     forum: ForumPage,
     thread: ThreadPage,
+    composer: ComposerPage,
     notFound: NotFoundPage,
+  },
+  components: {
+    Composer,
   },
 });
 

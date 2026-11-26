@@ -1,4 +1,6 @@
+import { bbcodeToMarkdown, renderContent } from '@moiradi/shared';
 import type {
+  ContentFormat,
   ThemeAuthView,
   ThemeForumNode,
   ThemePostEntry,
@@ -7,7 +9,14 @@ import type {
 } from '@moiradi/theme-sdk';
 import { StrictMode, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { DefaultLayout, ForumPage, HomePage, NotFoundPage, ThreadPage } from '../src/index.js';
+import {
+  ComposerPage,
+  DefaultLayout,
+  ForumPage,
+  HomePage,
+  NotFoundPage,
+  ThreadPage,
+} from '../src/index.js';
 
 const MOCK_FORUMS: readonly ThemeForumNode[] = [
   {
@@ -225,6 +234,27 @@ function findForum(
   return { forum: null, parentForum: null };
 }
 
+function previewRender(
+  raw: string,
+  format: ContentFormat,
+  attachmentMap: ReadonlyMap<number, { readonly filename: string; readonly downloadUrl: string }>,
+): string {
+  return renderContent({
+    raw,
+    format,
+    canViewHidden: () => true,
+    resolveAttachment: (attachmentId) => {
+      const att = attachmentMap.get(attachmentId);
+      if (!att) return null;
+      return {
+        url: att.downloadUrl,
+        filename: att.filename,
+        isImage: /\.(png|jpe?g|gif|webp)$/i.test(att.filename),
+      };
+    },
+  }).html;
+}
+
 function PreviewApp() {
   const [path, setPath] = useState(() => window.location.pathname || '/');
   const [colorScheme, setColorScheme] = useState<'light' | 'dark'>('light');
@@ -232,7 +262,13 @@ function PreviewApp() {
   const [bookmarked, setBookmarked] = useState(false);
   const [likedPostIds, setLikedPostIds] = useState<ReadonlySet<number>>(new Set([501]));
   const [toasts, setToasts] = useState<readonly ThemeToast[]>([]);
+  const [threads, setThreads] = useState<readonly ThemeThreadSummary[]>(MOCK_THREADS);
+  const [posts, setPosts] = useState<readonly ThemePostEntry[]>(MOCK_POSTS);
   const nextToastId = useRef(1);
+  const nextAttachId = useRef(1);
+  const uploadedAttachments = useRef(
+    new Map<number, { readonly filename: string; readonly downloadUrl: string }>(),
+  );
 
   const navigate = (nextPath: string) => {
     window.history.pushState(null, '', nextPath);
@@ -247,11 +283,38 @@ function PreviewApp() {
     }, 3500);
   };
 
-  const forumMatch = /^\/f\/(\d+)$/.exec(path.split('?')[0] ?? '');
-  const threadMatch = /^\/t\/(\d+)$/.exec(path.split('?')[0] ?? '');
+  const pathname = path.split('?')[0] ?? '';
+  const composerMatch = /^\/f\/(\d+)\/new$/.exec(pathname);
+  const forumMatch = /^\/f\/(\d+)$/.exec(pathname);
+  const threadMatch = /^\/t\/(\d+)$/.exec(pathname);
 
-  let activeRoute: 'home' | 'forum' | 'thread' | 'not_found' = 'not_found';
+  let activeRoute: 'home' | 'forum' | 'thread' | 'composer' | 'not_found' = 'not_found';
   let page = <NotFoundPage path={path} onNavigate={navigate} />;
+
+  const handlePreview = async (contentRaw: string, format: ContentFormat) =>
+    previewRender(contentRaw, format, uploadedAttachments.current);
+
+  const handleConvert = async (contentRaw: string) => bbcodeToMarkdown(contentRaw);
+
+  const handleUpload = async (file: {
+    readonly filename: string;
+    readonly contentBase64: string;
+  }) => {
+    const id = nextAttachId.current++;
+    const downloadUrl = `/api/v1/attachments/${id}/download?token=preview`;
+    uploadedAttachments.current.set(id, { filename: file.filename, downloadUrl });
+    pushToast('info', `Uploaded ${file.filename} (preview).`);
+    return {
+      id,
+      filename: file.filename,
+      downloadUrl,
+    };
+  };
+
+  const handleDeleteUpload = async (attachmentId: number) => {
+    uploadedAttachments.current.delete(attachmentId);
+    pushToast('info', `Deleted attachment #${attachmentId} (preview).`);
+  };
 
   if (path === '/' || path === '/index.html') {
     activeRoute = 'home';
@@ -265,11 +328,74 @@ function PreviewApp() {
         renderSlot={() => null}
       />
     );
+  } else if (composerMatch) {
+    activeRoute = 'composer';
+    const forumId = Number(composerMatch[1]);
+    const { forum, parentForum } = findForum(MOCK_FORUMS, forumId);
+    page = (
+      <ComposerPage
+        forumId={forumId}
+        forum={forum}
+        parentForum={parentForum}
+        canCreateThread={signedIn}
+        submitting={false}
+        error={null}
+        onNavigate={navigate}
+        onSubmit={async (input) => {
+          const newThreadId = Date.now() % 100_000;
+          const nowIso = new Date().toISOString();
+          const newThread: ThemeThreadSummary = {
+            id: newThreadId,
+            forumId,
+            authorId: 1,
+            subject: input.subject,
+            pinScope: 'none',
+            isFeatured: false,
+            isLocked: false,
+            viewsCount: 1,
+            repliesCount: 0,
+            lastPostAt: nowIso,
+          };
+          const rendered = previewRender(
+            input.contentRaw,
+            input.contentFormat,
+            uploadedAttachments.current,
+          );
+          setThreads((prev) => [newThread, ...prev]);
+          setPosts((prev) => [
+            ...prev,
+            {
+              post: {
+                id: newThreadId * 10,
+                threadId: newThreadId,
+                authorId: 1,
+                isFirst: true,
+                position: 1,
+                subject: input.subject,
+                contentRaw: input.contentRaw,
+                contentFormat: input.contentFormat,
+                html: rendered,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+              },
+              html: rendered,
+            },
+          ]);
+          pushToast('success', 'Topic published (preview).');
+          navigate(`/t/${newThreadId}`);
+        }}
+        onPreview={handlePreview}
+        onConvertBbcode={handleConvert}
+        onUploadAttachment={handleUpload}
+        onDeleteAttachment={handleDeleteUpload}
+        renderSlot={() => null}
+      />
+    );
   } else if (forumMatch) {
     activeRoute = 'forum';
     const forumId = Number(forumMatch[1]);
     const { forum, parentForum } = findForum(MOCK_FORUMS, forumId);
-    const boardThreads = MOCK_THREADS.filter((t) => t.forumId === forumId);
+    const boardThreads = threads.filter((t) => t.forumId === forumId);
     page = (
       <ForumPage
         forumId={forumId}
@@ -289,8 +415,9 @@ function PreviewApp() {
   } else if (threadMatch) {
     activeRoute = 'thread';
     const threadId = Number(threadMatch[1]);
-    const thread = MOCK_THREADS.find((t) => t.id === threadId) ?? MOCK_THREADS[0] ?? null;
+    const thread = threads.find((t) => t.id === threadId) ?? threads[0] ?? null;
     const { forum } = thread ? findForum(MOCK_FORUMS, thread.forumId) : { forum: null };
+    const threadPosts = posts.filter((p) => p.post.threadId === (thread?.id ?? threadId));
     page = (
       <ThreadPage
         threadId={threadId}
@@ -300,8 +427,8 @@ function PreviewApp() {
           { id: 1, name: 'announcement', color: '#2563eb' },
           { id: 2, name: 'theme', color: '#0ea5e9' },
         ]}
-        posts={MOCK_POSTS}
-        pagination={{ page: 1, pageSize: 20, total: 2 }}
+        posts={threadPosts.length > 0 ? threadPosts : MOCK_POSTS}
+        pagination={{ page: 1, pageSize: 20, total: Math.max(threadPosts.length, 2) }}
         loading={false}
         error={null}
         bookmarked={bookmarked}
@@ -322,6 +449,41 @@ function PreviewApp() {
             return next;
           });
         }}
+        onSubmitReply={async (input) => {
+          const nowIso = new Date().toISOString();
+          const rendered = previewRender(
+            input.contentRaw,
+            input.contentFormat,
+            uploadedAttachments.current,
+          );
+          const tid = thread?.id ?? threadId;
+          const currentPosts = posts.filter((p) => p.post.threadId === tid);
+          const nextPos = currentPosts.length + 1;
+          setPosts((prev) => [
+            ...prev,
+            {
+              post: {
+                id: Date.now(),
+                threadId: tid,
+                authorId: 1,
+                isFirst: false,
+                position: nextPos,
+                subject: '',
+                contentRaw: input.contentRaw,
+                contentFormat: input.contentFormat,
+                html: rendered,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+              },
+              html: rendered,
+            },
+          ]);
+          pushToast('success', 'Reply posted (preview).');
+        }}
+        onPreviewContent={handlePreview}
+        onConvertBbcode={handleConvert}
+        onUploadAttachment={handleUpload}
+        onDeleteAttachment={handleDeleteUpload}
         onRetry={() => {}}
         renderSlot={() => null}
       />
