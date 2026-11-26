@@ -2,7 +2,12 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
-    include: ['packages/**/*.test.ts', 'plugins/**/*.test.ts', 'apps/**/*.test.ts'],
+    include: [
+      'packages/**/*.test.ts',
+      'plugins/**/*.test.ts',
+      'apps/**/*.test.{ts,tsx}',
+      'themes/**/*.test.{ts,tsx}',
+    ],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html', 'lcov'],

@@ -126,13 +126,115 @@ export interface ThemeComponentMap {
   readonly [key: string]: unknown;
 }
 
+export interface ThemePagesMap {
+  readonly home?: unknown;
+  readonly forum?: unknown;
+  readonly thread?: unknown;
+  readonly composer?: unknown;
+  readonly login?: unknown;
+  readonly notifications?: unknown;
+  readonly messages?: unknown;
+  readonly settings?: unknown;
+  readonly notFound?: unknown;
+  readonly [key: string]: unknown;
+}
+
+export interface ThemeToast {
+  readonly id: number;
+  readonly kind: 'info' | 'success' | 'error';
+  readonly message: string;
+}
+
+export interface ThemePagination {
+  readonly page: number;
+  readonly pageSize: number;
+  readonly total: number;
+}
+
+export interface ThemeThreadTag {
+  readonly id: number;
+  readonly name: string;
+  readonly color: string;
+}
+
+export interface ThemePostEntry {
+  readonly post: ThemeRenderedPost;
+  readonly html: string;
+}
+
+export interface ThemeLayoutProps<TNode = unknown> {
+  readonly siteName: string;
+  readonly activeRoute: ThemeRouteName | 'not_found';
+  readonly auth: ThemeAuthView | null;
+  readonly authLoading: boolean;
+  readonly colorScheme: string;
+  readonly unreadNotifications: number;
+  readonly unreadDms: number;
+  readonly toasts: readonly ThemeToast[];
+  readonly onNavigate: (path: string) => void;
+  readonly onToggleColorScheme: () => void;
+  readonly onLogout: () => void;
+  readonly onDismissToast: (id: number) => void;
+  readonly renderSlot: (name: ThemeSlotName) => TNode;
+  readonly children: TNode;
+}
+
+export interface HomePageProps<TNode = unknown> {
+  readonly forums: readonly ThemeForumNode[];
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly onNavigate: (path: string) => void;
+  readonly onRetry: () => void;
+  readonly renderSlot: (name: ThemeSlotName) => TNode;
+}
+
+export interface ForumPageProps<TNode = unknown> {
+  readonly forumId: number;
+  readonly forum: ThemeForumNode | null;
+  readonly parentForum: ThemeForumNode | null;
+  readonly threads: readonly ThemeThreadSummary[];
+  readonly pagination: ThemePagination;
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly canCreateThread: boolean;
+  readonly onNavigate: (path: string) => void;
+  readonly onPageChange: (page: number) => void;
+  readonly onRetry: () => void;
+  readonly renderSlot: (name: ThemeSlotName) => TNode;
+}
+
+export interface ThreadPageProps<TNode = unknown> {
+  readonly threadId: number;
+  readonly thread: ThemeThreadSummary | null;
+  readonly forum: ThemeForumNode | null;
+  readonly tags: readonly ThemeThreadTag[];
+  readonly posts: readonly ThemePostEntry[];
+  readonly pagination: ThemePagination;
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly bookmarked: boolean;
+  readonly likedPostIds: ReadonlySet<number>;
+  readonly canInteract: boolean;
+  readonly onNavigate: (path: string) => void;
+  readonly onPageChange: (page: number) => void;
+  readonly onToggleBookmark: () => void;
+  readonly onToggleReaction: (postId: number, reaction: string) => void;
+  readonly onRetry: () => void;
+  readonly renderSlot: (name: ThemeSlotName) => TNode;
+}
+
+export interface NotFoundPageProps {
+  readonly path: string;
+  readonly onNavigate: (path: string) => void;
+}
+
 export interface ThemeDefinition {
   readonly manifest: ThemeManifest;
   /** Optional parent theme ID (defaults to 'default-native'). */
   readonly extends?: string;
   readonly Layout?: unknown;
   readonly layouts?: ThemeComponentMap;
-  readonly pages?: ThemeComponentMap;
+  readonly pages?: ThemePagesMap;
   readonly components?: ThemeComponentMap;
 }
 

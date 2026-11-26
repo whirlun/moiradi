@@ -1,4 +1,18 @@
+import './styles/theme.css';
 import { defineTheme } from '@moiradi/theme-sdk';
+import { DefaultLayout } from './components/Layout.js';
+import { ForumPage } from './pages/ForumPage.js';
+import { HomePage } from './pages/HomePage.js';
+import { NotFoundPage } from './pages/NotFoundPage.js';
+import { ThreadPage } from './pages/ThreadPage.js';
+
+export { DefaultLayout } from './components/Layout.js';
+export { Pagination } from './components/Pagination.js';
+export { TimeLabel, formatRelativeTime } from './components/TimeLabel.js';
+export { ForumPage } from './pages/ForumPage.js';
+export { HomePage } from './pages/HomePage.js';
+export { NotFoundPage } from './pages/NotFoundPage.js';
+export { ThreadPage } from './pages/ThreadPage.js';
 
 export const defaultNativeTheme = defineTheme({
   manifest: {
@@ -13,6 +27,13 @@ export const defaultNativeTheme = defineTheme({
       { id: 'light', name: 'Light', previewColor: '#ffffff' },
       { id: 'dark', name: 'Dark', previewColor: '#0f172a' },
     ],
+  },
+  Layout: DefaultLayout,
+  pages: {
+    home: HomePage,
+    forum: ForumPage,
+    thread: ThreadPage,
+    notFound: NotFoundPage,
   },
 });
 

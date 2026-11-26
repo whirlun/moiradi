@@ -1,0 +1,223 @@
+@import "tailwindcss";
+@plugin "daisyui";
+
+@plugin "daisyui/theme" {
+  /* biome-ignore lint/correctness/noUnknownProperty: DaisyUI v5 theme directive */
+  name: "moiradi-light";
+  /* biome-ignore lint/correctness/noUnknownProperty: DaisyUI v5 theme directive */
+  default: true;
+  /* biome-ignore lint/correctness/noUnknownProperty: DaisyUI v5 theme directive */
+  prefersdark: false;
+  color-scheme: light;
+
+  --color-base-100: #ffffff;
+  --color-base-200: #f8fafc;
+  --color-base-300: #e2e8f0;
+  --color-base-content: #0f172a;
+
+  --color-primary: #2563eb;
+  --color-primary-content: #ffffff;
+  --color-secondary: #475569;
+  --color-secondary-content: #ffffff;
+  --color-accent: #0ea5e9;
+  --color-accent-content: #ffffff;
+  --color-neutral: #1e293b;
+  --color-neutral-content: #f8fafc;
+
+  --color-info: #0284c7;
+  --color-info-content: #ffffff;
+  --color-success: #16a34a;
+  --color-success-content: #ffffff;
+  --color-warning: #d97706;
+  --color-warning-content: #ffffff;
+  --color-error: #dc2626;
+  --color-error-content: #ffffff;
+
+  --radius-selector: 0.5rem;
+  --radius-field: 0.5rem;
+  --radius-box: 0.75rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@plugin "daisyui/theme" {
+  /* biome-ignore lint/correctness/noUnknownProperty: DaisyUI v5 theme directive */
+  name: "moiradi-dark";
+  /* biome-ignore lint/correctness/noUnknownProperty: DaisyUI v5 theme directive */
+  default: false;
+  /* biome-ignore lint/correctness/noUnknownProperty: DaisyUI v5 theme directive */
+  prefersdark: true;
+  color-scheme: dark;
+
+  --color-base-100: #1e293b;
+  --color-base-200: #0f172a;
+  --color-base-300: #334155;
+  --color-base-content: #f1f5f9;
+
+  --color-primary: #60a5fa;
+  --color-primary-content: #0f172a;
+  --color-secondary: #94a3b8;
+  --color-secondary-content: #0f172a;
+  --color-accent: #38bdf8;
+  --color-accent-content: #0f172a;
+  --color-neutral: #334155;
+  --color-neutral-content: #f1f5f9;
+
+  --color-info: #38bdf8;
+  --color-info-content: #0f172a;
+  --color-success: #4ade80;
+  --color-success-content: #0f172a;
+  --color-warning: #fbbf24;
+  --color-warning-content: #0f172a;
+  --color-error: #f87171;
+  --color-error-content: #0f172a;
+
+  --radius-selector: 0.5rem;
+  --radius-field: 0.5rem;
+  --radius-box: 0.75rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+/* Standardized Moiradi --mr-* semantic tokens so plugin slots inherit theme styling */
+:root,
+[data-color-scheme="light"] {
+  --mr-bg: #f8fafc;
+  --mr-surface: #ffffff;
+  --mr-surface-subtle: #f1f5f9;
+  --mr-border: #e2e8f0;
+  --mr-text: #0f172a;
+  --mr-text-muted: #64748b;
+  --mr-font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    sans-serif;
+  --mr-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --mr-accent: #2563eb;
+  --mr-accent-hover: #1d4ed8;
+  --mr-danger: #dc2626;
+  --mr-success: #16a34a;
+  --mr-warning: #d97706;
+  --mr-radius-sm: 0.5rem;
+  --mr-radius-md: 0.75rem;
+  --mr-max-width: 64rem;
+}
+
+[data-color-scheme="dark"],
+[data-theme="moiradi-dark"] {
+  --mr-bg: #0f172a;
+  --mr-surface: #1e293b;
+  --mr-surface-subtle: #283548;
+  --mr-border: #334155;
+  --mr-text: #f1f5f9;
+  --mr-text-muted: #94a3b8;
+  --mr-accent: #60a5fa;
+  --mr-accent-hover: #93c5fd;
+  --mr-danger: #f87171;
+  --mr-success: #4ade80;
+  --mr-warning: #fbbf24;
+}
+
+/* Server-sanitized post HTML typography */
+.mr-prose {
+  font-size: 0.9375rem;
+  line-height: 1.7;
+  color: var(--mr-text);
+  overflow-wrap: anywhere;
+}
+
+.mr-prose > :first-child {
+  margin-top: 0;
+}
+
+.mr-prose > :last-child {
+  margin-bottom: 0;
+}
+
+.mr-prose p {
+  margin: 0.75rem 0;
+}
+
+.mr-prose a {
+  color: var(--mr-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.mr-prose a:hover {
+  color: var(--mr-accent-hover);
+}
+
+.mr-prose blockquote {
+  margin: 0.875rem 0;
+  padding: 0.5rem 0.875rem;
+  border-left: 3px solid var(--mr-border);
+  background: var(--mr-surface-subtle);
+  border-radius: 0 var(--mr-radius-sm) var(--mr-radius-sm) 0;
+  color: var(--mr-text-muted);
+}
+
+.mr-prose pre {
+  margin: 0.875rem 0;
+  padding: 0.875rem 1rem;
+  border-radius: var(--mr-radius-sm);
+  background: var(--mr-surface-subtle);
+  border: 1px solid var(--mr-border);
+  overflow-x: auto;
+  font-family: var(--mr-font-mono);
+  font-size: 0.85rem;
+  line-height: 1.55;
+}
+
+.mr-prose code {
+  font-family: var(--mr-font-mono);
+  font-size: 0.85em;
+  padding: 0.125rem 0.35rem;
+  border-radius: 0.25rem;
+  background: var(--mr-surface-subtle);
+}
+
+.mr-prose pre code {
+  padding: 0;
+  background: transparent;
+}
+
+.mr-prose ul,
+.mr-prose ol {
+  margin: 0.75rem 0;
+  padding-left: 1.5rem;
+}
+
+.mr-prose ul {
+  list-style-type: disc;
+}
+
+.mr-prose ol {
+  list-style-type: decimal;
+}
+
+.mr-prose img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--mr-radius-sm);
+  margin: 0.75rem 0;
+}
+
+.mr-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.875rem 0;
+  font-size: 0.875rem;
+}
+
+.mr-prose th,
+.mr-prose td {
+  border: 1px solid var(--mr-border);
+  padding: 0.45rem 0.75rem;
+  text-align: left;
+}
+
+.mr-prose th {
+  background: var(--mr-surface-subtle);
+  font-weight: 600;
+}
