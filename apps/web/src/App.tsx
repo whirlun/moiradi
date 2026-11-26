@@ -1,5 +1,7 @@
+import type { ContentFormat } from '@moiradi/shared';
 import { defaultNativeTheme } from '@moiradi/theme-default-native';
 import type {
+  ComposerPageProps,
   ForumPageProps,
   HomePageProps,
   NotFoundPageProps,
@@ -11,6 +13,7 @@ import type {
   ThemeSlotName,
   ThemeThreadSummary,
   ThemeThreadTag,
+  ThemeUploadedAttachment,
   ThreadPageProps,
 } from '@moiradi/theme-sdk';
 import {
@@ -113,6 +116,10 @@ function AppShell({
 
   const [bookmarkedThreads, setBookmarkedThreads] = useState<ReadonlySet<number>>(new Set());
   const [likedPosts, setLikedPosts] = useState<ReadonlySet<number>>(new Set());
+  const [composerSubmitting, setComposerSubmitting] = useState(false);
+  const [composerError, setComposerError] = useState<string | null>(null);
+  const [replySubmitting, setReplySubmitting] = useState(false);
+  const [replyError, setReplyError] = useState<string | null>(null);
 
   // Load active theme pack dynamically unless overridden or in safe mode
   useEffect(() => {
@@ -321,6 +328,91 @@ function AppShell({
     [likedPosts, store],
   );
 
+  const handlePreviewContent = useCallback(
+    async (contentRaw: string, contentFormat: ContentFormat): Promise<string> => {
+      const res = await store.api.previewContent({ contentRaw, contentFormat });
+      return res.html;
+    },
+    [store],
+  );
+
+  const handleConvertBbcode = useCallback(
+    async (contentRaw: string): Promise<string> => {
+      const res = await store.api.convertBbcodeToMarkdown(contentRaw);
+      return res.markdown;
+    },
+    [store],
+  );
+
+  const handleUploadAttachment = useCallback(
+    async (file: {
+      readonly filename: string;
+      readonly contentBase64: string;
+    }): Promise<ThemeUploadedAttachment> => {
+      const res = await store.api.uploadAttachment(file);
+      return {
+        id: res.attachment.id,
+        filename: file.filename,
+        downloadUrl: res.downloadUrl,
+      };
+    },
+    [store],
+  );
+
+  const handleDeleteAttachment = useCallback(
+    async (attachmentId: number): Promise<void> => {
+      await store.api.deleteAttachment(attachmentId);
+    },
+    [store],
+  );
+
+  const handleCreateThread = useCallback(
+    async (
+      forumId: number,
+      input: {
+        readonly subject: string;
+        readonly contentRaw: string;
+        readonly contentFormat: ContentFormat;
+      },
+    ) => {
+      setComposerSubmitting(true);
+      setComposerError(null);
+      try {
+        const res = await store.api.createThread(forumId, input);
+        store.queries.invalidatePrefix(`forum:${forumId}:`);
+        store.pushToast('success', 'Topic published.');
+        store.navigate(`/t/${res.thread.id}`);
+      } catch (err) {
+        setComposerError(err instanceof Error ? err.message : 'Unable to publish topic.');
+      } finally {
+        setComposerSubmitting(false);
+      }
+    },
+    [store],
+  );
+
+  const handleSubmitReply = useCallback(
+    async (
+      threadId: number,
+      page: number,
+      input: { readonly contentRaw: string; readonly contentFormat: ContentFormat },
+    ) => {
+      setReplySubmitting(true);
+      setReplyError(null);
+      try {
+        await store.api.createReply(threadId, input);
+        store.queries.invalidatePrefix(`thread:${threadId}:`);
+        await loadThreadDetail(threadId, page, true);
+        store.pushToast('success', 'Reply posted.');
+      } catch (err) {
+        setReplyError(err instanceof Error ? err.message : 'Unable to post reply.');
+      } finally {
+        setReplySubmitting(false);
+      }
+    },
+    [store, loadThreadDetail],
+  );
+
   const LayoutComponent = resolveComponent<ThemeLayoutProps<ReactNode>>(
     activeTheme.Layout,
     defaultNativeTheme.Layout,
@@ -336,6 +428,10 @@ function AppShell({
   const ThreadComponent = resolveComponent<ThreadPageProps<ReactNode>>(
     activeTheme.pages?.thread,
     defaultNativeTheme.pages?.thread,
+  );
+  const ComposerComponent = resolveComponent<ComposerPageProps<ReactNode>>(
+    activeTheme.pages?.composer,
+    defaultNativeTheme.pages?.composer,
   );
   const NotFoundComponent = resolveComponent<NotFoundPageProps>(
     activeTheme.pages?.notFound,
@@ -397,11 +493,37 @@ function AppShell({
         bookmarked={bookmarkedThreads.has(route.threadId)}
         likedPostIds={likedPosts}
         canInteract={Boolean(auth?.authenticated)}
+        replySubmitting={replySubmitting}
+        replyError={replyError}
         onNavigate={handleNavigate}
         onPageChange={(nextPage) => handleNavigate(`/t/${route.threadId}?page=${nextPage}`)}
         onToggleBookmark={() => void handleToggleBookmark(route.threadId)}
         onToggleReaction={(postId, reaction) => void handleToggleReaction(postId, reaction)}
+        onSubmitReply={(input) => void handleSubmitReply(route.threadId, route.page, input)}
+        onPreviewContent={handlePreviewContent}
+        onConvertBbcode={handleConvertBbcode}
+        onUploadAttachment={handleUploadAttachment}
+        onDeleteAttachment={handleDeleteAttachment}
         onRetry={() => void loadThreadDetail(route.threadId, route.page, true)}
+        renderSlot={renderSlot}
+      />
+    );
+  } else if (route.name === 'composer') {
+    const { forum, parentForum } = findForumById(forums, route.forumId);
+    pageNode = (
+      <ComposerComponent
+        forumId={route.forumId}
+        forum={forum}
+        parentForum={parentForum}
+        canCreateThread={Boolean(auth?.authenticated)}
+        submitting={composerSubmitting}
+        error={composerError}
+        onNavigate={handleNavigate}
+        onSubmit={(input) => void handleCreateThread(route.forumId, input)}
+        onPreview={handlePreviewContent}
+        onConvertBbcode={handleConvertBbcode}
+        onUploadAttachment={handleUploadAttachment}
+        onDeleteAttachment={handleDeleteAttachment}
         renderSlot={renderSlot}
       />
     );

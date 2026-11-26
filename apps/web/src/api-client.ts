@@ -236,6 +236,10 @@ export class MoiradiApiClient {
     return this.request('POST', '/attachments', input);
   }
 
+  async deleteAttachment(attachmentId: number): Promise<void> {
+    await this.request('DELETE', `/attachments/${attachmentId}`);
+  }
+
   async listNotifications(
     unreadOnly = false,
     page = 1,
@@ -305,5 +309,16 @@ export class MoiradiApiClient {
 
   async updateAppearance(prefs: Partial<AppearanceSettings>): Promise<AppearanceSettings> {
     return this.request('PATCH', '/appearance', prefs);
+  }
+
+  async previewContent(input: {
+    readonly contentRaw: string;
+    readonly contentFormat: ContentFormat;
+  }): Promise<{ readonly html: string }> {
+    return this.request('POST', '/content/preview', input);
+  }
+
+  async convertBbcodeToMarkdown(contentRaw: string): Promise<{ readonly markdown: string }> {
+    return this.request('POST', '/content/convert', { contentRaw });
   }
 }
