@@ -5,6 +5,7 @@ import {
   type DmStore,
   type ForumStore,
   type NotificationStore,
+  type ThemeStore,
   createAttachmentStore,
   createAuthStore,
   createCreditStore,
@@ -12,8 +13,15 @@ import {
   createDmStore,
   createForumStore,
   createNotificationStore,
+  createThemeStore,
 } from '@moiradi/db';
-import { AuthService, type AuthStore, MoiradiKernel, resolveRenderEngine } from '@moiradi/kernel';
+import {
+  AuthService,
+  type AuthStore,
+  MoiradiKernel,
+  ThemeRegistry,
+  resolveRenderEngine,
+} from '@moiradi/kernel';
 import {
   ATTACHMENT_STORAGE_TOKEN,
   ATTACHMENT_STORE_TOKEN,
@@ -55,6 +63,8 @@ export interface CreateServerOptions {
   readonly attachmentStorage?: StorageDriver;
   readonly notificationStore?: NotificationStore;
   readonly dmStore?: DmStore;
+  readonly themeStore?: ThemeStore;
+  readonly themeRegistry?: ThemeRegistry;
   readonly userLookup?: UserLookupPort;
   readonly sessionSecret?: string;
   readonly renderMode?: RenderMode;
@@ -100,6 +110,26 @@ export async function createServer(options: CreateServerOptions = {}) {
   const notificationStore =
     options.notificationStore ?? (dbHandle ? createNotificationStore(dbHandle) : undefined);
   const dmStore = options.dmStore ?? (dbHandle ? createDmStore(dbHandle) : undefined);
+  const themeStore = options.themeStore ?? (dbHandle ? createThemeStore(dbHandle) : undefined);
+
+  const themeRegistry = options.themeRegistry ?? new ThemeRegistry();
+  if (!themeRegistry.get('default-native')) {
+    themeRegistry.register({
+      id: 'default-native',
+      engine: 'native-ts',
+      status: 'active',
+      name: 'Moiradi Default',
+      version: '0.1.0',
+      contentHash: '01000000',
+      author: 'Moiradi Core',
+      supportsDesktop: true,
+      supportsMobile: true,
+      colorSchemes: [
+        { id: 'light', name: 'Light' },
+        { id: 'dark', name: 'Dark' },
+      ],
+    });
+  }
 
   const userLookup: UserLookupPort | undefined =
     options.userLookup ??
@@ -185,7 +215,10 @@ export async function createServer(options: CreateServerOptions = {}) {
   }
 
   registerCsrfGuard(app);
-  registerCoreApiRoutes(app, kernel);
+  registerCoreApiRoutes(app, kernel, {
+    themeRegistry,
+    ...(themeStore !== undefined ? { themeStore } : {}),
+  });
 
   app.get('/healthz', async () => ({
     status: 'ok',
@@ -203,6 +236,8 @@ export async function createServer(options: CreateServerOptions = {}) {
   registerStranglerGateway(app, {
     renderMode,
     kernel,
+    themeRegistry,
+    ...(themeStore !== undefined ? { themeStore } : {}),
     ...(options.phpHostClient !== undefined ? { phpHostClient: options.phpHostClient } : {}),
     ...(options.onInvalidateCache !== undefined
       ? { onInvalidateCache: options.onInvalidateCache }

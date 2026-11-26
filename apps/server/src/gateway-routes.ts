@@ -1,4 +1,11 @@
-import { type MoiradiKernel, type RequestAuthContext, resolveRenderEngine } from '@moiradi/kernel';
+import type { ThemeStore } from '@moiradi/db';
+import {
+  type MoiradiKernel,
+  type RequestAuthContext,
+  type ThemeRegistry,
+  renderNativeShellHtml,
+  resolveRenderEngine,
+} from '@moiradi/kernel';
 import {
   type ClassicRoute,
   type PhpHostClient,
@@ -15,9 +22,13 @@ import { parseCookieHeader } from './auth-routes.js';
 export interface StranglerGatewayOptions {
   readonly renderMode: RenderMode;
   readonly kernel: MoiradiKernel;
+  readonly themeRegistry: ThemeRegistry;
+  readonly themeStore?: ThemeStore;
   readonly phpHostClient?: PhpHostClient;
   readonly onInvalidateCache?: (cacheKey: string) => void | Promise<void>;
 }
+
+const MOBILE_UA_RE = /Mobile|Android|iPhone|iPad|iPod/i;
 
 function getFallbackGuestAuth(request: FastifyRequest): RequestAuthContext {
   if (request.auth) {
@@ -123,17 +134,45 @@ export function registerStranglerGateway(
       return dispatchToPhpHost(request, reply, targetRoute, options);
     }
 
-    // Native TS UI engine (Phase 3 will mount React 19 SSR Theme Engine here)
+    // Native TS UI engine: render importmap HTML shell for the resolved theme pack
     const canonicalNativePath =
       classicParsed !== null ? (classicToNativePath(classicParsed) ?? request.url) : request.url;
 
+    const ua = String(request.headers['user-agent'] ?? '');
+    const device = MOBILE_UA_RE.test(ua) ? 'mobile' : 'desktop';
+    const userId = request.auth?.userId ?? null;
+    const appearance =
+      userId !== null && options.themeStore
+        ? await options.themeStore.getUserAppearance(userId)
+        : null;
+    const preferredThemeId =
+      device === 'mobile' ? appearance?.mobileThemeId : appearance?.desktopThemeId;
+
+    const activeTheme = options.themeRegistry.resolveForRequest({
+      engine: 'native-ts',
+      device,
+      userPreferenceId: preferredThemeId ?? null,
+      siteDefaultId: 'default-native',
+    });
+
     reply.header('x-moiradi-engine', 'native-ts');
     reply.header('x-moiradi-native-path', canonicalNativePath);
-    return reply
-      .code(200)
-      .type('text/html; charset=utf-8')
-      .send(
-        `<!doctype html><html><head><title>Moiradi</title></head><body><div id="moiradi-root" data-path="${canonicalNativePath}">Moiradi Native UI (${options.renderMode})</div></body></html>`,
-      );
+
+    if (!activeTheme) {
+      return reply.code(503).send({
+        error: 'NO_ACTIVE_NATIVE_THEME',
+        message: 'No active native-ts theme is registered.',
+      });
+    }
+
+    const html = renderNativeShellHtml({
+      title: 'Moiradi',
+      theme: activeTheme,
+      colorScheme: appearance?.colorScheme ?? 'light',
+      renderMode: options.renderMode,
+      bootstrap: { initialPath: canonicalNativePath },
+    });
+
+    return reply.code(200).type('text/html; charset=utf-8').send(html);
   });
 }

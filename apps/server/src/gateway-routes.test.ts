@@ -74,11 +74,13 @@ describe('Strangler-Fig 3-Mode Gateway', () => {
       expect(mockPhp.captured[0]?.mode).toBe('render-template');
       expect(mockPhp.captured[0]?.auth.formhash).toHaveLength(8);
 
-      // Native thread path -> Native TS UI
+      // Native thread path -> Native TS UI importmap shell
       const nativeRes = await app.inject({ method: 'GET', url: '/t/123' });
       expect(nativeRes.statusCode).toBe(200);
       expect(nativeRes.headers['x-moiradi-engine']).toBe('native-ts');
       expect(nativeRes.headers['x-moiradi-native-path']).toBe('/t/123');
+      expect(nativeRes.body).toContain('<script type="importmap">');
+      expect(nativeRes.body).toContain('@moiradi/theme-active');
     } finally {
       await app.close();
     }

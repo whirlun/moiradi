@@ -1,4 +1,5 @@
-import type { MoiradiKernel } from '@moiradi/kernel';
+import type { ThemeStore } from '@moiradi/db';
+import type { MoiradiKernel, ThemeRegistry } from '@moiradi/kernel';
 import {
   ATTACHMENT_SERVICE_TOKEN,
   AttachmentError,
@@ -106,6 +107,13 @@ const markDmReadBodySchema = z.object({
   lastReadMessageId: z.number().int().nonnegative(),
 });
 
+const updateAppearanceBodySchema = z.object({
+  desktopThemeId: z.string().min(1).max(128).nullable().optional(),
+  mobileThemeId: z.string().min(1).max(128).nullable().optional(),
+  colorScheme: z.string().min(1).max(64).nullable().optional(),
+  renderMode: z.enum(['site-default', 'all-native', 'all-classic', 'hybrid']).optional(),
+});
+
 function isModerator(request: FastifyRequest): boolean {
   const roles = request.auth?.roleSlugs ?? [];
   return (
@@ -181,7 +189,11 @@ function tryGetService<T>(kernel: MoiradiKernel, token: string): T | null {
   }
 }
 
-export function registerCoreApiRoutes(app: FastifyInstance, kernel: MoiradiKernel): void {
+export function registerCoreApiRoutes(
+  app: FastifyInstance,
+  kernel: MoiradiKernel,
+  extra?: { readonly themeRegistry?: ThemeRegistry; readonly themeStore?: ThemeStore },
+): void {
   const api = app.withTypeProvider<ZodTypeProvider>();
   const forumService = tryGetService<ForumService>(kernel, FORUM_SERVICE_TOKEN);
   const creditService = tryGetService<CreditService>(kernel, CREDIT_SERVICE_TOKEN);
@@ -191,6 +203,63 @@ export function registerCoreApiRoutes(app: FastifyInstance, kernel: MoiradiKerne
     NOTIFICATION_SERVICE_TOKEN,
   );
   const dmService = tryGetService<DmService>(kernel, DM_SERVICE_TOKEN);
+
+  // ---------- Themes & Appearance API ----------
+  if (extra?.themeRegistry) {
+    const registry = extra.themeRegistry;
+    api.get('/api/v1/themes', async () => ({
+      themes: registry.list().filter((t) => t.status === 'active'),
+    }));
+  }
+
+  if (extra?.themeStore) {
+    const themeStore = extra.themeStore;
+    api.get('/api/v1/appearance', async (request, reply) => {
+      const userId = requireUserId(request, reply);
+      if (userId === null) return;
+      const existing = await themeStore.getUserAppearance(userId);
+      return (
+        existing ?? {
+          userId,
+          desktopThemeId: null,
+          mobileThemeId: null,
+          colorScheme: null,
+          renderMode: 'site-default' as const,
+        }
+      );
+    });
+
+    api.patch(
+      '/api/v1/appearance',
+      { schema: { body: updateAppearanceBodySchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+        const current = (await themeStore.getUserAppearance(userId)) ?? {
+          userId,
+          desktopThemeId: null,
+          mobileThemeId: null,
+          colorScheme: null,
+          renderMode: 'site-default' as const,
+        };
+        return themeStore.upsertUserAppearance({
+          userId,
+          desktopThemeId:
+            request.body.desktopThemeId !== undefined
+              ? request.body.desktopThemeId
+              : current.desktopThemeId,
+          mobileThemeId:
+            request.body.mobileThemeId !== undefined
+              ? request.body.mobileThemeId
+              : current.mobileThemeId,
+          colorScheme:
+            request.body.colorScheme !== undefined ? request.body.colorScheme : current.colorScheme,
+          renderMode:
+            request.body.renderMode !== undefined ? request.body.renderMode : current.renderMode,
+        });
+      },
+    );
+  }
 
   // ---------- Forum API ----------
   if (forumService) {
