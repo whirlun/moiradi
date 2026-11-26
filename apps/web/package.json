@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@moiradi/shared": "workspace:*",
+    "@moiradi/theme-default-native": "workspace:*",
     "@moiradi/theme-sdk": "workspace:*",
     "dompurify": "^3.5.0",
     "react": "^19.1.0",
