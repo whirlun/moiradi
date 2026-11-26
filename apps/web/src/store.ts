@@ -1,0 +1,216 @@
+import type { RenderMode } from '@moiradi/shared';
+import type { ThemeAuthView, ThemeBootstrapData, ThemeForumNode } from '@moiradi/theme-sdk';
+import type { AppearanceSettings, MoiradiApiClient } from './api-client.js';
+import { type AppRoute, parseAppRoute } from './router.js';
+
+export interface AppToast {
+  readonly id: number;
+  readonly kind: 'info' | 'success' | 'error';
+  readonly message: string;
+}
+
+export interface AppState {
+  readonly siteName: string;
+  readonly route: AppRoute;
+  readonly auth: ThemeAuthView | null;
+  readonly authLoading: boolean;
+  readonly activeThemeId: string;
+  readonly colorScheme: string;
+  readonly renderMode: RenderMode;
+  readonly appearance: AppearanceSettings | null;
+  readonly forums: readonly ThemeForumNode[];
+  readonly forumsLoaded: boolean;
+  readonly unreadNotifications: number;
+  readonly unreadDms: number;
+  readonly toasts: readonly AppToast[];
+}
+
+export type StoreListener = () => void;
+
+export interface MoiradiStoreDeps {
+  readonly api: MoiradiApiClient;
+  readonly bootstrap: ThemeBootstrapData;
+  readonly initialUrl?: string;
+}
+
+export class MoiradiAppStore {
+  readonly api: MoiradiApiClient;
+  private state: AppState;
+  private readonly listeners = new Set<StoreListener>();
+  private nextToastId = 1;
+
+  constructor(deps: MoiradiStoreDeps) {
+    this.api = deps.api;
+    const initialUrl =
+      deps.initialUrl ??
+      (typeof window !== 'undefined'
+        ? `${window.location.pathname}${window.location.search}`
+        : '/');
+
+    this.state = {
+      siteName: deps.bootstrap.siteName,
+      route: parseAppRoute(initialUrl),
+      auth: null,
+      authLoading: true,
+      activeThemeId: deps.bootstrap.activeThemeId,
+      colorScheme: deps.bootstrap.colorScheme,
+      renderMode: deps.bootstrap.renderMode,
+      appearance: null,
+      forums: [],
+      forumsLoaded: false,
+      unreadNotifications: 0,
+      unreadDms: 0,
+      toasts: [],
+    };
+  }
+
+  getState = (): AppState => this.state;
+
+  subscribe = (listener: StoreListener): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  private setState(updater: Partial<AppState> | ((prev: AppState) => AppState)): void {
+    const next =
+      typeof updater === 'function' ? updater(this.state) : { ...this.state, ...updater };
+    if (next === this.state) {
+      return;
+    }
+    this.state = next;
+    for (const listener of this.listeners) {
+      listener();
+    }
+  }
+
+  syncRouteFromUrl(url: string): void {
+    this.setState({ route: parseAppRoute(url) });
+  }
+
+  navigate(path: string): void {
+    if (typeof window !== 'undefined' && window.history) {
+      window.history.pushState(null, '', path);
+    }
+    this.setState({ route: parseAppRoute(path) });
+  }
+
+  pushToast(kind: AppToast['kind'], message: string): number {
+    const id = this.nextToastId++;
+    this.setState((prev) => ({
+      ...prev,
+      toasts: [...prev.toasts, { id, kind, message }],
+    }));
+    return id;
+  }
+
+  dismissToast(id: number): void {
+    this.setState((prev) => ({
+      ...prev,
+      toasts: prev.toasts.filter((t) => t.id !== id),
+    }));
+  }
+
+  async hydrateSession(): Promise<void> {
+    this.setState({ authLoading: true });
+    try {
+      const auth = await this.api.getMe();
+      this.setState({ auth, authLoading: false });
+      if (auth.authenticated) {
+        await Promise.all([this.refreshUnreadCounts(), this.loadAppearance()]);
+      } else {
+        this.setState({ unreadNotifications: 0, unreadDms: 0, appearance: null });
+      }
+    } catch {
+      this.setState({ auth: null, authLoading: false, unreadNotifications: 0, unreadDms: 0 });
+    }
+  }
+
+  async login(input: {
+    readonly identifier: string;
+    readonly password: string;
+    readonly secques?: { readonly questionId: number; readonly answer: string };
+  }): Promise<void> {
+    await this.api.login(input);
+    await this.hydrateSession();
+    this.pushToast('success', 'Signed in successfully.');
+  }
+
+  async logout(): Promise<void> {
+    await this.api.logout();
+    this.setState({
+      auth: {
+        authenticated: false,
+        userId: null,
+        username: null,
+        displayName: null,
+        roleSlugs: ['guest'],
+        csrfToken: '',
+      },
+      unreadNotifications: 0,
+      unreadDms: 0,
+      appearance: null,
+    });
+    this.pushToast('info', 'Signed out.');
+  }
+
+  async loadForums(force = false): Promise<readonly ThemeForumNode[]> {
+    if (this.state.forumsLoaded && !force) {
+      return this.state.forums;
+    }
+    const forums = await this.api.listForums();
+    this.setState({ forums, forumsLoaded: true });
+    return forums;
+  }
+
+  async refreshUnreadCounts(): Promise<void> {
+    if (!this.state.auth?.authenticated) {
+      return;
+    }
+    const [notifRes, dmRes] = await Promise.allSettled([
+      this.api.listNotifications(true, 1),
+      this.api.listDmConversations(1),
+    ]);
+    const unreadNotifications =
+      notifRes.status === 'fulfilled' ? notifRes.value.unreadCount : this.state.unreadNotifications;
+    const unreadDms =
+      dmRes.status === 'fulfilled'
+        ? dmRes.value.items.reduce((sum, conv) => sum + conv.unreadCount, 0)
+        : this.state.unreadDms;
+    this.setState({ unreadNotifications, unreadDms });
+  }
+
+  async loadAppearance(): Promise<void> {
+    if (!this.state.auth?.authenticated) {
+      return;
+    }
+    try {
+      const appearance = await this.api.getAppearance();
+      const nextScheme = appearance.colorScheme ?? this.state.colorScheme;
+      this.applyColorSchemeToDom(nextScheme);
+      this.setState({ appearance, colorScheme: nextScheme });
+    } catch {
+      // Appearance endpoint is optional when ThemeStore is not mounted
+    }
+  }
+
+  async setColorScheme(colorScheme: string): Promise<void> {
+    this.applyColorSchemeToDom(colorScheme);
+    this.setState({ colorScheme });
+    if (this.state.auth?.authenticated) {
+      try {
+        const updated = await this.api.updateAppearance({ colorScheme });
+        this.setState({ appearance: updated });
+      } catch {
+        // Keep local toggle responsive even if persistence is unavailable
+      }
+    }
+  }
+
+  private applyColorSchemeToDom(colorScheme: string): void {
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-color-scheme', colorScheme);
+    }
+  }
+}

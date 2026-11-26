@@ -1,0 +1,299 @@
+import type { ContentFormat, RenderMode } from '@moiradi/shared';
+import type {
+  ThemeAuthView,
+  ThemeForumNode,
+  ThemeRenderedPost,
+  ThemeThreadSummary,
+} from '@moiradi/theme-sdk';
+
+export class ApiClientError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly details?: Record<string, unknown>;
+
+  constructor(status: number, code: string, message: string, details?: Record<string, unknown>) {
+    super(message);
+    this.name = 'ApiClientError';
+    this.status = status;
+    this.code = code;
+    if (details) {
+      this.details = details;
+    }
+  }
+}
+
+export interface PaginatedResponse<T> {
+  readonly items: readonly T[];
+  readonly total: number;
+  readonly page: number;
+  readonly pageSize: number;
+}
+
+export interface ApiClientOptions {
+  readonly baseUrl?: string;
+  readonly fetchImpl?: typeof fetch;
+}
+
+export interface AppearanceSettings {
+  readonly desktopThemeId: string | null;
+  readonly mobileThemeId: string | null;
+  readonly colorScheme: string | null;
+  readonly renderMode: 'site-default' | RenderMode;
+}
+
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+export class MoiradiApiClient {
+  private readonly baseUrl: string;
+  private readonly fetchImpl: typeof fetch;
+  private csrfToken = '';
+
+  constructor(options: ApiClientOptions = {}) {
+    this.baseUrl = (options.baseUrl ?? '/api/v1').replace(/\/$/, '');
+    this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  }
+
+  getCsrfToken(): string {
+    return this.csrfToken;
+  }
+
+  setCsrfToken(token: string): void {
+    this.csrfToken = token;
+  }
+
+  private async request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    options?: { readonly skipCsrf?: boolean },
+  ): Promise<T> {
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+    };
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+    }
+    if (MUTATING_METHODS.has(method) && !options?.skipCsrf && this.csrfToken) {
+      headers['X-CSRF-Token'] = this.csrfToken;
+    }
+
+    const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      method,
+      headers,
+      credentials: 'same-origin',
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+
+    const text = await res.text();
+    const json = text
+      ? (JSON.parse(text) as { error?: unknown; message?: unknown; details?: unknown })
+      : {};
+
+    if (!res.ok) {
+      const code = typeof json.error === 'string' ? json.error : `HTTP_${res.status}`;
+      const message =
+        typeof json.message === 'string' ? json.message : `Request failed (${res.status})`;
+      const details =
+        typeof json.details === 'object' && json.details !== null
+          ? (json.details as Record<string, unknown>)
+          : undefined;
+      throw new ApiClientError(res.status, code, message, details);
+    }
+
+    return json as unknown as T;
+  }
+
+  async getMe(): Promise<ThemeAuthView> {
+    const res = await this.request<{
+      readonly authenticated: boolean;
+      readonly auth: {
+        readonly userId: number | null;
+        readonly username: string;
+        readonly roleSlugs: readonly string[];
+        readonly csrfToken: string;
+      };
+    }>('GET', '/auth/me');
+    this.csrfToken = res.auth.csrfToken ?? '';
+    return {
+      authenticated: res.authenticated,
+      userId: res.auth.userId,
+      username: res.auth.username || null,
+      displayName: res.auth.username || null,
+      roleSlugs: res.auth.roleSlugs,
+      csrfToken: this.csrfToken,
+    };
+  }
+
+  async login(input: {
+    readonly identifier: string;
+    readonly password: string;
+    readonly secques?: { readonly questionId: number; readonly answer: string };
+  }): Promise<{ readonly ok: boolean; readonly upgraded: boolean }> {
+    const res = await this.request<{ readonly ok: boolean; readonly upgraded: boolean }>(
+      'POST',
+      '/auth/login',
+      input,
+      { skipCsrf: true },
+    );
+    await this.getMe();
+    return res;
+  }
+
+  async logout(): Promise<void> {
+    await this.request('POST', '/auth/logout');
+    this.csrfToken = '';
+  }
+
+  async listForums(): Promise<readonly ThemeForumNode[]> {
+    const res = await this.request<{ readonly forums: readonly ThemeForumNode[] }>(
+      'GET',
+      '/forums',
+    );
+    return res.forums;
+  }
+
+  async listThreads(
+    forumId: number,
+    page = 1,
+    pageSize = 20,
+  ): Promise<PaginatedResponse<ThemeThreadSummary>> {
+    return this.request('GET', `/forums/${forumId}/threads?page=${page}&pageSize=${pageSize}`);
+  }
+
+  async createThread(
+    forumId: number,
+    input: {
+      readonly subject: string;
+      readonly contentRaw: string;
+      readonly contentFormat?: ContentFormat;
+    },
+  ): Promise<{ readonly thread: ThemeThreadSummary; readonly post: { readonly id: number } }> {
+    return this.request('POST', `/forums/${forumId}/threads`, input);
+  }
+
+  async getThread(
+    threadId: number,
+    page = 1,
+    pageSize = 20,
+  ): Promise<{
+    readonly thread: ThemeThreadSummary;
+    readonly tags: readonly {
+      readonly id: number;
+      readonly name: string;
+      readonly color: string;
+    }[];
+    readonly posts: PaginatedResponse<{ readonly post: ThemeRenderedPost; readonly html: string }>;
+  }> {
+    return this.request('GET', `/threads/${threadId}?page=${page}&pageSize=${pageSize}`);
+  }
+
+  async createReply(
+    threadId: number,
+    input: { readonly contentRaw: string; readonly contentFormat?: ContentFormat },
+  ): Promise<{ readonly post: { readonly id: number; readonly position: number } }> {
+    return this.request('POST', `/threads/${threadId}/replies`, input);
+  }
+
+  async editPost(
+    postId: number,
+    input: {
+      readonly subject?: string;
+      readonly contentRaw: string;
+      readonly contentFormat?: ContentFormat;
+    },
+  ): Promise<{ readonly post: { readonly id: number } }> {
+    return this.request('PATCH', `/posts/${postId}`, input);
+  }
+
+  async deletePost(postId: number): Promise<void> {
+    await this.request('DELETE', `/posts/${postId}`);
+  }
+
+  async toggleReaction(postId: number, reaction: string): Promise<{ readonly active: boolean }> {
+    return this.request('POST', `/posts/${postId}/reactions`, { reaction });
+  }
+
+  async toggleBookmark(threadId: number): Promise<{ readonly bookmarked: boolean }> {
+    return this.request('POST', `/threads/${threadId}/bookmark`, {});
+  }
+
+  async uploadAttachment(input: {
+    readonly filename: string;
+    readonly contentBase64: string;
+    readonly entityType?: string;
+    readonly entityId?: number;
+  }): Promise<{ readonly attachment: { readonly id: number }; readonly downloadUrl: string }> {
+    return this.request('POST', '/attachments', input);
+  }
+
+  async listNotifications(
+    unreadOnly = false,
+    page = 1,
+  ): Promise<
+    PaginatedResponse<{
+      readonly id: number;
+      readonly type: string;
+      readonly title: string;
+      readonly body: string;
+      readonly readAt: string | null;
+      readonly createdAt: string;
+    }> & { readonly unreadCount: number }
+  > {
+    return this.request('GET', `/notifications?unreadOnly=${unreadOnly}&page=${page}`);
+  }
+
+  async markNotificationRead(id: number): Promise<void> {
+    await this.request('POST', `/notifications/${id}/read`);
+  }
+
+  async markAllNotificationsRead(): Promise<void> {
+    await this.request('POST', '/notifications/read-all');
+  }
+
+  async listDmConversations(page = 1): Promise<
+    PaginatedResponse<{
+      readonly id: number;
+      readonly type: 'direct' | 'group';
+      readonly subject: string;
+      readonly unreadCount: number;
+      readonly lastMessageAt: string;
+    }>
+  > {
+    return this.request('GET', `/dm/conversations?page=${page}`);
+  }
+
+  async startDirectDm(
+    targetUserId: number,
+  ): Promise<{ readonly conversation: { readonly id: number } }> {
+    return this.request('POST', '/dm/conversations/direct', { targetUserId });
+  }
+
+  async listDmMessages(
+    conversationId: number,
+    page = 1,
+  ): Promise<
+    PaginatedResponse<{
+      readonly id: number;
+      readonly senderId: number;
+      readonly body: string;
+      readonly createdAt: string;
+    }>
+  > {
+    return this.request('GET', `/dm/conversations/${conversationId}/messages?page=${page}`);
+  }
+
+  async sendDmMessage(
+    conversationId: number,
+    body: string,
+  ): Promise<{ readonly message: { readonly id: number } }> {
+    return this.request('POST', `/dm/conversations/${conversationId}/messages`, { body });
+  }
+
+  async getAppearance(): Promise<AppearanceSettings> {
+    return this.request('GET', '/appearance');
+  }
+
+  async updateAppearance(prefs: Partial<AppearanceSettings>): Promise<AppearanceSettings> {
+    return this.request('PATCH', '/appearance', prefs);
+  }
+}
