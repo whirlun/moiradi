@@ -111,6 +111,15 @@ export interface ThemeBootstrapData {
   readonly activeThemeId: string;
   readonly colorScheme: string;
   readonly apiBaseUrl: string;
+  readonly slots?: readonly ClientSlotRegistration[];
+}
+
+export interface ClientSlotRegistration {
+  readonly pluginId: string;
+  readonly slotName: ThemeSlotName;
+  readonly kind: 'native-esm' | 'legacy-html';
+  readonly moduleUrl?: string;
+  readonly html?: string;
 }
 
 export interface ThemeComponentMap {
@@ -119,6 +128,9 @@ export interface ThemeComponentMap {
 
 export interface ThemeDefinition {
   readonly manifest: ThemeManifest;
+  /** Optional parent theme ID (defaults to 'default-native'). */
+  readonly extends?: string;
+  readonly Layout?: unknown;
   readonly layouts?: ThemeComponentMap;
   readonly pages?: ThemeComponentMap;
   readonly components?: ThemeComponentMap;

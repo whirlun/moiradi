@@ -9,10 +9,16 @@ export type AppRoute =
   | { readonly name: 'settings' }
   | { readonly name: 'not_found'; readonly path: string };
 
-function parsePositiveInt(raw: string | null | undefined, fallback: number): number {
-  if (!raw) return fallback;
+function parseSafePositiveId(raw: string | undefined): number | null {
+  if (!raw || raw.length > 15) return null;
   const n = Number.parseInt(raw, 10);
-  return Number.isInteger(n) && n > 0 ? n : fallback;
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+function parsePositiveInt(raw: string | null | undefined, fallback: number): number {
+  if (!raw || raw.length > 10) return fallback;
+  const n = Number.parseInt(raw, 10);
+  return Number.isSafeInteger(n) && n > 0 ? n : fallback;
 }
 
 export function parseAppRoute(rawUrl: string): AppRoute {
@@ -39,22 +45,32 @@ export function parseAppRoute(rawUrl: string): AppRoute {
 
   const dmMatch = /^\/messages\/(\d+)$/.exec(pathname);
   if (dmMatch) {
-    return { name: 'messages', conversationId: Number.parseInt(dmMatch[1] ?? '0', 10) };
+    const id = parseSafePositiveId(dmMatch[1]);
+    return id !== null
+      ? { name: 'messages', conversationId: id }
+      : { name: 'not_found', path: pathname };
   }
 
   const newThreadMatch = /^\/f\/(\d+)\/new$/.exec(pathname);
   if (newThreadMatch) {
-    return { name: 'composer', forumId: Number.parseInt(newThreadMatch[1] ?? '0', 10) };
+    const id = parseSafePositiveId(newThreadMatch[1]);
+    return id !== null ? { name: 'composer', forumId: id } : { name: 'not_found', path: pathname };
   }
 
   const forumMatch = /^\/f\/(\d+)$/.exec(pathname);
   if (forumMatch) {
-    return { name: 'forum', forumId: Number.parseInt(forumMatch[1] ?? '0', 10), page };
+    const id = parseSafePositiveId(forumMatch[1]);
+    return id !== null
+      ? { name: 'forum', forumId: id, page }
+      : { name: 'not_found', path: pathname };
   }
 
   const threadMatch = /^\/t\/(\d+)$/.exec(pathname);
   if (threadMatch) {
-    return { name: 'thread', threadId: Number.parseInt(threadMatch[1] ?? '0', 10), page };
+    const id = parseSafePositiveId(threadMatch[1]);
+    return id !== null
+      ? { name: 'thread', threadId: id, page }
+      : { name: 'not_found', path: pathname };
   }
 
   return { name: 'not_found', path: pathname };

@@ -1,6 +1,7 @@
 import type { RenderMode } from '@moiradi/shared';
 import type { ThemeAuthView, ThemeBootstrapData, ThemeForumNode } from '@moiradi/theme-sdk';
 import type { AppearanceSettings, MoiradiApiClient } from './api-client.js';
+import { QueryCache } from './query-cache.js';
 import { type AppRoute, parseAppRoute } from './router.js';
 
 export interface AppToast {
@@ -31,16 +32,19 @@ export interface MoiradiStoreDeps {
   readonly api: MoiradiApiClient;
   readonly bootstrap: ThemeBootstrapData;
   readonly initialUrl?: string;
+  readonly queryCache?: QueryCache;
 }
 
 export class MoiradiAppStore {
   readonly api: MoiradiApiClient;
+  readonly queries: QueryCache;
   private state: AppState;
   private readonly listeners = new Set<StoreListener>();
   private nextToastId = 1;
 
   constructor(deps: MoiradiStoreDeps) {
     this.api = deps.api;
+    this.queries = deps.queryCache ?? new QueryCache();
     const initialUrl =
       deps.initialUrl ??
       (typeof window !== 'undefined'
@@ -139,6 +143,7 @@ export class MoiradiAppStore {
 
   async logout(): Promise<void> {
     await this.api.logout();
+    this.queries.clear();
     this.setState({
       auth: {
         authenticated: false,
@@ -196,6 +201,9 @@ export class MoiradiAppStore {
   }
 
   async setColorScheme(colorScheme: string): Promise<void> {
+    if (!/^[a-z0-9-]+$/i.test(colorScheme)) {
+      return;
+    }
     this.applyColorSchemeToDom(colorScheme);
     this.setState({ colorScheme });
     if (this.state.auth?.authenticated) {

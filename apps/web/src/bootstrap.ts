@@ -26,6 +26,7 @@ export function readBootstrapData(
       activeThemeId: parsed.activeThemeId ?? DEFAULT_BOOTSTRAP.activeThemeId,
       colorScheme: parsed.colorScheme ?? DEFAULT_BOOTSTRAP.colorScheme,
       apiBaseUrl: parsed.apiBaseUrl ?? DEFAULT_BOOTSTRAP.apiBaseUrl,
+      ...(Array.isArray(parsed.slots) ? { slots: parsed.slots } : {}),
     };
   } catch {
     return DEFAULT_BOOTSTRAP;

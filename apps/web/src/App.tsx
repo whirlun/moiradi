@@ -3,6 +3,7 @@ import { useEffect, useMemo } from 'react';
 import { MoiradiApiClient } from './api-client.js';
 import { StoreProvider, useAppStore, useStoreSelector } from './store-context.js';
 import { MoiradiAppStore } from './store.js';
+import { ThemeErrorBoundary } from './theme-boundary.js';
 
 export interface AppProps {
   readonly bootstrap: ThemeBootstrapData;
@@ -108,7 +109,16 @@ export function App({ bootstrap }: AppProps) {
 
   return (
     <StoreProvider store={store}>
-      <AppShell />
+      <ThemeErrorBoundary
+        fallback={
+          <div className="mr-safe-fallback" role="alert">
+            <h1>{bootstrap.siteName}</h1>
+            <p>Theme failed to render. Reload with ?theme=safe to use the default theme.</p>
+          </div>
+        }
+      >
+        <AppShell />
+      </ThemeErrorBoundary>
     </StoreProvider>
   );
 }

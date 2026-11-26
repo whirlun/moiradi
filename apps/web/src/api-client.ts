@@ -85,9 +85,19 @@ export class MoiradiApiClient {
     });
 
     const text = await res.text();
-    const json = text
-      ? (JSON.parse(text) as { error?: unknown; message?: unknown; details?: unknown })
-      : {};
+    let json: { error?: unknown; message?: unknown; details?: unknown } = {};
+    if (text) {
+      try {
+        const parsed = JSON.parse(text) as unknown;
+        if (typeof parsed === 'object' && parsed !== null) {
+          json = parsed as { error?: unknown; message?: unknown; details?: unknown };
+        }
+      } catch {
+        if (res.ok) {
+          throw new ApiClientError(res.status, 'INVALID_JSON', 'Server returned invalid JSON');
+        }
+      }
+    }
 
     if (!res.ok) {
       const code = typeof json.error === 'string' ? json.error : `HTTP_${res.status}`;

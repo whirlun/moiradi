@@ -9,6 +9,14 @@ export default defineConfig({
     emptyOutDir: true,
     rollupOptions: {
       input: 'src/main.tsx',
+      external: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        '@moiradi/theme-sdk',
+        '@moiradi/theme-active',
+      ],
       output: {
         entryFileNames: 'main.js',
         chunkFileNames: 'chunks/[name]-[hash].js',

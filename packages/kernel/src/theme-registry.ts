@@ -45,6 +45,20 @@ export interface NativeShellOptions {
 
 const SAFE_THEME_ID_RE = /^[a-z0-9-]+$/;
 const SAFE_HASH_RE = /^[a-f0-9]{8,64}$/i;
+const SAFE_COLOR_SCHEME_RE = /^[a-z0-9-]+$/i;
+
+function assertSafeLocalAssetUrl(url: string, label: string): string {
+  if (
+    !url.startsWith('/') ||
+    url.startsWith('//') ||
+    url.startsWith('/\\') ||
+    url.includes('\0') ||
+    url.includes('\\')
+  ) {
+    throw new MoiradiError('INVALID_ASSET_URL', `Unsafe ${label} URL "${url}"`, 400);
+  }
+  return url;
+}
 
 function escapeHtmlAttr(input: string): string {
   return input
@@ -108,10 +122,21 @@ export function renderNativeShellHtml(options: NativeShellOptions): string {
     })
     .join('\n    ');
 
+  const safeColorScheme = SAFE_COLOR_SCHEME_RE.test(options.colorScheme)
+    ? options.colorScheme
+    : 'light';
+
+  const safeExtraImports: Record<string, string> = {};
+  if (options.extraImportMap) {
+    for (const [specifier, target] of Object.entries(options.extraImportMap)) {
+      safeExtraImports[specifier] = assertSafeLocalAssetUrl(target, `importmap(${specifier})`);
+    }
+  }
+
   const importMap = {
     imports: {
       '@moiradi/theme-active': themeEntryUrl,
-      ...(options.extraImportMap ?? {}),
+      ...safeExtraImports,
     },
   };
 
@@ -120,15 +145,18 @@ export function renderNativeShellHtml(options: NativeShellOptions): string {
     renderMode: options.renderMode,
     activeThemeId: options.theme.id,
     activeThemeHash: options.theme.contentHash,
-    colorScheme: options.colorScheme,
+    colorScheme: safeColorScheme,
     apiBaseUrl: '/api/v1',
     ...(options.bootstrap ?? {}),
   };
 
-  const appEntry = options.appEntryUrl ?? '/assets/web/main.js';
+  const appEntry = assertSafeLocalAssetUrl(
+    options.appEntryUrl ?? '/assets/web/main.js',
+    'appEntryUrl',
+  );
 
   return `<!doctype html>
-<html lang="en" data-theme="${escapeHtmlAttr(options.theme.id)}" data-color-scheme="${escapeHtmlAttr(options.colorScheme)}">
+<html lang="en" data-theme="${escapeHtmlAttr(options.theme.id)}" data-color-scheme="${escapeHtmlAttr(safeColorScheme)}">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
