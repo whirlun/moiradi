@@ -50,6 +50,7 @@ import { registerCoreApiRoutes } from './api-routes.js';
 import { registerAuthMiddlewareAndRoutes } from './auth-routes.js';
 import { registerCsrfGuard } from './csrf-guard.js';
 import { registerStranglerGateway } from './gateway-routes.js';
+import { type StaticAssetsOptions, registerStaticAssetRoutes } from './static-assets.js';
 
 export interface CreateServerOptions {
   readonly dbHandle?: DbHandle;
@@ -69,6 +70,7 @@ export interface CreateServerOptions {
   readonly sessionSecret?: string;
   readonly renderMode?: RenderMode;
   readonly phpHostClient?: PhpHostClient;
+  readonly staticAssets?: StaticAssetsOptions;
   readonly onInvalidateCache?: (cacheKey: string) => void | Promise<void>;
 }
 
@@ -219,6 +221,9 @@ export async function createServer(options: CreateServerOptions = {}) {
     themeRegistry,
     ...(themeStore !== undefined ? { themeStore } : {}),
   });
+  if (options.staticAssets) {
+    registerStaticAssetRoutes(app, options.staticAssets);
+  }
 
   app.get('/healthz', async () => ({
     status: 'ok',

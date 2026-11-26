@@ -114,8 +114,12 @@ export function registerStranglerGateway(
   options: StranglerGatewayOptions,
 ): void {
   app.setNotFoundHandler(async (request, reply) => {
-    if (request.url.startsWith('/api/')) {
-      return reply.code(404).send({ error: 'NOT_FOUND', message: 'API route not found.' });
+    if (
+      request.url.startsWith('/api/') ||
+      request.url.startsWith('/themes/') ||
+      request.url.startsWith('/assets/')
+    ) {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: 'Resource not found.' });
     }
 
     const classicParsed = parseClassicRoute(request.url);
@@ -140,9 +144,13 @@ export function registerStranglerGateway(
 
     const ua = String(request.headers['user-agent'] ?? '');
     const device = MOBILE_UA_RE.test(ua) ? 'mobile' : 'desktop';
+    const queryStr = request.url.includes('?')
+      ? request.url.slice(request.url.indexOf('?') + 1)
+      : '';
+    const safeMode = new URLSearchParams(queryStr).get('theme') === 'safe';
     const userId = request.auth?.userId ?? null;
     const appearance =
-      userId !== null && options.themeStore
+      !safeMode && userId !== null && options.themeStore
         ? await options.themeStore.getUserAppearance(userId)
         : null;
     const preferredThemeId =
@@ -151,7 +159,7 @@ export function registerStranglerGateway(
     const activeTheme = options.themeRegistry.resolveForRequest({
       engine: 'native-ts',
       device,
-      userPreferenceId: preferredThemeId ?? null,
+      userPreferenceId: safeMode ? null : (preferredThemeId ?? null),
       siteDefaultId: 'default-native',
     });
 
