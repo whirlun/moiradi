@@ -610,6 +610,30 @@ describe('Phase 2 /api/v1/* REST API & 128-bit CSRF guard', () => {
     });
     expect(dmMsgRes.statusCode).toBe(201);
 
+    // 7. Content preview (Markdown & BBCode) + opt-in BBCode -> Markdown conversion
+    const previewRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/content/preview',
+      headers: { cookie: alice.cookie, 'x-csrf-token': alice.csrfToken },
+      payload: {
+        contentRaw: '**Safe** <script>alert(1)</script>',
+        contentFormat: 'markdown',
+      },
+    });
+    expect(previewRes.statusCode).toBe(200);
+    const previewHtml = (previewRes.json() as { html: string }).html;
+    expect(previewHtml).toContain('<strong>Safe</strong>');
+    expect(previewHtml).not.toContain('<script>');
+
+    const convertRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/content/convert',
+      headers: { cookie: alice.cookie, 'x-csrf-token': alice.csrfToken },
+      payload: { contentRaw: '[b]Hello[/b] [url=https://example.com]site[/url]' },
+    });
+    expect(convertRes.statusCode).toBe(200);
+    expect((convertRes.json() as { markdown: string }).markdown).toContain('**Hello**');
+
     await app.close();
   });
 });

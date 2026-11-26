@@ -237,6 +237,15 @@ describe('Discuz! BBCode parser, XSS protection & opt-in bbcodeToMarkdown', () =
     expect(md).toContain('> Quoted');
     expect(md).toContain('[hide=50]');
   });
+
+  it('supports literal [icode]...[/icode] inline code in BBCode rendering and Markdown conversion', () => {
+    const bb = 'Use [icode]const x = [b]1[/b];[/icode] and [icode]`tick`[/icode] inline.';
+    const { html } = renderContent({ raw: bb, format: 'bbcode' });
+    expect(html).toBe('Use <code>const x = [b]1[/b];</code> and <code>`tick`</code> inline.');
+
+    const md = bbcodeToMarkdown(bb);
+    expect(md).toBe('Use `const x = [b]1[/b];` and `` `tick` `` inline.');
+  });
 });
 
 describe('applyContentFilters', () => {

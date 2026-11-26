@@ -12,6 +12,7 @@ import {
   NOTIFICATION_SERVICE_TOKEN,
   type NotificationService,
 } from '@moiradi/plugin-notifications';
+import { bbcodeToMarkdown, renderContent } from '@moiradi/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -112,6 +113,15 @@ const updateAppearanceBodySchema = z.object({
   mobileThemeId: z.string().min(1).max(128).nullable().optional(),
   colorScheme: z.string().min(1).max(64).nullable().optional(),
   renderMode: z.enum(['site-default', 'all-native', 'all-classic', 'hybrid']).optional(),
+});
+
+const contentPreviewBodySchema = z.object({
+  contentRaw: z.string().max(100_000),
+  contentFormat: z.enum(['markdown', 'bbcode']).default('markdown'),
+});
+
+const contentConvertBodySchema = z.object({
+  contentRaw: z.string().max(100_000),
 });
 
 function isModerator(request: FastifyRequest): boolean {
@@ -746,4 +756,31 @@ export function registerCoreApiRoutes(
       },
     );
   }
+
+  // ---------- Content Preview & BBCode Conversion API ----------
+  api.post(
+    '/api/v1/content/preview',
+    { schema: { body: contentPreviewBodySchema } },
+    async (request, reply) => {
+      const userId = requireUserId(request, reply);
+      if (userId === null) return;
+      const { html } = renderContent({
+        raw: request.body.contentRaw,
+        format: request.body.contentFormat,
+        canViewHidden: () => true,
+      });
+      return { html };
+    },
+  );
+
+  api.post(
+    '/api/v1/content/convert',
+    { schema: { body: contentConvertBodySchema } },
+    async (request, reply) => {
+      const userId = requireUserId(request, reply);
+      if (userId === null) return;
+      const markdown = bbcodeToMarkdown(request.body.contentRaw);
+      return { markdown };
+    },
+  );
 }

@@ -37,6 +37,7 @@ const SUPPORTED_BBCODE_TAGS = new Set([
   'indent',
   'free',
   'code',
+  'icode',
   'list',
   'table',
   'tr',
@@ -370,6 +371,22 @@ export function parseBbcodeToAst(input: string): ContentNode[] {
       continue;
     }
 
+    // Special literal handling for [icode]...[/icode] (inline code)
+    if (rawTag === 'icode' && !isClose) {
+      pushText(currentTarget(), input.slice(cursor, matchStart));
+      const closeIdx = lowerInput.indexOf('[/icode]', matchEnd);
+      if (closeIdx === -1) {
+        currentTarget().push({ type: 'inlineCode', code: input.slice(matchEnd) });
+        cursor = input.length;
+        break;
+      }
+      currentTarget().push({ type: 'inlineCode', code: input.slice(matchEnd, closeIdx) });
+      cursor = closeIdx + '[/icode]'.length;
+      tagRe.lastIndex = cursor;
+      match = tagRe.exec(input);
+      continue;
+    }
+
     pushText(currentTarget(), input.slice(cursor, matchStart));
     cursor = matchEnd;
 
@@ -489,6 +506,14 @@ function astNodesToMarkdown(nodes: readonly ContentNode[], listDepth = 0): strin
         if (safeUrl) {
           out += `![${node.alt}](${safeUrl})`;
         }
+        break;
+      }
+      case 'inlineCode': {
+        const backtickRuns = node.code.match(/`+/g);
+        const maxTicks = backtickRuns ? Math.max(...backtickRuns.map((r) => r.length)) : 0;
+        const fence = '`'.repeat(maxTicks + 1);
+        const pad = node.code.startsWith('`') || node.code.endsWith('`') ? ' ' : '';
+        out += `${fence}${pad}${node.code}${pad}${fence}`;
         break;
       }
       case 'codeBlock':
