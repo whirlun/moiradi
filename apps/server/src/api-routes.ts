@@ -164,6 +164,10 @@ const adminThemeIdParamsSchema = z.object({
   themeId: z.string().min(1).max(128),
 });
 
+const adminCheckpointIdParamsSchema = z.object({
+  checkpointId: z.string().min(1).max(128),
+});
+
 function isAdmin(request: FastifyRequest): boolean {
   const roles = request.auth?.roleSlugs ?? [];
   return roles.includes('admin');
@@ -957,6 +961,17 @@ export function registerCoreApiRoutes(
       },
     );
 
+    api.get('/api/v1/admin/plugins', async (request, reply) => {
+      const actor = getAdminActor(request, reply);
+      if (!actor) return;
+      if (!actor.isAdmin) {
+        return reply
+          .code(403)
+          .send({ error: 'FORBIDDEN', message: 'Administrator privileges are required.' });
+      }
+      return { kernel: kernel.getStatus() };
+    });
+
     if (extra?.themeRegistry) {
       const registry = extra.themeRegistry;
       api.get('/api/v1/admin/themes', async (request, reply) => {
@@ -967,8 +982,57 @@ export function registerCoreApiRoutes(
             .code(403)
             .send({ error: 'FORBIDDEN', message: 'Administrator privileges are required.' });
         }
-        return { themes: registry.list() };
+        return { themes: registry.list(), checkpoints: registry.listCheckpoints() };
       });
+
+      api.post('/api/v1/admin/themes/checkpoints', async (request, reply) => {
+        const actor = getAdminActor(request, reply);
+        if (!actor) return;
+        if (!actor.isAdmin) {
+          return reply
+            .code(403)
+            .send({ error: 'FORBIDDEN', message: 'Administrator privileges are required.' });
+        }
+        const checkpoint = registry.createCheckpoint('Manual admin checkpoint');
+        await adminService.recordAudit({
+          actorUserId: actor.userId,
+          action: 'theme.checkpoint',
+          targetType: 'theme',
+          targetId: checkpoint.id,
+          ip: actor.ip,
+        });
+        return reply.code(201).send({ checkpoint });
+      });
+
+      api.post(
+        '/api/v1/admin/themes/checkpoints/:checkpointId/rollback',
+        { schema: { params: adminCheckpointIdParamsSchema } },
+        async (request, reply) => {
+          const actor = getAdminActor(request, reply);
+          if (!actor) return;
+          if (!actor.isAdmin) {
+            return reply
+              .code(403)
+              .send({ error: 'FORBIDDEN', message: 'Administrator privileges are required.' });
+          }
+          try {
+            registry.rollback(request.params.checkpointId);
+          } catch (err) {
+            return reply.code(404).send({
+              error: 'CHECKPOINT_NOT_FOUND',
+              message: err instanceof Error ? err.message : 'Checkpoint not found.',
+            });
+          }
+          await adminService.recordAudit({
+            actorUserId: actor.userId,
+            action: 'theme.rollback',
+            targetType: 'theme',
+            targetId: request.params.checkpointId,
+            ip: actor.ip,
+          });
+          return { ok: true, themes: registry.list() };
+        },
+      );
 
       api.post(
         '/api/v1/admin/themes/:themeId/activate',

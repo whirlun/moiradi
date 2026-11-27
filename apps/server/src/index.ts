@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   type AdminStore,
   type AttachmentStore,
@@ -298,6 +299,13 @@ export async function createServer(options: CreateServerOptions = {}) {
 }
 
 if (import.meta.url === `file://${process.argv[1] ?? ''}`) {
-  const { app, env } = await createServer();
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+  const { app, env } = await createServer({
+    staticAssets: {
+      themesRootDir: path.resolve(repoRoot, 'themes'),
+      webDistDir: path.resolve(repoRoot, 'apps/web/dist'),
+      vendorDir: path.resolve(repoRoot, 'apps/web/dist-vendor'),
+    },
+  });
   await app.listen({ port: env.PORT, host: env.HOST });
 }

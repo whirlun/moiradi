@@ -214,6 +214,10 @@ export class ThemeRegistry {
     return checkpoint;
   }
 
+  listCheckpoints(): readonly ThemeCheckpoint[] {
+    return [...this.checkpoints.values()];
+  }
+
   rollback(checkpointId: string): void {
     const checkpoint = this.checkpoints.get(checkpointId);
     if (!checkpoint) {

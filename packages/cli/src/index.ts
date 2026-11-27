@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { spawn } from 'node:child_process';
+import path from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   createDb,
@@ -43,7 +45,7 @@ export async function runCli(options: CliRunOptions): Promise<number> {
   const log = options.log ?? ((line: string) => console.info(line));
   const [command, ...rest] = options.argv;
 
-  const { values } = parseArgs({
+  const { values, positionals } = parseArgs({
     args: [...rest],
     allowPositionals: true,
     options: {
@@ -52,6 +54,7 @@ export async function runCli(options: CliRunOptions): Promise<number> {
       'discuz-prefix': { type: 'string', default: 'pre_' },
       'uc-prefix': { type: 'string', default: 'pre_ucenter_' },
       'source-schema': { type: 'string' },
+      port: { type: 'string', default: '5174' },
     },
   });
 
@@ -111,6 +114,33 @@ export async function runCli(options: CliRunOptions): Promise<number> {
       await executeStatementsOnMysql(allStatements);
       log(`Completed Discuz! import (${plan.length} steps, ${allStatements.length} statements).`);
       return 0;
+    }
+
+    case 'theme':
+    case 'theme:dev': {
+      const sub = command === 'theme' ? positionals[0] : 'dev';
+      const targetDir =
+        command === 'theme'
+          ? (positionals[1] ?? 'themes/default-native')
+          : (positionals[0] ?? 'themes/default-native');
+      if (sub !== 'dev') {
+        log('Usage: moiradi theme dev [theme-dir] [--port 5174]');
+        return 1;
+      }
+      const resolvedDir = path.resolve(process.cwd(), targetDir);
+      const port = values.port ?? '5174';
+      if (dryRun) {
+        log(`[dry-run] Would start Vite theme HMR dev server for ${resolvedDir} on port ${port}`);
+        return 0;
+      }
+      log(`Starting Moiradi theme HMR dev server for ${resolvedDir} on port ${port}...`);
+      const child = spawn('npx', ['vite', resolvedDir, '--port', port], {
+        stdio: 'inherit',
+        cwd: resolvedDir,
+      });
+      return await new Promise<number>((resolve) => {
+        child.on('exit', (code) => resolve(code ?? 0));
+      });
     }
 
     default: {

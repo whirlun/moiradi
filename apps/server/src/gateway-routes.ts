@@ -148,7 +148,10 @@ export function registerStranglerGateway(
     const queryStr = request.url.includes('?')
       ? request.url.slice(request.url.indexOf('?') + 1)
       : '';
-    const safeMode = new URLSearchParams(queryStr).get('theme') === 'safe';
+    const queryParams = new URLSearchParams(queryStr);
+    const safeMode = queryParams.get('theme') === 'safe';
+    const previewThemeId = queryParams.get('previewTheme');
+    const isAdminUser = Boolean(request.auth?.roleSlugs.includes('admin'));
     const userId = request.auth?.userId ?? null;
     const appearance =
       !safeMode && userId !== null && options.themeStore
@@ -157,12 +160,20 @@ export function registerStranglerGateway(
     const preferredThemeId =
       device === 'mobile' ? appearance?.mobileThemeId : appearance?.desktopThemeId;
 
-    const activeTheme = options.themeRegistry.resolveForRequest({
-      engine: 'native-ts',
-      device,
-      userPreferenceId: safeMode ? null : (preferredThemeId ?? null),
-      siteDefaultId: 'default-native',
-    });
+    const previewCandidate =
+      !safeMode && isAdminUser && previewThemeId
+        ? options.themeRegistry.get(previewThemeId)
+        : undefined;
+
+    const activeTheme =
+      previewCandidate && previewCandidate.engine === 'native-ts'
+        ? previewCandidate
+        : options.themeRegistry.resolveForRequest({
+            engine: 'native-ts',
+            device,
+            userPreferenceId: safeMode ? null : (preferredThemeId ?? null),
+            siteDefaultId: 'default-native',
+          });
 
     reply.header('x-moiradi-engine', 'native-ts');
     reply.header('x-moiradi-native-path', canonicalNativePath);
