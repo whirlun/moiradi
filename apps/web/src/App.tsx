@@ -1,6 +1,7 @@
 import type { ContentFormat } from '@moiradi/shared';
 import { defaultNativeTheme } from '@moiradi/theme-default-native';
 import type {
+  AdminPageProps,
   ComposerPageProps,
   ForumPageProps,
   HomePageProps,
@@ -8,7 +9,13 @@ import type {
   MessagesPageProps,
   NotFoundPageProps,
   NotificationsPageProps,
+  SearchPageProps,
   SettingsPageProps,
+  ThemeAdminAuditItem,
+  ThemeAdminCheckpoint,
+  ThemeAdminPluginItem,
+  ThemeAdminSettingItem,
+  ThemeAdminThemeItem,
   ThemeAppearancePreferences,
   ThemeBootstrapData,
   ThemeCatalogEntry,
@@ -19,6 +26,7 @@ import type {
   ThemeLayoutProps,
   ThemeNotificationItem,
   ThemePostEntry,
+  ThemeSearchHit,
   ThemeSlotName,
   ThemeThreadSummary,
   ThemeThreadTag,
@@ -158,6 +166,20 @@ function AppShell({
   const [availableThemes, setAvailableThemes] = useState<readonly ThemeCatalogEntry[]>([]);
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
+
+  // Search state
+  const [searchState, setSearchState] = useState<
+    RouteQueryState<PaginatedResponse<ThemeSearchHit> & { readonly query: string }>
+  >({ data: null, loading: false, error: null });
+
+  // Admin state
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [adminError, setAdminError] = useState<string | null>(null);
+  const [adminThemes, setAdminThemes] = useState<readonly ThemeAdminThemeItem[]>([]);
+  const [adminCheckpoints, setAdminCheckpoints] = useState<readonly ThemeAdminCheckpoint[]>([]);
+  const [adminPlugins, setAdminPlugins] = useState<readonly ThemeAdminPluginItem[]>([]);
+  const [adminSettings, setAdminSettings] = useState<readonly ThemeAdminSettingItem[]>([]);
+  const [adminAuditLogs, setAdminAuditLogs] = useState<readonly ThemeAdminAuditItem[]>([]);
 
   // Load active theme pack dynamically unless overridden or in safe mode
   useEffect(() => {
@@ -404,6 +426,74 @@ function AppShell({
       cancelled = true;
     };
   }, [route.name, store]);
+
+  // Fetch search hits on /search?q=...
+  useEffect(() => {
+    if (route.name !== 'search') return;
+    if (!route.query.trim()) {
+      setSearchState({ data: null, loading: false, error: null });
+      return;
+    }
+    let cancelled = false;
+    setSearchState((prev) => ({ data: prev.data, loading: true, error: null }));
+    void store.api
+      .searchThreads(route.query.trim(), route.page, 20)
+      .then((data) => {
+        if (!cancelled) setSearchState({ data, loading: false, error: null });
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setSearchState((prev) => ({
+            data: prev.data,
+            loading: false,
+            error: err instanceof Error ? err.message : 'Search failed.',
+          }));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [route, store]);
+
+  // Fetch admin data on /admin
+  const isAdminUser = Boolean(auth?.authenticated && auth.roleSlugs.includes('admin'));
+  const loadAdminData = useCallback(
+    async (isCancelled?: () => boolean) => {
+      if (!isAdminUser) return;
+      setAdminLoading(true);
+      setAdminError(null);
+      try {
+        const [themesRes, pluginsRes, settingsRes, auditRes] = await Promise.all([
+          store.api.adminListThemes(),
+          store.api.adminListPlugins(),
+          store.api.adminListSettings(),
+          store.api.adminListAuditLogs(1),
+        ]);
+        if (isCancelled?.()) return;
+        setAdminThemes(themesRes.themes);
+        setAdminCheckpoints(themesRes.checkpoints);
+        setAdminPlugins(pluginsRes.kernel.plugins);
+        setAdminSettings(settingsRes.settings);
+        setAdminAuditLogs(auditRes.items);
+      } catch (err) {
+        if (!isCancelled?.()) {
+          setAdminError(err instanceof Error ? err.message : 'Failed to load admin data.');
+        }
+      } finally {
+        if (!isCancelled?.()) setAdminLoading(false);
+      }
+    },
+    [isAdminUser, store],
+  );
+
+  useEffect(() => {
+    if (route.name !== 'admin' || !isAdminUser) return;
+    let cancelled = false;
+    void loadAdminData(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
+  }, [route.name, isAdminUser, loadAdminData]);
 
   const handleNavigate = useCallback(
     (path: string) => {
@@ -721,6 +811,14 @@ function AppShell({
     activeTheme.pages?.settings,
     defaultNativeTheme.pages?.settings,
   );
+  const SearchComponent = resolveComponent<SearchPageProps>(
+    activeTheme.pages?.search,
+    defaultNativeTheme.pages?.search,
+  );
+  const AdminComponent = resolveComponent<AdminPageProps>(
+    activeTheme.pages?.admin,
+    defaultNativeTheme.pages?.admin,
+  );
   const NotFoundComponent = resolveComponent<NotFoundPageProps>(
     activeTheme.pages?.notFound,
     defaultNativeTheme.pages?.notFound,
@@ -882,6 +980,76 @@ function AppShell({
         saving={settingsSaving}
         error={settingsError}
         onSaveAppearance={(prefs) => void handleSaveAppearance(prefs)}
+        onNavigate={handleNavigate}
+      />
+    );
+  } else if (route.name === 'search') {
+    const data = searchState.data;
+    pageNode = (
+      <SearchComponent
+        query={route.query}
+        items={data?.items ?? []}
+        pagination={{
+          page: data?.page ?? route.page,
+          pageSize: data?.pageSize ?? 20,
+          total: data?.total ?? 0,
+        }}
+        loading={searchState.loading}
+        error={searchState.error}
+        onSearch={(q) => handleNavigate(`/search?q=${encodeURIComponent(q)}`)}
+        onPageChange={(p) =>
+          handleNavigate(`/search?q=${encodeURIComponent(route.query)}&page=${p}`)
+        }
+        onNavigate={handleNavigate}
+      />
+    );
+  } else if (route.name === 'admin') {
+    pageNode = (
+      <AdminComponent
+        isAdmin={isAdminUser}
+        loading={adminLoading}
+        error={adminError}
+        themes={adminThemes}
+        checkpoints={adminCheckpoints}
+        plugins={adminPlugins}
+        settings={adminSettings}
+        auditLogs={adminAuditLogs}
+        onActivateTheme={async (themeId) => {
+          try {
+            await store.api.adminActivateTheme(themeId);
+            await loadAdminData();
+            store.pushToast('success', `Activated theme "${themeId}".`);
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to activate theme.');
+          }
+        }}
+        onCreateCheckpoint={async () => {
+          try {
+            const res = await store.api.adminCreateThemeCheckpoint();
+            await loadAdminData();
+            store.pushToast('success', `Checkpoint ${res.checkpoint.id} created.`);
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to create checkpoint.');
+          }
+        }}
+        onRollbackCheckpoint={async (checkpointId) => {
+          try {
+            await store.api.adminRollbackThemeCheckpoint(checkpointId);
+            await loadAdminData();
+            store.pushToast('success', `Rolled back to ${checkpointId}.`);
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to rollback checkpoint.');
+          }
+        }}
+        onUpdateSetting={async (key, value) => {
+          try {
+            await store.api.adminUpdateSetting(key, value);
+            await loadAdminData();
+            store.pushToast('success', `Saved setting "${key}".`);
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to save setting.');
+          }
+        }}
         onNavigate={handleNavigate}
       />
     );

@@ -7,6 +7,8 @@ export type AppRoute =
   | { readonly name: 'notifications' }
   | { readonly name: 'messages'; readonly conversationId: number | null }
   | { readonly name: 'settings' }
+  | { readonly name: 'search'; readonly query: string; readonly page: number }
+  | { readonly name: 'admin' }
   | { readonly name: 'not_found'; readonly path: string };
 
 function parseSafePositiveId(raw: string | undefined): number | null {
@@ -38,6 +40,12 @@ export function parseAppRoute(rawUrl: string): AppRoute {
   }
   if (pathname === '/settings/appearance') {
     return { name: 'settings' };
+  }
+  if (pathname === '/search') {
+    return { name: 'search', query: params.get('q') ?? '', page };
+  }
+  if (pathname === '/admin') {
+    return { name: 'admin' };
   }
   if (pathname === '/messages') {
     return { name: 'messages', conversationId: null };

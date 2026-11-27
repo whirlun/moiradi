@@ -49,7 +49,9 @@ export type ThemeRouteName =
   | 'login'
   | 'notifications'
   | 'messages'
-  | 'settings';
+  | 'settings'
+  | 'search'
+  | 'admin';
 
 export interface ThemePackAssetManifest {
   readonly themeId: string;
@@ -137,6 +139,8 @@ export interface ThemePagesMap {
   readonly notifications?: unknown;
   readonly messages?: unknown;
   readonly settings?: unknown;
+  readonly search?: unknown;
+  readonly admin?: unknown;
   readonly notFound?: unknown;
   readonly [key: string]: unknown;
 }
@@ -393,6 +397,81 @@ export interface SettingsPageProps {
   readonly saving: boolean;
   readonly error: string | null;
   readonly onSaveAppearance: (prefs: Partial<ThemeAppearancePreferences>) => Promise<void> | void;
+  readonly onNavigate: (path: string) => void;
+}
+
+export interface ThemeSearchHit {
+  readonly threadId: number;
+  readonly forumId: number;
+  readonly authorId: number | null;
+  readonly subject: string;
+  readonly snippet: string;
+  readonly repliesCount: number;
+  readonly viewsCount: number;
+  readonly lastPostAt: string;
+}
+
+export interface SearchPageProps {
+  readonly query: string;
+  readonly items: readonly ThemeSearchHit[];
+  readonly pagination: ThemePagination;
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly onSearch: (query: string) => void;
+  readonly onPageChange: (page: number) => void;
+  readonly onNavigate: (path: string) => void;
+}
+
+export interface ThemeAdminThemeItem {
+  readonly id: string;
+  readonly name: string;
+  readonly version: string;
+  readonly engine: string;
+  readonly status: 'staged' | 'active' | 'disabled';
+  readonly contentHash: string;
+}
+
+export interface ThemeAdminCheckpoint {
+  readonly id: string;
+  readonly createdAt: string;
+}
+
+export interface ThemeAdminPluginItem {
+  readonly id: string;
+  readonly name: string;
+  readonly version: string;
+  readonly ring: number;
+  readonly state: string;
+}
+
+export interface ThemeAdminSettingItem {
+  readonly key: string;
+  readonly valueJson: unknown;
+  readonly updatedAt: string;
+}
+
+export interface ThemeAdminAuditItem {
+  readonly id: number;
+  readonly actorUserId: number | null;
+  readonly action: string;
+  readonly targetType: string;
+  readonly targetId: string;
+  readonly createdAt: string;
+}
+
+export interface AdminPageProps {
+  readonly isAdmin: boolean;
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly themes: readonly ThemeAdminThemeItem[];
+  readonly checkpoints: readonly ThemeAdminCheckpoint[];
+  readonly plugins: readonly ThemeAdminPluginItem[];
+  readonly settings: readonly ThemeAdminSettingItem[];
+  readonly auditLogs: readonly ThemeAdminAuditItem[];
+  readonly onActivateTheme: (themeId: string) => Promise<void> | void;
+  readonly onCreateCheckpoint: () => Promise<void> | void;
+  readonly onRollbackCheckpoint: (checkpointId: string) => Promise<void> | void;
+  readonly onUpdateSetting: (key: string, value: unknown) => Promise<void> | void;
   readonly onNavigate: (path: string) => void;
 }
 

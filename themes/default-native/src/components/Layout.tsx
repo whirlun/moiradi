@@ -90,6 +90,28 @@ export function DefaultLayout({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <a
+              href="/search"
+              onClick={handleLink('/search')}
+              aria-label="Search"
+              className={`btn btn-ghost btn-sm btn-square ${
+                activeRoute === 'search' ? 'btn-active' : ''
+              }`}
+            >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                className="w-4 h-4"
+              >
+                <circle cx="11" cy="11" r="7" />
+                <path d="m21 21-4.35-4.35" />
+              </svg>
+              <span className="sr-only">Search</span>
+            </a>
+
             {renderSlot('header.actions')}
 
             {authLoading ? (
@@ -153,6 +175,13 @@ export function DefaultLayout({
                     </span>
                   </summary>
                   <ul className="dropdown-content menu bg-base-100 border border-base-300 rounded-box z-40 mt-2 w-48 p-1.5 shadow-sm">
+                    {auth.roleSlugs.includes('admin') && (
+                      <li>
+                        <a href="/admin" onClick={handleLink('/admin')}>
+                          Admin
+                        </a>
+                      </li>
+                    )}
                     <li>
                       <a href="/settings/appearance" onClick={handleLink('/settings/appearance')}>
                         Appearance

@@ -1,9 +1,15 @@
 import type { ContentFormat, RenderMode } from '@moiradi/shared';
 import type {
+  ThemeAdminAuditItem,
+  ThemeAdminCheckpoint,
+  ThemeAdminPluginItem,
+  ThemeAdminSettingItem,
+  ThemeAdminThemeItem,
   ThemeAuthView,
   ThemeCatalogEntry,
   ThemeForumNode,
   ThemeRenderedPost,
+  ThemeSearchHit,
   ThemeThreadSummary,
 } from '@moiradi/theme-sdk';
 
@@ -350,5 +356,60 @@ export class MoiradiApiClient {
 
   async convertBbcodeToMarkdown(contentRaw: string): Promise<{ readonly markdown: string }> {
     return this.request('POST', '/content/convert', { contentRaw });
+  }
+
+  async searchThreads(
+    query: string,
+    page = 1,
+    pageSize = 20,
+  ): Promise<PaginatedResponse<ThemeSearchHit> & { readonly query: string }> {
+    return this.request(
+      'GET',
+      `/search?q=${encodeURIComponent(query)}&page=${page}&pageSize=${pageSize}`,
+    );
+  }
+
+  async adminListThemes(): Promise<{
+    readonly themes: readonly ThemeAdminThemeItem[];
+    readonly checkpoints: readonly ThemeAdminCheckpoint[];
+  }> {
+    return this.request('GET', '/admin/themes');
+  }
+
+  async adminActivateTheme(themeId: string): Promise<{ readonly ok: boolean }> {
+    return this.request('POST', `/admin/themes/${encodeURIComponent(themeId)}/activate`, {});
+  }
+
+  async adminCreateThemeCheckpoint(): Promise<{ readonly checkpoint: ThemeAdminCheckpoint }> {
+    return this.request('POST', '/admin/themes/checkpoints', {});
+  }
+
+  async adminRollbackThemeCheckpoint(checkpointId: string): Promise<{ readonly ok: boolean }> {
+    return this.request(
+      'POST',
+      `/admin/themes/checkpoints/${encodeURIComponent(checkpointId)}/rollback`,
+      {},
+    );
+  }
+
+  async adminListPlugins(): Promise<{
+    readonly kernel: { readonly plugins: readonly ThemeAdminPluginItem[] };
+  }> {
+    return this.request('GET', '/admin/plugins');
+  }
+
+  async adminListSettings(): Promise<{ readonly settings: readonly ThemeAdminSettingItem[] }> {
+    return this.request('GET', '/admin/settings');
+  }
+
+  async adminUpdateSetting(
+    key: string,
+    value: unknown,
+  ): Promise<{ readonly setting: ThemeAdminSettingItem }> {
+    return this.request('PUT', `/admin/settings/${encodeURIComponent(key)}`, { value });
+  }
+
+  async adminListAuditLogs(page = 1): Promise<PaginatedResponse<ThemeAdminAuditItem>> {
+    return this.request('GET', `/admin/audit-logs?page=${page}`);
   }
 }
