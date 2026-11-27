@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import {
   type AdminStore,
   type AttachmentStore,
@@ -79,6 +81,7 @@ export interface CreateServerOptions {
   readonly renderMode?: RenderMode;
   readonly phpHostClient?: PhpHostClient;
   readonly staticAssets?: StaticAssetsOptions;
+  readonly vendorImportMap?: Readonly<Record<string, string>>;
   readonly onInvalidateCache?: (cacheKey: string) => void | Promise<void>;
 }
 
@@ -256,12 +259,29 @@ export async function createServer(options: CreateServerOptions = {}) {
     kernel: kernel.getStatus(),
   }));
 
+  let vendorImportMap = options.vendorImportMap;
+  if (!vendorImportMap && options.staticAssets?.vendorDir) {
+    try {
+      const raw = await readFile(
+        path.resolve(options.staticAssets.vendorDir, 'vendor-manifest.json'),
+        'utf8',
+      );
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === 'object') {
+        vendorImportMap = parsed as Readonly<Record<string, string>>;
+      }
+    } catch {
+      // Vendor manifest is optional in unit tests
+    }
+  }
+
   registerStranglerGateway(app, {
     renderMode,
     kernel,
     themeRegistry,
     ...(themeStore !== undefined ? { themeStore } : {}),
     ...(options.phpHostClient !== undefined ? { phpHostClient: options.phpHostClient } : {}),
+    ...(vendorImportMap !== undefined ? { vendorImportMap } : {}),
     ...(options.onInvalidateCache !== undefined
       ? { onInvalidateCache: options.onInvalidateCache }
       : {}),

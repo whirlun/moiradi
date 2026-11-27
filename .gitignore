@@ -1,6 +1,7 @@
 # Dependencies & build outputs
 node_modules/
 dist/
+dist-vendor/
 build/
 .turbo/
 *.tsbuildinfo

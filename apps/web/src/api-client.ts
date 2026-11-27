@@ -156,11 +156,28 @@ export class MoiradiApiClient {
   }
 
   async listForums(): Promise<readonly ThemeForumNode[]> {
-    const res = await this.request<{ readonly forums: readonly ThemeForumNode[] }>(
-      'GET',
-      '/forums',
-    );
-    return res.forums;
+    type WireForumNode =
+      | ThemeForumNode
+      | {
+          readonly forum: Omit<ThemeForumNode, 'children'>;
+          readonly children?: readonly WireForumNode[];
+        };
+
+    const normalize = (node: WireForumNode): ThemeForumNode => {
+      if ('forum' in node) {
+        return {
+          ...node.forum,
+          children: (node.children ?? []).map(normalize),
+        };
+      }
+      return {
+        ...node,
+        children: (node.children ?? []).map(normalize),
+      };
+    };
+
+    const res = await this.request<{ readonly forums: readonly WireForumNode[] }>('GET', '/forums');
+    return res.forums.map(normalize);
   }
 
   async listThreads(

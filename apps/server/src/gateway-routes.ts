@@ -25,6 +25,7 @@ export interface StranglerGatewayOptions {
   readonly themeRegistry: ThemeRegistry;
   readonly themeStore?: ThemeStore;
   readonly phpHostClient?: PhpHostClient;
+  readonly vendorImportMap?: Readonly<Record<string, string>>;
   readonly onInvalidateCache?: (cacheKey: string) => void | Promise<void>;
 }
 
@@ -178,6 +179,7 @@ export function registerStranglerGateway(
       theme: activeTheme,
       colorScheme: appearance?.colorScheme ?? 'light',
       renderMode: options.renderMode,
+      ...(options.vendorImportMap ? { extraImportMap: options.vendorImportMap } : {}),
       bootstrap: { initialPath: canonicalNativePath },
     });
 
