@@ -1,5 +1,6 @@
 import type { ThemeStore } from '@moiradi/db';
 import type { MoiradiKernel, ThemeRegistry } from '@moiradi/kernel';
+import { ADMIN_SERVICE_TOKEN, AdminError, type AdminService } from '@moiradi/plugin-admin';
 import {
   ATTACHMENT_SERVICE_TOKEN,
   AttachmentError,
@@ -12,7 +13,8 @@ import {
   NOTIFICATION_SERVICE_TOKEN,
   type NotificationService,
 } from '@moiradi/plugin-notifications';
-import { bbcodeToMarkdown, renderContent } from '@moiradi/shared';
+import { SEARCH_SERVICE_TOKEN, SearchError, type SearchService } from '@moiradi/plugin-search';
+import { UserStatusSchema, bbcodeToMarkdown, renderContent } from '@moiradi/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -124,6 +126,49 @@ const contentConvertBodySchema = z.object({
   contentRaw: z.string().max(100_000),
 });
 
+const searchQuerySchema = paginationQuerySchema.extend({
+  q: z.string().min(1).max(200),
+  forumId: positiveInt.optional(),
+  authorId: positiveInt.optional(),
+});
+
+const adminSettingKeyParamsSchema = z.object({
+  key: z.string().min(1).max(128),
+});
+
+const adminSettingBodySchema = z.object({
+  value: z.unknown(),
+});
+
+const adminUsersQuerySchema = paginationQuerySchema.extend({
+  status: UserStatusSchema.optional(),
+  q: z.string().max(128).optional(),
+});
+
+const adminUserIdParamsSchema = z.object({
+  userId: positiveInt,
+});
+
+const adminUserStatusBodySchema = z.object({
+  status: UserStatusSchema,
+  reason: z.string().max(255).optional(),
+});
+
+const adminAuditQuerySchema = paginationQuerySchema.extend({
+  action: z.string().max(128).optional(),
+  actorUserId: positiveInt.optional(),
+  targetType: z.string().max(64).optional(),
+});
+
+const adminThemeIdParamsSchema = z.object({
+  themeId: z.string().min(1).max(128),
+});
+
+function isAdmin(request: FastifyRequest): boolean {
+  const roles = request.auth?.roleSlugs ?? [];
+  return roles.includes('admin');
+}
+
 function isModerator(request: FastifyRequest): boolean {
   const roles = request.auth?.roleSlugs ?? [];
   return (
@@ -188,6 +233,12 @@ function sendDomainError(reply: FastifyReply, err: unknown) {
           : 400;
     return reply.code(status).send({ error: err.code, message: err.message });
   }
+  if (err instanceof SearchError) {
+    return reply.code(err.statusCode).send({ error: err.code, message: err.message });
+  }
+  if (err instanceof AdminError) {
+    return reply.code(err.statusCode).send({ error: err.code, message: err.message });
+  }
   throw err;
 }
 
@@ -213,6 +264,8 @@ export function registerCoreApiRoutes(
     NOTIFICATION_SERVICE_TOKEN,
   );
   const dmService = tryGetService<DmService>(kernel, DM_SERVICE_TOKEN);
+  const searchService = tryGetService<SearchService>(kernel, SEARCH_SERVICE_TOKEN);
+  const adminService = tryGetService<AdminService>(kernel, ADMIN_SERVICE_TOKEN);
 
   // ---------- Themes & Appearance API ----------
   if (extra?.themeRegistry) {
@@ -783,4 +836,165 @@ export function registerCoreApiRoutes(
       return { markdown };
     },
   );
+
+  // ---------- Search API ----------
+  if (searchService) {
+    api.get(
+      '/api/v1/search',
+      { schema: { querystring: searchQuerySchema } },
+      async (request, reply) => {
+        try {
+          return await searchService.search({
+            query: request.query.q,
+            ...(request.query.forumId !== undefined ? { forumId: request.query.forumId } : {}),
+            ...(request.query.authorId !== undefined ? { authorId: request.query.authorId } : {}),
+            ...(request.query.page !== undefined ? { page: request.query.page } : {}),
+            ...(request.query.pageSize !== undefined ? { pageSize: request.query.pageSize } : {}),
+          });
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+  }
+
+  // ---------- Admin API ----------
+  if (adminService) {
+    const getAdminActor = (request: FastifyRequest, reply: FastifyReply) => {
+      const userId = requireUserId(request, reply);
+      if (userId === null) return null;
+      return { userId, isAdmin: isAdmin(request), ip: request.ip };
+    };
+
+    api.get('/api/v1/admin/settings', async (request, reply) => {
+      const actor = getAdminActor(request, reply);
+      if (!actor) return;
+      try {
+        return { settings: await adminService.listSettings(actor) };
+      } catch (err) {
+        return sendDomainError(reply, err);
+      }
+    });
+
+    api.put(
+      '/api/v1/admin/settings/:key',
+      { schema: { params: adminSettingKeyParamsSchema, body: adminSettingBodySchema } },
+      async (request, reply) => {
+        const actor = getAdminActor(request, reply);
+        if (!actor) return;
+        try {
+          const setting = await adminService.updateSetting(
+            actor,
+            request.params.key,
+            request.body.value,
+          );
+          return { setting };
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
+    api.get(
+      '/api/v1/admin/users',
+      { schema: { querystring: adminUsersQuerySchema } },
+      async (request, reply) => {
+        const actor = getAdminActor(request, reply);
+        if (!actor) return;
+        try {
+          return await adminService.listUsers(actor, {
+            ...(request.query.status !== undefined ? { status: request.query.status } : {}),
+            ...(request.query.q !== undefined ? { query: request.query.q } : {}),
+            ...(request.query.page !== undefined ? { page: request.query.page } : {}),
+            ...(request.query.pageSize !== undefined ? { pageSize: request.query.pageSize } : {}),
+          });
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
+    api.patch(
+      '/api/v1/admin/users/:userId/status',
+      { schema: { params: adminUserIdParamsSchema, body: adminUserStatusBodySchema } },
+      async (request, reply) => {
+        const actor = getAdminActor(request, reply);
+        if (!actor) return;
+        try {
+          return await adminService.updateUserStatus(
+            actor,
+            request.params.userId,
+            request.body.status,
+            request.body.reason,
+          );
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
+    api.get(
+      '/api/v1/admin/audit-logs',
+      { schema: { querystring: adminAuditQuerySchema } },
+      async (request, reply) => {
+        const actor = getAdminActor(request, reply);
+        if (!actor) return;
+        try {
+          return await adminService.listAuditLogs(actor, {
+            ...(request.query.action !== undefined ? { action: request.query.action } : {}),
+            ...(request.query.actorUserId !== undefined
+              ? { actorUserId: request.query.actorUserId }
+              : {}),
+            ...(request.query.targetType !== undefined
+              ? { targetType: request.query.targetType }
+              : {}),
+            ...(request.query.page !== undefined ? { page: request.query.page } : {}),
+            ...(request.query.pageSize !== undefined ? { pageSize: request.query.pageSize } : {}),
+          });
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
+    if (extra?.themeRegistry) {
+      const registry = extra.themeRegistry;
+      api.get('/api/v1/admin/themes', async (request, reply) => {
+        const actor = getAdminActor(request, reply);
+        if (!actor) return;
+        if (!actor.isAdmin) {
+          return reply
+            .code(403)
+            .send({ error: 'FORBIDDEN', message: 'Administrator privileges are required.' });
+        }
+        return { themes: registry.list() };
+      });
+
+      api.post(
+        '/api/v1/admin/themes/:themeId/activate',
+        { schema: { params: adminThemeIdParamsSchema } },
+        async (request, reply) => {
+          const actor = getAdminActor(request, reply);
+          if (!actor) return;
+          if (!actor.isAdmin) {
+            return reply
+              .code(403)
+              .send({ error: 'FORBIDDEN', message: 'Administrator privileges are required.' });
+          }
+          if (!registry.get(request.params.themeId)) {
+            return reply.code(404).send({ error: 'THEME_NOT_FOUND', message: 'Theme not found.' });
+          }
+          const activated = registry.activate(request.params.themeId);
+          await adminService.recordAudit({
+            actorUserId: actor.userId,
+            action: 'theme.activate',
+            targetType: 'theme',
+            targetId: activated.id,
+            ip: actor.ip,
+          });
+          return { ok: true, theme: activated };
+        },
+      );
+    }
+  }
 }

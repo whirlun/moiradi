@@ -1,11 +1,14 @@
 import {
+  type AdminStore,
   type AttachmentStore,
   type CreditStore,
   type DbHandle,
   type DmStore,
   type ForumStore,
   type NotificationStore,
+  type SearchStore,
   type ThemeStore,
+  createAdminStore,
   createAttachmentStore,
   createAuthStore,
   createCreditStore,
@@ -13,6 +16,7 @@ import {
   createDmStore,
   createForumStore,
   createNotificationStore,
+  createSearchStore,
   createThemeStore,
 } from '@moiradi/db';
 import {
@@ -22,6 +26,7 @@ import {
   ThemeRegistry,
   resolveRenderEngine,
 } from '@moiradi/kernel';
+import { ADMIN_STORE_TOKEN, coreAdminPlugin } from '@moiradi/plugin-admin';
 import {
   ATTACHMENT_STORAGE_TOKEN,
   ATTACHMENT_STORE_TOKEN,
@@ -43,6 +48,7 @@ import {
 } from '@moiradi/plugin-notifications';
 import { type PhpHostClient, phpCompatPlugin } from '@moiradi/plugin-php-compat';
 import { definePlugin } from '@moiradi/plugin-sdk';
+import { SEARCH_STORE_TOKEN, coreSearchPlugin } from '@moiradi/plugin-search';
 import { EnvConfigSchema, type RenderMode } from '@moiradi/shared';
 import Fastify from 'fastify';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
@@ -64,6 +70,8 @@ export interface CreateServerOptions {
   readonly attachmentStorage?: StorageDriver;
   readonly notificationStore?: NotificationStore;
   readonly dmStore?: DmStore;
+  readonly searchStore?: SearchStore;
+  readonly adminStore?: AdminStore;
   readonly themeStore?: ThemeStore;
   readonly themeRegistry?: ThemeRegistry;
   readonly userLookup?: UserLookupPort;
@@ -112,6 +120,8 @@ export async function createServer(options: CreateServerOptions = {}) {
   const notificationStore =
     options.notificationStore ?? (dbHandle ? createNotificationStore(dbHandle) : undefined);
   const dmStore = options.dmStore ?? (dbHandle ? createDmStore(dbHandle) : undefined);
+  const searchStore = options.searchStore ?? (dbHandle ? createSearchStore(dbHandle) : undefined);
+  const adminStore = options.adminStore ?? (dbHandle ? createAdminStore(dbHandle) : undefined);
   const themeStore = options.themeStore ?? (dbHandle ? createThemeStore(dbHandle) : undefined);
 
   const themeRegistry = options.themeRegistry ?? new ThemeRegistry();
@@ -163,6 +173,8 @@ export async function createServer(options: CreateServerOptions = {}) {
       }
       if (notificationStore) ctx.services.provide(NOTIFICATION_STORE_TOKEN, notificationStore);
       if (dmStore) ctx.services.provide(DM_STORE_TOKEN, dmStore);
+      if (searchStore) ctx.services.provide(SEARCH_STORE_TOKEN, searchStore);
+      if (adminStore) ctx.services.provide(ADMIN_STORE_TOKEN, adminStore);
       if (userLookup) ctx.services.provide(USER_LOOKUP_TOKEN, userLookup);
     },
   });
@@ -193,6 +205,12 @@ export async function createServer(options: CreateServerOptions = {}) {
   }
   if (dmStore) {
     kernel.registerPlugin(coreDmPlugin);
+  }
+  if (searchStore) {
+    kernel.registerPlugin(coreSearchPlugin);
+  }
+  if (adminStore) {
+    kernel.registerPlugin(coreAdminPlugin);
   }
   if (env.DB_DIALECT === 'mysql') {
     kernel.registerPlugin(phpCompatPlugin, {

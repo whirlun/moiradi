@@ -13,6 +13,7 @@
   "dependencies": {
     "@moiradi/db": "workspace:*",
     "@moiradi/kernel": "workspace:*",
+    "@moiradi/plugin-admin": "workspace:*",
     "@moiradi/plugin-attachments": "workspace:*",
     "@moiradi/plugin-credits": "workspace:*",
     "@moiradi/plugin-dm": "workspace:*",
@@ -20,6 +21,7 @@
     "@moiradi/plugin-notifications": "workspace:*",
     "@moiradi/plugin-php-compat": "workspace:*",
     "@moiradi/plugin-sdk": "workspace:*",
+    "@moiradi/plugin-search": "workspace:*",
     "@moiradi/shared": "workspace:*",
     "fastify": "^5.3.3",
     "fastify-type-provider-zod": "^4.0.2",

@@ -1,0 +1,194 @@
+import type { AdminStore, AdminUserSummary, AuditLogRecord, SiteSettingRecord } from '@moiradi/db';
+import { type PluginContext, definePlugin } from '@moiradi/plugin-sdk';
+import { MoiradiError, type UserStatus } from '@moiradi/shared';
+
+export const ADMIN_STORE_TOKEN = 'db.adminStore';
+export const ADMIN_SERVICE_TOKEN = 'admin.service';
+
+export class AdminError extends MoiradiError {
+  constructor(code: string, message: string, statusCode = 400) {
+    super(code, message, statusCode);
+    this.name = 'AdminError';
+  }
+}
+
+export interface AdminActor {
+  readonly userId: number;
+  readonly isAdmin: boolean;
+  readonly ip?: string;
+}
+
+export interface AdminService {
+  listSettings(actor: AdminActor): Promise<readonly SiteSettingRecord[]>;
+  updateSetting(actor: AdminActor, key: string, valueJson: unknown): Promise<SiteSettingRecord>;
+  listUsers(
+    actor: AdminActor,
+    query?: {
+      readonly status?: UserStatus;
+      readonly query?: string;
+      readonly page?: number;
+      readonly pageSize?: number;
+    },
+  ): Promise<{
+    readonly items: readonly AdminUserSummary[];
+    readonly total: number;
+    readonly page: number;
+    readonly pageSize: number;
+  }>;
+  updateUserStatus(
+    actor: AdminActor,
+    targetUserId: number,
+    status: UserStatus,
+    reason?: string,
+  ): Promise<{ readonly ok: boolean }>;
+  listAuditLogs(
+    actor: AdminActor,
+    query?: {
+      readonly action?: string;
+      readonly actorUserId?: number;
+      readonly targetType?: string;
+      readonly page?: number;
+      readonly pageSize?: number;
+    },
+  ): Promise<{
+    readonly items: readonly AuditLogRecord[];
+    readonly total: number;
+    readonly page: number;
+    readonly pageSize: number;
+  }>;
+  recordAudit(input: {
+    readonly actorUserId: number | null;
+    readonly action: string;
+    readonly targetType: string;
+    readonly targetId: string;
+    readonly ip?: string;
+    readonly metadataJson?: Record<string, unknown>;
+  }): Promise<AuditLogRecord>;
+}
+
+function assertAdmin(actor: AdminActor): void {
+  if (!actor.isAdmin) {
+    throw new AdminError('FORBIDDEN', 'Administrator privileges are required.', 403);
+  }
+}
+
+export function createAdminService(store: AdminStore, ctx: PluginContext): AdminService {
+  return {
+    async listSettings(actor) {
+      assertAdmin(actor);
+      return store.listSettings();
+    },
+
+    async updateSetting(actor, key, valueJson) {
+      assertAdmin(actor);
+      const cleanKey = key.trim();
+      if (!/^[a-z0-9._-]{1,128}$/i.test(cleanKey)) {
+        throw new AdminError('INVALID_SETTING_KEY', 'Invalid setting key.', 400);
+      }
+      const now = new Date();
+      const record = await store.upsertSetting(cleanKey, valueJson, now);
+      await store.appendAuditLog({
+        actorUserId: actor.userId,
+        action: 'setting.update',
+        targetType: 'setting',
+        targetId: cleanKey,
+        ...(actor.ip !== undefined ? { ip: actor.ip } : {}),
+        metadataJson: { key: cleanKey },
+        createdAt: now,
+      });
+      await ctx.events.emit('admin.setting.updated', {
+        actorUserId: actor.userId,
+        key: cleanKey,
+        valueJson,
+      });
+      return record;
+    },
+
+    async listUsers(actor, query = {}) {
+      assertAdmin(actor);
+      const page = Math.max(1, Math.trunc(query.page ?? 1));
+      const pageSize = Math.min(100, Math.max(1, Math.trunc(query.pageSize ?? 20)));
+      return store.listUsers({
+        ...(query.status !== undefined ? { status: query.status } : {}),
+        ...(query.query?.trim() ? { query: query.query.trim() } : {}),
+        page,
+        pageSize,
+      });
+    },
+
+    async updateUserStatus(actor, targetUserId, status, reason) {
+      assertAdmin(actor);
+      if (
+        actor.userId === targetUserId &&
+        (status === 'banned' || status === 'suspended' || status === 'deleted')
+      ) {
+        throw new AdminError(
+          'CANNOT_RESTRICT_SELF',
+          'You cannot ban or suspend your own account.',
+          400,
+        );
+      }
+      const now = new Date();
+      const updated = await store.updateUserStatus(targetUserId, status, now);
+      if (!updated) {
+        throw new AdminError('USER_NOT_FOUND', `User #${targetUserId} not found.`, 404);
+      }
+      await store.appendAuditLog({
+        actorUserId: actor.userId,
+        action: 'user.status_change',
+        targetType: 'user',
+        targetId: String(targetUserId),
+        ...(actor.ip !== undefined ? { ip: actor.ip } : {}),
+        metadataJson: { status, ...(reason ? { reason } : {}) },
+        createdAt: now,
+      });
+      await ctx.events.emit('admin.user.status_changed', {
+        actorUserId: actor.userId,
+        targetUserId,
+        status,
+      });
+      return { ok: true };
+    },
+
+    async listAuditLogs(actor, query = {}) {
+      assertAdmin(actor);
+      const page = Math.max(1, Math.trunc(query.page ?? 1));
+      const pageSize = Math.min(100, Math.max(1, Math.trunc(query.pageSize ?? 20)));
+      return store.listAuditLogs({
+        ...(query.action ? { action: query.action } : {}),
+        ...(query.actorUserId !== undefined ? { actorUserId: query.actorUserId } : {}),
+        ...(query.targetType ? { targetType: query.targetType } : {}),
+        page,
+        pageSize,
+      });
+    },
+
+    async recordAudit(input) {
+      return store.appendAuditLog({
+        ...input,
+        createdAt: new Date(),
+      });
+    },
+  };
+}
+
+export const coreAdminPlugin = definePlugin({
+  manifest: {
+    id: '@moiradi/plugin-admin',
+    name: 'Moiradi Core Admin',
+    version: '0.1.0',
+    ring: 1,
+  },
+  boot(ctx: PluginContext) {
+    if (!ctx.services.has(ADMIN_STORE_TOKEN)) {
+      ctx.logger.warn('AdminStore not provided; skipping AdminService registration');
+      return;
+    }
+    const store = ctx.services.get<AdminStore>(ADMIN_STORE_TOKEN);
+    const service = createAdminService(store, ctx);
+    ctx.services.provide(ADMIN_SERVICE_TOKEN, service);
+    ctx.logger.info('Core Admin plugin booted');
+  },
+});
+
+export default coreAdminPlugin;
