@@ -79,7 +79,36 @@ test.describe('Moiradi Full-Stack Native UI E2E', () => {
     await page.getByRole('button', { name: 'Save preferences' }).click();
     await expect(page.locator('[data-color-scheme="dark"]').first()).toBeVisible();
 
-    // 7. Safe mode (?theme=safe) renders cleanly with zero runtime errors
+    // 7. Search UI queries live @moiradi/plugin-search
+    await page.getByRole('link', { name: 'Search' }).click();
+    await expect(page.getByRole('heading', { name: 'Search' })).toBeVisible();
+    await page.getByLabel('Search topics').fill('Dual Format');
+    await page.getByRole('button', { name: 'Search' }).click();
+    await expect(page.getByRole('link', { name: /E2E Dual Format Topic/ })).toBeVisible();
+
+    // 8. Admin UI: staged 2nd theme preview, checkpoint, zero-restart activation, rollback, audit log
+    await page.locator('summary', { hasText: 'alice' }).click();
+    await page.getByRole('link', { name: 'Admin' }).click();
+    await expect(page.getByRole('heading', { name: 'Admin' })).toBeVisible();
+    await expect(page.getByText('E2E Second Theme')).toBeVisible();
+
+    // Staged admin preview via ?previewTheme=e2e-second-theme
+    await page.goto('/?previewTheme=e2e-second-theme');
+    await expect(page.getByText('Second Theme Pack Active')).toBeVisible();
+
+    // Create checkpoint, activate 2nd theme, verify live activation, then rollback
+    await page.goto('/admin');
+    await page.getByRole('button', { name: 'Create checkpoint' }).click();
+    await expect(page.getByRole('button', { name: 'Rollback' }).first()).toBeVisible();
+    await page.getByRole('button', { name: 'Activate' }).click();
+
+    await page.goto('/admin');
+    await page.getByRole('button', { name: 'Rollback' }).first().click();
+    await page.getByRole('tab', { name: 'Audit Log' }).click();
+    await expect(page.getByText('theme.rollback')).toBeVisible();
+    await expect(page.getByText('theme.activate')).toBeVisible();
+
+    // 9. Safe mode (?theme=safe) renders cleanly with zero runtime errors
     await page.goto('/?theme=safe');
     await expect(page.getByRole('heading', { name: 'Boards' })).toBeVisible();
     expect(pageErrors).toEqual([]);

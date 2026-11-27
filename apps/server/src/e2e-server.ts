@@ -1,11 +1,15 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type {
+  AdminStore,
+  AuditLogRecord,
   ForumRecord,
   ForumStore,
   NotificationRecord,
   NotificationStore,
   PostRecord,
+  SearchStore,
+  SiteSettingRecord,
   ThemeStore,
   ThreadRecord,
   UserAppearancePreferences,
@@ -14,6 +18,7 @@ import {
   type AuthSessionRecord,
   type AuthStore,
   type AuthUserSummary,
+  ThemeRegistry,
   hashPassword,
 } from '@moiradi/kernel';
 import { createServer } from './index.js';
@@ -385,6 +390,117 @@ async function main() {
     },
   };
 
+  const searchStore: SearchStore = {
+    async searchThreads(input) {
+      const q = input.query.toLowerCase();
+      const hits = [...threads.values()]
+        .filter((t) => !t.deletedAt)
+        .map((t) => {
+          const firstPost = [...posts.values()].find((p) => p.threadId === t.id && p.isFirst);
+          return {
+            threadId: t.id,
+            forumId: t.forumId,
+            authorId: t.authorId,
+            subject: t.subject,
+            contentRaw: firstPost?.contentRaw ?? '',
+            repliesCount: t.repliesCount,
+            viewsCount: t.viewsCount,
+            lastPostAt: t.lastPostAt,
+          };
+        })
+        .filter(
+          (h) => h.subject.toLowerCase().includes(q) || h.contentRaw.toLowerCase().includes(q),
+        );
+      return { items: hits, total: hits.length, page: input.page, pageSize: input.pageSize };
+    },
+  };
+
+  const siteSettings = new Map<string, SiteSettingRecord>();
+  const auditLogs: AuditLogRecord[] = [];
+  const adminStore: AdminStore = {
+    async getSetting(key) {
+      return siteSettings.get(key) ?? null;
+    },
+    async listSettings() {
+      return [...siteSettings.values()];
+    },
+    async upsertSetting(key, valueJson, updatedAt) {
+      const rec: SiteSettingRecord = { key, valueJson, updatedAt };
+      siteSettings.set(key, rec);
+      return rec;
+    },
+    async appendAuditLog(input) {
+      const rec: AuditLogRecord = {
+        id: auditLogs.length + 1,
+        actorUserId: input.actorUserId,
+        action: input.action,
+        targetType: input.targetType,
+        targetId: input.targetId,
+        ip: input.ip ?? '',
+        metadataJson: input.metadataJson ?? {},
+        createdAt: input.createdAt,
+      };
+      auditLogs.unshift(rec);
+      return rec;
+    },
+    async listAuditLogs(input) {
+      return {
+        items: auditLogs,
+        total: auditLogs.length,
+        page: input.page,
+        pageSize: input.pageSize,
+      };
+    },
+    async listUsers(input) {
+      return {
+        items: [
+          {
+            id: aliceUser.id,
+            username: aliceUser.username,
+            email: aliceUser.email,
+            status: 'active',
+            createdAt: now,
+          },
+        ],
+        total: 1,
+        page: input.page,
+        pageSize: input.pageSize,
+      };
+    },
+    async updateUserStatus() {
+      return true;
+    },
+  };
+
+  const themeRegistry = new ThemeRegistry();
+  themeRegistry.register({
+    id: 'default-native',
+    engine: 'native-ts',
+    status: 'active',
+    name: 'Moiradi Default',
+    version: '0.1.0',
+    contentHash: '01000000',
+    author: 'Moiradi Core',
+    supportsDesktop: true,
+    supportsMobile: true,
+    colorSchemes: [
+      { id: 'light', name: 'Light' },
+      { id: 'dark', name: 'Dark' },
+    ],
+  });
+  themeRegistry.register({
+    id: 'e2e-second-theme',
+    engine: 'native-ts',
+    status: 'staged',
+    name: 'E2E Second Theme',
+    version: '1.0.0',
+    contentHash: 'e2e20000',
+    author: 'E2E Author',
+    supportsDesktop: true,
+    supportsMobile: true,
+    colorSchemes: [{ id: 'light', name: 'Light' }],
+  });
+
   const { app } = await createServer({
     autoConnectDb: false,
     renderMode: 'all-native',
@@ -392,13 +508,53 @@ async function main() {
     authStore,
     forumStore,
     notificationStore,
+    searchStore,
+    adminStore,
     themeStore,
+    themeRegistry,
     staticAssets: {
       themesRootDir: path.resolve(repoRoot, 'themes'),
       webDistDir: path.resolve(repoRoot, 'apps/web/dist'),
       vendorDir: path.resolve(repoRoot, 'apps/web/dist-vendor'),
     },
   });
+
+  // Serve a real React 19 ESM 2nd theme pack for staged preview & zero-restart activation E2E
+  const secondThemeJs = `
+import { jsx, jsxs } from 'react/jsx-runtime';
+import { defineTheme } from '@moiradi/theme-sdk';
+
+function SecondHomePage({ forums, onNavigate }) {
+  return jsxs('div', {
+    className: 'space-y-4',
+    children: [
+      jsx('div', { className: 'alert alert-info', children: 'Second Theme Pack Active' }),
+      jsx('h1', { className: 'text-xl font-bold', children: 'Boards' }),
+      ...forums.map((f) => jsx('div', { children: f.name }, f.id)),
+    ],
+  });
+}
+
+export default defineTheme({
+  manifest: {
+    id: 'e2e-second-theme',
+    name: 'E2E Second Theme',
+    version: '1.0.0',
+    author: 'E2E Author',
+    engine: 'native-ts',
+    supportsDesktop: true,
+    supportsMobile: true,
+    colorSchemes: [{ id: 'light', name: 'Light' }],
+  },
+  pages: { home: SecondHomePage },
+});
+`;
+  app.get('/themes/e2e-second-theme/e2e20000/index.js', async (_req, reply) =>
+    reply.type('text/javascript; charset=utf-8').send(secondThemeJs),
+  );
+  app.get('/themes/e2e-second-theme/e2e20000/theme.css', async (_req, reply) =>
+    reply.type('text/css; charset=utf-8').send('/* e2e-second-theme */'),
+  );
 
   await app.listen({ host: '127.0.0.1', port: 4173 });
 }
