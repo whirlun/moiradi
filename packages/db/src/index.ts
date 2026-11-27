@@ -1,3 +1,4 @@
+export * from './admin-store.js';
 export * from './attachment-store.js';
 export * from './auth-store.js';
 export * from './client.js';
@@ -6,6 +7,7 @@ export * from './dm-store.js';
 export * from './forum-store.js';
 export * from './notification-store.js';
 export * from './ports.js';
+export * from './search-store.js';
 export * from './theme-store.js';
 export * from './dialects/mysql/compat-views.js';
 export * from './dialects/mysql/client.js';
