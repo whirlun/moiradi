@@ -7,7 +7,11 @@ import {
   DefaultLayout,
   ForumPage,
   HomePage,
+  LoginPage,
+  MessagesPage,
   NotFoundPage,
+  NotificationsPage,
+  SettingsPage,
   ThreadPage,
   defaultNativeTheme,
   formatRelativeTime,
@@ -94,6 +98,10 @@ describe('@moiradi/theme-default-native', () => {
     expect(typeof defaultNativeTheme.pages?.forum).toBe('function');
     expect(typeof defaultNativeTheme.pages?.thread).toBe('function');
     expect(typeof defaultNativeTheme.pages?.composer).toBe('function');
+    expect(typeof defaultNativeTheme.pages?.login).toBe('function');
+    expect(typeof defaultNativeTheme.pages?.notifications).toBe('function');
+    expect(typeof defaultNativeTheme.pages?.messages).toBe('function');
+    expect(typeof defaultNativeTheme.pages?.settings).toBe('function');
     expect(typeof defaultNativeTheme.pages?.notFound).toBe('function');
   });
 
@@ -323,5 +331,120 @@ describe('@moiradi/theme-default-native', () => {
     );
     expect(lockedHtml).toContain('This topic is locked.');
     expect(lockedHtml).not.toContain('Post reply');
+  });
+
+  it('renders LoginPage (with 428 secques), NotificationsPage, MessagesPage, and SettingsPage', () => {
+    const loginHtml = renderToStaticMarkup(
+      <LoginPage
+        siteName="Moiradi"
+        authenticated={false}
+        submitting={false}
+        error="Security question required"
+        requiresSecques={true}
+        onSubmit={vi.fn()}
+        onNavigate={vi.fn()}
+      />,
+    );
+    expect(loginHtml).toContain('Sign in');
+    expect(loginHtml).toContain('Security question required for this account');
+    expect(loginHtml).toContain('Mother&#x27;s name');
+
+    const notifHtml = renderToStaticMarkup(
+      <NotificationsPage
+        authenticated={true}
+        items={[
+          {
+            id: 1,
+            type: 'reply',
+            title: 'New reply',
+            body: 'Bob replied to your topic',
+            readAt: null,
+            createdAt: '2026-11-26T20:00:00.000Z',
+          },
+        ]}
+        unreadCount={1}
+        unreadOnly={false}
+        pagination={{ page: 1, pageSize: 20, total: 1 }}
+        loading={false}
+        error={null}
+        onToggleUnreadOnly={vi.fn()}
+        onMarkRead={vi.fn()}
+        onMarkAllRead={vi.fn()}
+        onPageChange={vi.fn()}
+        onRetry={vi.fn()}
+        onNavigate={vi.fn()}
+      />,
+    );
+    expect(notifHtml).toContain('1 unread');
+    expect(notifHtml).toContain('Mark all read');
+    expect(notifHtml).toContain('New reply');
+
+    const dmHtml = renderToStaticMarkup(
+      <MessagesPage
+        authenticated={true}
+        currentUserId={1}
+        conversations={[
+          {
+            id: 10,
+            type: 'direct',
+            subject: 'Alice & Bob',
+            unreadCount: 2,
+            lastMessageAt: '2026-11-26T20:00:00.000Z',
+          },
+        ]}
+        activeConversationId={10}
+        messages={[
+          {
+            id: 100,
+            senderId: 2,
+            body: 'Hey there!',
+            createdAt: '2026-11-26T20:00:00.000Z',
+          },
+        ]}
+        loadingConversations={false}
+        loadingMessages={false}
+        sending={false}
+        error={null}
+        onSelectConversation={vi.fn()}
+        onStartDirect={vi.fn()}
+        onSendMessage={vi.fn()}
+        onNavigate={vi.fn()}
+      />,
+    );
+    expect(dmHtml).toContain('Alice &amp; Bob');
+    expect(dmHtml).toContain('Hey there!');
+    expect(dmHtml).toContain('Send');
+
+    const settingsHtml = renderToStaticMarkup(
+      <SettingsPage
+        authenticated={true}
+        availableThemes={[
+          {
+            id: 'default-native',
+            name: 'Moiradi Default',
+            version: '0.1.0',
+            engine: 'native-ts',
+            supportsDesktop: true,
+            supportsMobile: true,
+            colorSchemes: [],
+          },
+        ]}
+        activeThemeId="default-native"
+        colorScheme="light"
+        appearance={{
+          desktopThemeId: null,
+          mobileThemeId: null,
+          colorScheme: 'light',
+          renderMode: 'hybrid',
+        }}
+        saving={false}
+        error={null}
+        onSaveAppearance={vi.fn()}
+        onNavigate={vi.fn()}
+      />,
+    );
+    expect(settingsHtml).toContain('Appearance');
+    expect(settingsHtml).toContain('Moiradi Default (0.1.0)');
+    expect(settingsHtml).toContain('Save preferences');
   });
 });

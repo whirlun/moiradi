@@ -1,5 +1,5 @@
 import type { ThemeLayoutProps } from '@moiradi/theme-sdk';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 
 export function DefaultLayout({
   siteName,
@@ -19,12 +19,34 @@ export function DefaultLayout({
 }: ThemeLayoutProps<ReactNode>) {
   const isDark = colorScheme === 'dark';
   const daisyTheme = isDark ? 'moiradi-dark' : 'moiradi-light';
+  const userMenuRef = useRef<HTMLDetailsElement | null>(null);
+
+  const closeUserMenu = () => {
+    if (userMenuRef.current) {
+      userMenuRef.current.open = false;
+    }
+  };
+
+  useEffect(() => {
+    const onDocumentClick = (e: MouseEvent) => {
+      if (
+        userMenuRef.current?.open &&
+        e.target instanceof Node &&
+        !userMenuRef.current.contains(e.target)
+      ) {
+        userMenuRef.current.open = false;
+      }
+    };
+    document.addEventListener('click', onDocumentClick);
+    return () => document.removeEventListener('click', onDocumentClick);
+  }, []);
 
   const handleLink = (path: string) => (e: React.MouseEvent<HTMLAnchorElement>) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
       return;
     }
     e.preventDefault();
+    closeUserMenu();
     onNavigate(path);
   };
 
@@ -121,7 +143,7 @@ export function DefaultLayout({
                   )}
                 </a>
 
-                <details className="dropdown dropdown-end">
+                <details ref={userMenuRef} className="dropdown dropdown-end">
                   <summary className="btn btn-ghost btn-sm gap-2 font-medium list-none">
                     <span className="w-6 h-6 rounded-full bg-primary/15 text-primary inline-flex items-center justify-center text-xs font-semibold">
                       {(auth.displayName ?? auth.username ?? 'U').slice(0, 1).toUpperCase()}
@@ -137,7 +159,13 @@ export function DefaultLayout({
                       </a>
                     </li>
                     <li>
-                      <button type="button" onClick={onLogout}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeUserMenu();
+                          onLogout();
+                        }}
+                      >
                         Sign out
                       </button>
                     </li>

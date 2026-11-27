@@ -1,8 +1,12 @@
 import { bbcodeToMarkdown, renderContent } from '@moiradi/shared';
 import type {
   ContentFormat,
+  ThemeAppearancePreferences,
   ThemeAuthView,
+  ThemeDmConversation,
+  ThemeDmMessage,
   ThemeForumNode,
+  ThemeNotificationItem,
   ThemePostEntry,
   ThemeThreadSummary,
   ThemeToast,
@@ -14,7 +18,11 @@ import {
   DefaultLayout,
   ForumPage,
   HomePage,
+  LoginPage,
+  MessagesPage,
   NotFoundPage,
+  NotificationsPage,
+  SettingsPage,
   ThreadPage,
 } from '../src/index.js';
 
@@ -264,6 +272,64 @@ function PreviewApp() {
   const [toasts, setToasts] = useState<readonly ThemeToast[]>([]);
   const [threads, setThreads] = useState<readonly ThemeThreadSummary[]>(MOCK_THREADS);
   const [posts, setPosts] = useState<readonly ThemePostEntry[]>(MOCK_POSTS);
+  const [requiresSecques, setRequiresSecques] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [notifUnreadOnly, setNotifUnreadOnly] = useState(false);
+  const [notifications, setNotifications] = useState<readonly ThemeNotificationItem[]>([
+    {
+      id: 1,
+      type: 'reply',
+      title: 'New reply on Welcome to Moiradi',
+      body: 'Member #4 replied to your topic.',
+      readAt: null,
+      createdAt: new Date(Date.now() - 15 * 60_000).toISOString(),
+    },
+    {
+      id: 2,
+      type: 'mention',
+      title: 'You were mentioned by Member #9',
+      body: '@alice check out the new CodeMirror 6 composer!',
+      readAt: null,
+      createdAt: new Date(Date.now() - 2 * 3600_000).toISOString(),
+    },
+    {
+      id: 3,
+      type: 'system',
+      title: 'Theme pack activated',
+      body: 'Moiradi Default v0.1.0 is now active.',
+      readAt: new Date(Date.now() - 86400_000).toISOString(),
+      createdAt: new Date(Date.now() - 86400_000).toISOString(),
+    },
+  ]);
+  const [conversations, setConversations] = useState<readonly ThemeDmConversation[]>([
+    {
+      id: 10,
+      type: 'direct',
+      subject: 'Member #4',
+      unreadCount: 1,
+      lastMessageAt: new Date(Date.now() - 20 * 60_000).toISOString(),
+    },
+  ]);
+  const [dmMessages, setDmMessages] = useState<readonly ThemeDmMessage[]>([
+    {
+      id: 1,
+      senderId: 4,
+      body: 'Hey Alice, how is the native theme coming along?',
+      createdAt: new Date(Date.now() - 25 * 60_000).toISOString(),
+    },
+    {
+      id: 2,
+      senderId: 1,
+      body: 'Just finished the CodeMirror 6 composer and inbox views!',
+      createdAt: new Date(Date.now() - 20 * 60_000).toISOString(),
+    },
+  ]);
+  const [appearance, setAppearance] = useState<ThemeAppearancePreferences>({
+    desktopThemeId: null,
+    mobileThemeId: null,
+    colorScheme: 'light',
+    renderMode: 'hybrid',
+  });
   const nextToastId = useRef(1);
   const nextAttachId = useRef(1);
   const uploadedAttachments = useRef(
@@ -287,8 +353,18 @@ function PreviewApp() {
   const composerMatch = /^\/f\/(\d+)\/new$/.exec(pathname);
   const forumMatch = /^\/f\/(\d+)$/.exec(pathname);
   const threadMatch = /^\/t\/(\d+)$/.exec(pathname);
+  const dmMatch = /^\/messages\/(\d+)$/.exec(pathname);
 
-  let activeRoute: 'home' | 'forum' | 'thread' | 'composer' | 'not_found' = 'not_found';
+  let activeRoute:
+    | 'home'
+    | 'forum'
+    | 'thread'
+    | 'composer'
+    | 'login'
+    | 'notifications'
+    | 'messages'
+    | 'settings'
+    | 'not_found' = 'not_found';
   let page = <NotFoundPage path={path} onNavigate={navigate} />;
 
   const handlePreview = async (contentRaw: string, format: ContentFormat) =>
@@ -488,7 +564,138 @@ function PreviewApp() {
         renderSlot={() => null}
       />
     );
+  } else if (pathname === '/login') {
+    activeRoute = 'login';
+    page = (
+      <LoginPage
+        siteName="Moiradi"
+        authenticated={signedIn}
+        submitting={false}
+        error={loginError}
+        requiresSecques={requiresSecques}
+        onSubmit={(input) => {
+          if (input.identifier === 'legacy' && !input.secques) {
+            setRequiresSecques(true);
+            setLoginError('Please answer your security question to continue.');
+            return;
+          }
+          setSignedIn(true);
+          setRequiresSecques(false);
+          setLoginError(null);
+          pushToast('success', 'Signed in (preview).');
+          navigate('/');
+        }}
+        onNavigate={navigate}
+      />
+    );
+  } else if (pathname === '/notifications') {
+    activeRoute = 'notifications';
+    const filtered = notifUnreadOnly
+      ? notifications.filter((n) => n.readAt === null)
+      : notifications;
+    const unreadTotal = notifications.filter((n) => n.readAt === null).length;
+    page = (
+      <NotificationsPage
+        authenticated={signedIn}
+        items={filtered}
+        unreadCount={unreadTotal}
+        unreadOnly={notifUnreadOnly}
+        pagination={{ page: 1, pageSize: 20, total: filtered.length }}
+        loading={false}
+        error={null}
+        onToggleUnreadOnly={setNotifUnreadOnly}
+        onMarkRead={(id) => {
+          const nowIso = new Date().toISOString();
+          setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, readAt: nowIso } : n)));
+        }}
+        onMarkAllRead={() => {
+          const nowIso = new Date().toISOString();
+          setNotifications((prev) => prev.map((n) => ({ ...n, readAt: n.readAt ?? nowIso })));
+          pushToast('success', 'All notifications marked read.');
+        }}
+        onPageChange={() => {}}
+        onRetry={() => {}}
+        onNavigate={navigate}
+      />
+    );
+  } else if (pathname === '/messages' || dmMatch) {
+    activeRoute = 'messages';
+    const activeConvId = dmMatch ? Number(dmMatch[1]) : (conversations[0]?.id ?? null);
+    page = (
+      <MessagesPage
+        authenticated={signedIn}
+        currentUserId={1}
+        conversations={conversations}
+        activeConversationId={activeConvId}
+        messages={dmMessages}
+        loadingConversations={false}
+        loadingMessages={false}
+        sending={false}
+        error={null}
+        onSelectConversation={(id) => navigate(`/messages/${id}`)}
+        onStartDirect={(uid) => {
+          const id = Date.now() % 10_000;
+          setConversations((prev) => [
+            {
+              id,
+              type: 'direct',
+              subject: `Member #${uid}`,
+              unreadCount: 0,
+              lastMessageAt: new Date().toISOString(),
+            },
+            ...prev,
+          ]);
+          navigate(`/messages/${id}`);
+        }}
+        onSendMessage={(_convId, body) => {
+          setDmMessages((prev) => [
+            ...prev,
+            { id: Date.now(), senderId: 1, body, createdAt: new Date().toISOString() },
+          ]);
+        }}
+        onNavigate={navigate}
+      />
+    );
+  } else if (pathname === '/settings/appearance') {
+    activeRoute = 'settings';
+    page = (
+      <SettingsPage
+        authenticated={signedIn}
+        availableThemes={[
+          {
+            id: 'default-native',
+            name: 'Moiradi Default',
+            version: '0.1.0',
+            engine: 'native-ts',
+            supportsDesktop: true,
+            supportsMobile: true,
+            colorSchemes: [
+              { id: 'light', name: 'Light' },
+              { id: 'dark', name: 'Dark' },
+            ],
+          },
+        ]}
+        activeThemeId="default-native"
+        colorScheme={colorScheme}
+        appearance={appearance}
+        saving={false}
+        error={null}
+        onSaveAppearance={(prefs) => {
+          const nextScheme =
+            prefs.colorScheme === 'dark' || prefs.colorScheme === 'light'
+              ? prefs.colorScheme
+              : colorScheme;
+          setColorScheme(nextScheme);
+          setAppearance((prev) => ({ ...prev, ...prefs }));
+          pushToast('success', 'Appearance preferences saved (preview).');
+        }}
+        onNavigate={navigate}
+      />
+    );
   }
+
+  const unreadNotifBadge = notifications.filter((n) => n.readAt === null).length;
+  const unreadDmBadge = conversations.reduce((sum, c) => sum + c.unreadCount, 0);
 
   return (
     <DefaultLayout
@@ -497,8 +704,8 @@ function PreviewApp() {
       auth={signedIn ? DEMO_USER : null}
       authLoading={false}
       colorScheme={colorScheme}
-      unreadNotifications={3}
-      unreadDms={1}
+      unreadNotifications={unreadNotifBadge}
+      unreadDms={unreadDmBadge}
       toasts={toasts}
       onNavigate={navigate}
       onToggleColorScheme={() => setColorScheme((c) => (c === 'dark' ? 'light' : 'dark'))}

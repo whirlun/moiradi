@@ -297,6 +297,105 @@ export interface NotFoundPageProps {
   readonly onNavigate: (path: string) => void;
 }
 
+export interface ThemeNotificationItem {
+  readonly id: number;
+  readonly type: string;
+  readonly title: string;
+  readonly body: string;
+  readonly readAt: string | null;
+  readonly createdAt: string;
+}
+
+export interface ThemeDmConversation {
+  readonly id: number;
+  readonly type: 'direct' | 'group';
+  readonly subject: string;
+  readonly unreadCount: number;
+  readonly lastMessageAt: string;
+}
+
+export interface ThemeDmMessage {
+  readonly id: number;
+  readonly senderId: number;
+  readonly body: string;
+  readonly createdAt: string;
+}
+
+export interface ThemeCatalogEntry {
+  readonly id: string;
+  readonly name: string;
+  readonly version: string;
+  readonly engine: string;
+  readonly supportsDesktop: boolean;
+  readonly supportsMobile: boolean;
+  readonly colorSchemes: readonly ThemeColorScheme[];
+}
+
+export interface ThemeAppearancePreferences {
+  readonly desktopThemeId: string | null;
+  readonly mobileThemeId: string | null;
+  readonly colorScheme: string | null;
+  readonly renderMode: 'site-default' | RenderMode;
+}
+
+export interface LoginPageProps {
+  readonly siteName: string;
+  readonly authenticated: boolean;
+  readonly submitting: boolean;
+  readonly error: string | null;
+  readonly requiresSecques: boolean;
+  readonly onSubmit: (input: {
+    readonly identifier: string;
+    readonly password: string;
+    readonly secques?: { readonly questionId: number; readonly answer: string };
+  }) => Promise<void> | void;
+  readonly onNavigate: (path: string) => void;
+}
+
+export interface NotificationsPageProps {
+  readonly authenticated: boolean;
+  readonly items: readonly ThemeNotificationItem[];
+  readonly unreadCount: number;
+  readonly unreadOnly: boolean;
+  readonly pagination: ThemePagination;
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly onToggleUnreadOnly: (unreadOnly: boolean) => void;
+  readonly onMarkRead: (id: number) => void;
+  readonly onMarkAllRead: () => void;
+  readonly onPageChange: (page: number) => void;
+  readonly onRetry: () => void;
+  readonly onNavigate: (path: string) => void;
+}
+
+export interface MessagesPageProps {
+  readonly authenticated: boolean;
+  readonly currentUserId: number | null;
+  readonly conversations: readonly ThemeDmConversation[];
+  readonly activeConversationId: number | null;
+  readonly messages: readonly ThemeDmMessage[];
+  readonly loadingConversations: boolean;
+  readonly loadingMessages: boolean;
+  readonly sending: boolean;
+  readonly error: string | null;
+  readonly onSelectConversation: (conversationId: number) => void;
+  readonly onStartDirect: (targetUserId: number) => Promise<void> | void;
+  readonly onSendMessage: (conversationId: number, body: string) => Promise<void> | void;
+  readonly onNavigate: (path: string) => void;
+}
+
+export interface SettingsPageProps {
+  readonly authenticated: boolean;
+  readonly availableThemes: readonly ThemeCatalogEntry[];
+  readonly activeThemeId: string;
+  readonly colorScheme: string;
+  readonly appearance: ThemeAppearancePreferences | null;
+  readonly saving: boolean;
+  readonly error: string | null;
+  readonly onSaveAppearance: (prefs: Partial<ThemeAppearancePreferences>) => Promise<void> | void;
+  readonly onNavigate: (path: string) => void;
+}
+
 export interface ThemeDefinition {
   readonly manifest: ThemeManifest;
   /** Optional parent theme ID (defaults to 'default-native'). */
