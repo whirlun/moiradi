@@ -4,11 +4,20 @@ import type {
   ComposerPageProps,
   ForumPageProps,
   HomePageProps,
+  LoginPageProps,
+  MessagesPageProps,
   NotFoundPageProps,
+  NotificationsPageProps,
+  SettingsPageProps,
+  ThemeAppearancePreferences,
   ThemeBootstrapData,
+  ThemeCatalogEntry,
   ThemeDefinition,
+  ThemeDmConversation,
+  ThemeDmMessage,
   ThemeForumNode,
   ThemeLayoutProps,
+  ThemeNotificationItem,
   ThemePostEntry,
   ThemeSlotName,
   ThemeThreadSummary,
@@ -24,7 +33,7 @@ import {
   useMemo,
   useState,
 } from 'react';
-import { MoiradiApiClient, type PaginatedResponse } from './api-client.js';
+import { ApiClientError, MoiradiApiClient, type PaginatedResponse } from './api-client.js';
 import { StoreProvider, useAppStore, useStoreSelector } from './store-context.js';
 import { MoiradiAppStore } from './store.js';
 import { SlotOutlet, ThemeErrorBoundary } from './theme-boundary.js';
@@ -94,10 +103,14 @@ function AppShell({
   const unreadNotifications = useStoreSelector((s) => s.unreadNotifications);
   const unreadDms = useStoreSelector((s) => s.unreadDms);
   const colorScheme = useStoreSelector((s) => s.colorScheme);
+  const activeThemeId = useStoreSelector((s) => s.activeThemeId);
+  const appearance = useStoreSelector((s) => s.appearance);
   const toasts = useStoreSelector((s) => s.toasts);
 
-  const [activeTheme, setActiveTheme] = useState<ThemeDefinition>(() =>
-    themeOverride ? resolveThemePack(themeOverride, defaultNativeTheme) : defaultNativeTheme,
+  const [loadedTheme, setLoadedTheme] = useState<ThemeDefinition>(defaultNativeTheme);
+  const activeTheme = useMemo(
+    () => (themeOverride ? resolveThemePack(themeOverride, defaultNativeTheme) : loadedTheme),
+    [themeOverride, loadedTheme],
   );
   const [forumsLoading, setForumsLoading] = useState(!forumsLoaded);
   const [forumsError, setForumsError] = useState<string | null>(null);
@@ -121,10 +134,34 @@ function AppShell({
   const [replySubmitting, setReplySubmitting] = useState(false);
   const [replyError, setReplyError] = useState<string | null>(null);
 
+  // Login state
+  const [loginSubmitting, setLoginSubmitting] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [requiresSecques, setRequiresSecques] = useState(false);
+
+  // Notifications state
+  const [notifUnreadOnly, setNotifUnreadOnly] = useState(false);
+  const [notifPage, setNotifPage] = useState(1);
+  const [notifState, setNotifState] = useState<
+    RouteQueryState<PaginatedResponse<ThemeNotificationItem> & { readonly unreadCount: number }>
+  >({ data: null, loading: false, error: null });
+
+  // Direct messages state
+  const [dmConversations, setDmConversations] = useState<readonly ThemeDmConversation[]>([]);
+  const [dmConvLoading, setDmConvLoading] = useState(false);
+  const [dmMessages, setDmMessages] = useState<readonly ThemeDmMessage[]>([]);
+  const [dmMsgLoading, setDmMsgLoading] = useState(false);
+  const [dmSending, setDmSending] = useState(false);
+  const [dmError, setDmError] = useState<string | null>(null);
+
+  // Appearance settings state
+  const [availableThemes, setAvailableThemes] = useState<readonly ThemeCatalogEntry[]>([]);
+  const [settingsSaving, setSettingsSaving] = useState(false);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+
   // Load active theme pack dynamically unless overridden or in safe mode
   useEffect(() => {
     if (themeOverride) {
-      setActiveTheme(resolveThemePack(themeOverride, defaultNativeTheme));
       return;
     }
     const safeMode =
@@ -132,7 +169,7 @@ function AppShell({
     let cancelled = false;
     void loadActiveThemePack({ fallback: defaultNativeTheme, safeMode }).then((result) => {
       if (!cancelled) {
-        setActiveTheme(result.theme);
+        setLoadedTheme(result.theme);
       }
     });
     return () => {
@@ -168,7 +205,7 @@ function AppShell({
 
   // Fetch forum thread list on /f/:forumId
   const loadForumThreads = useCallback(
-    async (forumId: number, page: number, force = false) => {
+    async (forumId: number, page: number, force = false, isCancelled?: () => boolean) => {
       const key = `forum:${forumId}:page:${page}`;
       const cached = !force
         ? store.queries.get<PaginatedResponse<ThemeThreadSummary>>(key)
@@ -184,27 +221,34 @@ function AppShell({
           () => store.api.listThreads(forumId, page, 20),
           { force },
         );
-        setForumState({ data, loading: false, error: null });
+        if (!isCancelled?.()) {
+          setForumState({ data, loading: false, error: null });
+        }
       } catch (err) {
-        setForumState((prev) => ({
-          data: prev.data,
-          loading: false,
-          error: err instanceof Error ? err.message : 'Failed to load topics.',
-        }));
+        if (!isCancelled?.()) {
+          setForumState((prev) => ({
+            data: prev.data,
+            loading: false,
+            error: err instanceof Error ? err.message : 'Failed to load topics.',
+          }));
+        }
       }
     },
     [store],
   );
 
   useEffect(() => {
-    if (route.name === 'forum') {
-      void loadForumThreads(route.forumId, route.page, false);
-    }
+    if (route.name !== 'forum') return;
+    let cancelled = false;
+    void loadForumThreads(route.forumId, route.page, false, () => cancelled);
+    return () => {
+      cancelled = true;
+    };
   }, [route, loadForumThreads]);
 
   // Fetch thread detail + posts on /t/:threadId
   const loadThreadDetail = useCallback(
-    async (threadId: number, page: number, force = false) => {
+    async (threadId: number, page: number, force = false, isCancelled?: () => boolean) => {
       const key = `thread:${threadId}:page:${page}`;
       const cached = !force
         ? store.queries.get<{
@@ -222,23 +266,144 @@ function AppShell({
         const data = await store.queries.fetch(key, () => store.api.getThread(threadId, page, 20), {
           force,
         });
-        setThreadState({ data, loading: false, error: null });
+        if (!isCancelled?.()) {
+          setThreadState({ data, loading: false, error: null });
+        }
       } catch (err) {
-        setThreadState((prev) => ({
-          data: prev.data,
-          loading: false,
-          error: err instanceof Error ? err.message : 'Failed to load topic.',
-        }));
+        if (!isCancelled?.()) {
+          setThreadState((prev) => ({
+            data: prev.data,
+            loading: false,
+            error: err instanceof Error ? err.message : 'Failed to load topic.',
+          }));
+        }
       }
     },
     [store],
   );
 
   useEffect(() => {
-    if (route.name === 'thread') {
-      void loadThreadDetail(route.threadId, route.page, false);
-    }
+    if (route.name !== 'thread') return;
+    let cancelled = false;
+    void loadThreadDetail(route.threadId, route.page, false, () => cancelled);
+    return () => {
+      cancelled = true;
+    };
   }, [route, loadThreadDetail]);
+
+  // Fetch notifications on /notifications
+  const loadNotifications = useCallback(
+    async (unreadOnly: boolean, page: number, isCancelled?: () => boolean) => {
+      if (!auth?.authenticated) return;
+      setNotifState((prev) => ({ data: prev.data, loading: true, error: null }));
+      try {
+        const data = await store.api.listNotifications(unreadOnly, page);
+        if (!isCancelled?.()) {
+          setNotifState({ data, loading: false, error: null });
+        }
+      } catch (err) {
+        if (!isCancelled?.()) {
+          setNotifState((prev) => ({
+            data: prev.data,
+            loading: false,
+            error: err instanceof Error ? err.message : 'Failed to load notifications.',
+          }));
+        }
+      }
+    },
+    [auth?.authenticated, store],
+  );
+
+  useEffect(() => {
+    if (route.name !== 'notifications' || !auth?.authenticated) return;
+    let cancelled = false;
+    void loadNotifications(notifUnreadOnly, notifPage, () => cancelled);
+    return () => {
+      cancelled = true;
+    };
+  }, [route.name, auth?.authenticated, notifUnreadOnly, notifPage, loadNotifications]);
+
+  // Fetch DM conversations & messages on /messages
+  const loadDmConversations = useCallback(
+    async (isCancelled?: () => boolean) => {
+      if (!auth?.authenticated) return;
+      setDmConvLoading(true);
+      setDmError(null);
+      try {
+        const res = await store.api.listDmConversations(1);
+        if (!isCancelled?.()) {
+          setDmConversations(res.items);
+        }
+      } catch (err) {
+        if (!isCancelled?.()) {
+          setDmError(err instanceof Error ? err.message : 'Failed to load conversations.');
+        }
+      } finally {
+        if (!isCancelled?.()) {
+          setDmConvLoading(false);
+        }
+      }
+    },
+    [auth?.authenticated, store],
+  );
+
+  const loadDmMessages = useCallback(
+    async (conversationId: number, isCancelled?: () => boolean) => {
+      if (!auth?.authenticated) return;
+      setDmMsgLoading(true);
+      setDmError(null);
+      try {
+        const res = await store.api.listDmMessages(conversationId, 1);
+        if (isCancelled?.()) return;
+        setDmMessages(res.items);
+        const latest = res.items[res.items.length - 1];
+        if (latest) {
+          await store.api.markDmRead(conversationId, latest.id).catch(() => {});
+          void store.refreshUnreadCounts();
+        }
+      } catch (err) {
+        if (!isCancelled?.()) {
+          setDmError(err instanceof Error ? err.message : 'Failed to load messages.');
+        }
+      } finally {
+        if (!isCancelled?.()) {
+          setDmMsgLoading(false);
+        }
+      }
+    },
+    [auth?.authenticated, store],
+  );
+
+  useEffect(() => {
+    if (route.name !== 'messages' || !auth?.authenticated) return;
+    let cancelled = false;
+    void loadDmConversations(() => cancelled);
+    if (route.conversationId !== null) {
+      void loadDmMessages(route.conversationId, () => cancelled);
+    } else {
+      setDmMessages([]);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [route, auth?.authenticated, loadDmConversations, loadDmMessages]);
+
+  // Fetch theme catalog on /settings/appearance
+  useEffect(() => {
+    if (route.name !== 'settings') return;
+    let cancelled = false;
+    void store.api
+      .listThemes()
+      .then((themes) => {
+        if (!cancelled) setAvailableThemes(themes);
+      })
+      .catch(() => {
+        if (!cancelled) setAvailableThemes([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [route.name, store]);
 
   const handleNavigate = useCallback(
     (path: string) => {
@@ -413,6 +578,113 @@ function AppShell({
     [store, loadThreadDetail],
   );
 
+  const handleLogin = useCallback(
+    async (input: {
+      readonly identifier: string;
+      readonly password: string;
+      readonly secques?: { readonly questionId: number; readonly answer: string };
+    }) => {
+      setLoginSubmitting(true);
+      setLoginError(null);
+      try {
+        await store.login(input);
+        setRequiresSecques(false);
+        store.navigate('/');
+      } catch (err) {
+        if (
+          err instanceof ApiClientError &&
+          (err.status === 428 || err.code === 'REQUIRES_SECQUES')
+        ) {
+          setRequiresSecques(true);
+          setLoginError('Please answer your security question to continue.');
+        } else {
+          setLoginError(err instanceof Error ? err.message : 'Sign in failed.');
+        }
+      } finally {
+        setLoginSubmitting(false);
+      }
+    },
+    [store],
+  );
+
+  const handleMarkNotificationRead = useCallback(
+    async (id: number) => {
+      try {
+        await store.api.markNotificationRead(id);
+        await Promise.all([
+          loadNotifications(notifUnreadOnly, notifPage),
+          store.refreshUnreadCounts(),
+        ]);
+      } catch (err) {
+        store.pushToast('error', err instanceof Error ? err.message : 'Failed to mark as read.');
+      }
+    },
+    [store, loadNotifications, notifUnreadOnly, notifPage],
+  );
+
+  const handleMarkAllNotificationsRead = useCallback(async () => {
+    try {
+      await store.api.markAllNotificationsRead();
+      await Promise.all([
+        loadNotifications(notifUnreadOnly, notifPage),
+        store.refreshUnreadCounts(),
+      ]);
+      store.pushToast('success', 'All notifications marked read.');
+    } catch (err) {
+      store.pushToast('error', err instanceof Error ? err.message : 'Failed to mark all read.');
+    }
+  }, [store, loadNotifications, notifUnreadOnly, notifPage]);
+
+  const handleStartDirectDm = useCallback(
+    async (targetUserId: number) => {
+      setDmError(null);
+      try {
+        const res = await store.api.startDirectDm(targetUserId);
+        await loadDmConversations();
+        store.navigate(`/messages/${res.conversation.id}`);
+      } catch (err) {
+        setDmError(err instanceof Error ? err.message : 'Unable to start conversation.');
+      }
+    },
+    [store, loadDmConversations],
+  );
+
+  const handleSendDmMessage = useCallback(
+    async (conversationId: number, body: string) => {
+      setDmSending(true);
+      setDmError(null);
+      try {
+        await store.api.sendDmMessage(conversationId, body);
+        await Promise.all([loadDmMessages(conversationId), loadDmConversations()]);
+      } catch (err) {
+        setDmError(err instanceof Error ? err.message : 'Unable to send message.');
+      } finally {
+        setDmSending(false);
+      }
+    },
+    [store, loadDmMessages, loadDmConversations],
+  );
+
+  const handleSaveAppearance = useCallback(
+    async (prefs: Partial<ThemeAppearancePreferences>) => {
+      setSettingsSaving(true);
+      setSettingsError(null);
+      try {
+        if (prefs.colorScheme) {
+          await store.setColorScheme(prefs.colorScheme);
+        }
+        await store.api.updateAppearance(prefs);
+        await store.loadAppearance();
+        store.pushToast('success', 'Appearance preferences saved.');
+      } catch (err) {
+        setSettingsError(err instanceof Error ? err.message : 'Unable to save preferences.');
+      } finally {
+        setSettingsSaving(false);
+      }
+    },
+    [store],
+  );
+
   const LayoutComponent = resolveComponent<ThemeLayoutProps<ReactNode>>(
     activeTheme.Layout,
     defaultNativeTheme.Layout,
@@ -432,6 +704,22 @@ function AppShell({
   const ComposerComponent = resolveComponent<ComposerPageProps<ReactNode>>(
     activeTheme.pages?.composer,
     defaultNativeTheme.pages?.composer,
+  );
+  const LoginComponent = resolveComponent<LoginPageProps>(
+    activeTheme.pages?.login,
+    defaultNativeTheme.pages?.login,
+  );
+  const NotificationsComponent = resolveComponent<NotificationsPageProps>(
+    activeTheme.pages?.notifications,
+    defaultNativeTheme.pages?.notifications,
+  );
+  const MessagesComponent = resolveComponent<MessagesPageProps>(
+    activeTheme.pages?.messages,
+    defaultNativeTheme.pages?.messages,
+  );
+  const SettingsComponent = resolveComponent<SettingsPageProps>(
+    activeTheme.pages?.settings,
+    defaultNativeTheme.pages?.settings,
   );
   const NotFoundComponent = resolveComponent<NotFoundPageProps>(
     activeTheme.pages?.notFound,
@@ -527,24 +815,78 @@ function AppShell({
         renderSlot={renderSlot}
       />
     );
-  } else if (route.name === 'not_found') {
-    pageNode = <NotFoundComponent path={route.path} onNavigate={handleNavigate} />;
-  } else {
+  } else if (route.name === 'login') {
     pageNode = (
-      <div className="card bg-base-100 border border-base-300 p-8 text-center space-y-3">
-        <h1 className="text-lg font-semibold capitalize">{route.name}</h1>
-        <p className="text-sm text-base-content/65">This view is coming in the next update.</p>
-        <div>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => handleNavigate('/')}
-          >
-            Back to Boards
-          </button>
-        </div>
-      </div>
+      <LoginComponent
+        siteName={siteName}
+        authenticated={Boolean(auth?.authenticated)}
+        submitting={loginSubmitting}
+        error={loginError}
+        requiresSecques={requiresSecques}
+        onSubmit={(input) => void handleLogin(input)}
+        onNavigate={handleNavigate}
+      />
     );
+  } else if (route.name === 'notifications') {
+    const data = notifState.data;
+    pageNode = (
+      <NotificationsComponent
+        authenticated={Boolean(auth?.authenticated)}
+        items={data?.items ?? []}
+        unreadCount={data?.unreadCount ?? unreadNotifications}
+        unreadOnly={notifUnreadOnly}
+        pagination={{
+          page: data?.page ?? notifPage,
+          pageSize: data?.pageSize ?? 20,
+          total: data?.total ?? 0,
+        }}
+        loading={notifState.loading}
+        error={notifState.error}
+        onToggleUnreadOnly={(next) => {
+          setNotifUnreadOnly(next);
+          setNotifPage(1);
+        }}
+        onMarkRead={(id) => void handleMarkNotificationRead(id)}
+        onMarkAllRead={() => void handleMarkAllNotificationsRead()}
+        onPageChange={(nextPage) => setNotifPage(nextPage)}
+        onRetry={() => void loadNotifications(notifUnreadOnly, notifPage)}
+        onNavigate={handleNavigate}
+      />
+    );
+  } else if (route.name === 'messages') {
+    pageNode = (
+      <MessagesComponent
+        authenticated={Boolean(auth?.authenticated)}
+        currentUserId={auth?.userId ?? null}
+        conversations={dmConversations}
+        activeConversationId={route.conversationId}
+        messages={dmMessages}
+        loadingConversations={dmConvLoading}
+        loadingMessages={dmMsgLoading}
+        sending={dmSending}
+        error={dmError}
+        onSelectConversation={(id) => handleNavigate(`/messages/${id}`)}
+        onStartDirect={(uid) => void handleStartDirectDm(uid)}
+        onSendMessage={(convId, body) => void handleSendDmMessage(convId, body)}
+        onNavigate={handleNavigate}
+      />
+    );
+  } else if (route.name === 'settings') {
+    pageNode = (
+      <SettingsComponent
+        authenticated={Boolean(auth?.authenticated)}
+        availableThemes={availableThemes}
+        activeThemeId={activeThemeId}
+        colorScheme={colorScheme}
+        appearance={appearance}
+        saving={settingsSaving}
+        error={settingsError}
+        onSaveAppearance={(prefs) => void handleSaveAppearance(prefs)}
+        onNavigate={handleNavigate}
+      />
+    );
+  } else {
+    pageNode = <NotFoundComponent path={route.path} onNavigate={handleNavigate} />;
   }
 
   return (

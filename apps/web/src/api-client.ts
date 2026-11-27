@@ -1,6 +1,7 @@
 import type { ContentFormat, RenderMode } from '@moiradi/shared';
 import type {
   ThemeAuthView,
+  ThemeCatalogEntry,
   ThemeForumNode,
   ThemeRenderedPost,
   ThemeThreadSummary,
@@ -301,6 +302,18 @@ export class MoiradiApiClient {
     body: string,
   ): Promise<{ readonly message: { readonly id: number } }> {
     return this.request('POST', `/dm/conversations/${conversationId}/messages`, { body });
+  }
+
+  async markDmRead(conversationId: number, lastReadMessageId: number): Promise<void> {
+    await this.request('POST', `/dm/conversations/${conversationId}/read`, { lastReadMessageId });
+  }
+
+  async listThemes(): Promise<readonly ThemeCatalogEntry[]> {
+    const res = await this.request<{ readonly themes: readonly ThemeCatalogEntry[] }>(
+      'GET',
+      '/themes',
+    );
+    return res.themes;
   }
 
   async getAppearance(): Promise<AppearanceSettings> {
