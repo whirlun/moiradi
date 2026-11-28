@@ -344,6 +344,9 @@ describe('@moiradi/plugin-forum', () => {
         ctx.events.on(FORUM_EVENTS.THREAD_MODERATED, () => {
           emittedEvents.push(FORUM_EVENTS.THREAD_MODERATED);
         });
+        ctx.events.on(FORUM_EVENTS.THREAD_DELETED, () => {
+          emittedEvents.push(FORUM_EVENTS.THREAD_DELETED);
+        });
         ctx.hooks.register(
           FORUM_HOOKS.POST_BEFORE_SAVE,
           (payload: { subject: string; contentRaw: string; contentFormat: 'markdown' }) => ({
@@ -447,6 +450,13 @@ describe('@moiradi/plugin-forum', () => {
     expect(edited.subject).toBe('Moiradi Guide v2');
     const fetchedThread = await forumService.getThread(created.thread.id);
     expect(fetchedThread.thread.subject).toBe('Moiradi Guide v2');
+    expect(fetchedThread.thread.viewsCount).toBe(0);
+
+    // Viewing with incrementViews returns the post-increment count matching the store
+    const viewedOnce = await forumService.getThread(created.thread.id, { incrementViews: true });
+    expect(viewedOnce.thread.viewsCount).toBe(1);
+    const viewedAgain = await forumService.getThread(created.thread.id);
+    expect(viewedAgain.thread.viewsCount).toBe(1);
 
     // 6. Moderation: non-mod rejected, mod locks + pins + moves thread
     await expect(
@@ -490,5 +500,30 @@ describe('@moiradi/plugin-forum', () => {
     expect(await forumService.toggleBookmark({ userId: 20 }, 'thread', created.thread.id)).toEqual({
       bookmarked: true,
     });
+
+    // 8. Delete thread: unrelated member rejected; original poster or moderator allowed
+    await expect(
+      forumService.deleteThread(created.thread.id, { userId: 20 }),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+    const deletedByAuthor = await forumService.deleteThread(created.thread.id, { userId: 10 });
+    expect(deletedByAuthor.status).toBe('deleted');
+    expect(emittedEvents).toContain(FORUM_EVENTS.THREAD_DELETED);
+    await expect(forumService.getThread(created.thread.id)).rejects.toMatchObject({
+      code: 'THREAD_NOT_FOUND',
+    });
+
+    // Moderator can delete another user's thread
+    const secondThread = await forumService.createThread({
+      forumId: 2,
+      actor: { userId: 20 },
+      subject: 'Moderator removable thread',
+      contentRaw: 'Hello',
+    });
+    const deletedByMod = await forumService.deleteThread(secondThread.thread.id, {
+      userId: 1,
+      isModerator: true,
+    });
+    expect(deletedByMod.status).toBe('deleted');
   });
 });

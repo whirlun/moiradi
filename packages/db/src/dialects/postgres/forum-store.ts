@@ -407,6 +407,12 @@ export function createPostgresForumStore(db: PostgresMoiradiDb): ForumStore {
         const nextLocked = input.isLocked ?? existing.isLocked;
         const nextStatus: ThreadStatus = input.status ?? (existing.status as ThreadStatus);
         const nextForumId = input.targetForumId ?? existing.forumId;
+        const nextDeletedAt =
+          nextStatus === 'deleted'
+            ? (existing.deletedAt ?? input.now)
+            : input.status !== undefined
+              ? null
+              : existing.deletedAt;
 
         const updatedRows = await tx
           .update(pgMrThreads)
@@ -416,10 +422,21 @@ export function createPostgresForumStore(db: PostgresMoiradiDb): ForumStore {
             isLocked: nextLocked,
             status: nextStatus,
             forumId: nextForumId,
+            deletedAt: nextDeletedAt,
             updatedAt: input.now,
           })
           .where(eq(pgMrThreads.id, input.threadId))
           .returning();
+
+        if (existing.status === 'published' && nextStatus === 'deleted') {
+          await tx
+            .update(pgMrForums)
+            .set({
+              threadsCount: sql`GREATEST(${pgMrForums.threadsCount} - 1, 0)`,
+              updatedAt: input.now,
+            })
+            .where(eq(pgMrForums.id, existing.forumId));
+        }
 
         if (nextForumId !== existing.forumId) {
           await tx

@@ -408,6 +408,12 @@ export function createMysqlForumStore(db: MysqlMoiradiDb): ForumStore {
         const nextLocked = input.isLocked ?? existing.isLocked;
         const nextStatus = input.status ?? existing.status;
         const nextForumId = input.targetForumId ?? existing.forumId;
+        const nextDeletedAt =
+          nextStatus === 'deleted'
+            ? (existing.deletedAt ?? input.now)
+            : input.status !== undefined
+              ? null
+              : existing.deletedAt;
 
         await tx
           .update(mrThreads)
@@ -417,9 +423,20 @@ export function createMysqlForumStore(db: MysqlMoiradiDb): ForumStore {
             isLocked: nextLocked,
             status: nextStatus,
             forumId: nextForumId,
+            deletedAt: nextDeletedAt,
             updatedAt: input.now,
           })
           .where(eq(mrThreads.id, input.threadId));
+
+        if (existing.status === 'published' && nextStatus === 'deleted') {
+          await tx
+            .update(mrForums)
+            .set({
+              threadsCount: sql`GREATEST(${mrForums.threadsCount} - 1, 0)`,
+              updatedAt: input.now,
+            })
+            .where(eq(mrForums.id, existing.forumId));
+        }
 
         if (nextForumId !== existing.forumId) {
           await tx

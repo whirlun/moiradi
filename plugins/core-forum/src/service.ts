@@ -123,6 +123,7 @@ export const FORUM_EVENTS = {
   POST_EDITED: 'forum.post.edited',
   POST_DELETED: 'forum.post.deleted',
   THREAD_MODERATED: 'forum.thread.moderated',
+  THREAD_DELETED: 'forum.thread.deleted',
 } as const;
 
 export const FORUM_HOOKS = {
@@ -212,11 +213,13 @@ export class ForumService {
     if (!thread || thread.status === 'deleted') {
       throw new ForumError('THREAD_NOT_FOUND', `Thread ${threadId} not found`);
     }
+    let resolvedThread = thread;
     if (options?.incrementViews) {
       await this.store.incrementThreadViews(threadId);
+      resolvedThread = { ...thread, viewsCount: thread.viewsCount + 1 };
     }
     const tags = await this.store.listTagsForEntity('thread', threadId);
-    return { thread, tags };
+    return { thread: resolvedThread, tags };
   }
 
   async listPosts(options: ListPostsOptions): Promise<PaginatedResult<PostRecord>> {
@@ -490,6 +493,34 @@ export class ForumService {
       await this.events.emit(FORUM_EVENTS.THREAD_MODERATED, {
         thread: updated,
         actorUserId: req.actor.userId,
+      });
+    }
+
+    return updated;
+  }
+
+  async deleteThread(threadId: number, actor: ForumActor): Promise<ThreadRecord> {
+    const existing = await this.store.findThreadById(threadId);
+    if (!existing || existing.status === 'deleted') {
+      throw new ForumError('THREAD_NOT_FOUND', `Thread ${threadId} not found`);
+    }
+    if (existing.authorId !== actor.userId && !actor.isModerator) {
+      throw new ForumError('FORBIDDEN', 'You do not have permission to delete this thread');
+    }
+
+    const updated = await this.store.moderateThread({
+      threadId,
+      status: 'deleted',
+      now: this.clock(),
+    });
+    if (!updated) {
+      throw new ForumError('THREAD_NOT_FOUND', `Thread ${threadId} not found`);
+    }
+
+    if (this.events) {
+      await this.events.emit(FORUM_EVENTS.THREAD_DELETED, {
+        thread: updated,
+        actorUserId: actor.userId,
       });
     }
 
