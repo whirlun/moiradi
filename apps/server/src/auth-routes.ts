@@ -2,6 +2,12 @@ import type { AuthService, RequestAuthContext } from '@moiradi/kernel';
 import { LoginBodySchema } from '@moiradi/shared';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { z } from 'zod';
+
+const changePasswordBodySchema = z.object({
+  currentPassword: z.string().min(1).max(256),
+  newPassword: z.string().min(8).max(256),
+});
 
 export const SESSION_COOKIE_NAME = 'mr_session';
 
@@ -114,4 +120,30 @@ export function registerAuthMiddlewareAndRoutes(
     );
     return reply.code(200).send({ ok: true });
   });
+
+  typedApp.post(
+    '/api/v1/settings/password',
+    { schema: { body: changePasswordBodySchema } },
+    async (request, reply) => {
+      if (request.auth.userId === null) {
+        return reply
+          .code(401)
+          .send({ error: 'UNAUTHENTICATED', message: 'Authentication required.' });
+      }
+      const result = await authService.changePassword(
+        request.auth.userId,
+        request.body.currentPassword,
+        request.body.newPassword,
+      );
+      if (!result.ok) {
+        const status = result.code === 'WEAK_PASSWORD' ? 400 : 403;
+        const message =
+          result.code === 'WEAK_PASSWORD'
+            ? 'New password must be at least 8 characters.'
+            : 'Current password is incorrect.';
+        return reply.code(status).send({ error: result.code, message });
+      }
+      return { ok: true };
+    },
+  );
 }

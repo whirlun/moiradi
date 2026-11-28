@@ -229,7 +229,10 @@ export async function createServer(options: CreateServerOptions = {}) {
   }
   await kernel.start();
 
-  const app = Fastify({ logger: env.NODE_ENV !== 'test' });
+  const app = Fastify({
+    logger: env.NODE_ENV !== 'test',
+    bodyLimit: 16 * 1024 * 1024, // 16 MiB to accommodate base64-encoded uploads up to 10 MiB
+  });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
 

@@ -1,24 +1,32 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type {
-  AdminStore,
-  AuditLogRecord,
-  DmConversationRecord,
-  DmMessageRecord,
-  DmParticipantRecord,
-  DmStore,
-  ForumRecord,
-  ForumStore,
-  NotificationRecord,
-  NotificationStore,
-  PostRecord,
-  PublicUserProfile,
-  SearchStore,
-  SiteSettingRecord,
-  ThemeStore,
-  ThreadRecord,
-  UserAppearancePreferences,
-  UserProfileStore,
+import {
+  type AdminStore,
+  type AttachmentRecord,
+  type AttachmentStore,
+  type AuditLogRecord,
+  type CreditLedgerRecord,
+  type CreditStore,
+  type CurrencyRecord,
+  DEFAULT_NOTIFICATION_PREFS,
+  type DmConversationRecord,
+  type DmMessageRecord,
+  type DmParticipantRecord,
+  type DmStore,
+  type ForumRecord,
+  type ForumStore,
+  type NotificationRecord,
+  type NotificationStore,
+  type PostRecord,
+  type PublicUserProfile,
+  type SearchStore,
+  type SiteSettingRecord,
+  type ThemeStore,
+  type ThreadRecord,
+  type UserAppearancePreferences,
+  type UserBalanceRecord,
+  type UserNotificationPrefs,
+  type UserProfileStore,
 } from '@moiradi/db';
 import {
   type AuthSessionRecord,
@@ -27,6 +35,7 @@ import {
   ThemeRegistry,
   hashPassword,
 } from '@moiradi/kernel';
+import { MemoryStorageDriver } from '@moiradi/plugin-attachments';
 import { createServer } from './index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -528,7 +537,7 @@ async function main() {
   });
 
   const relations = new Set<string>();
-  const aliceProfile: PublicUserProfile = {
+  let aliceProfile: PublicUserProfile = {
     id: aliceUser.id,
     username: aliceUser.username,
     displayName: aliceUser.displayName,
@@ -544,6 +553,7 @@ async function main() {
     followingCount: 0,
     createdAt: now,
   };
+  let aliceNotifPrefs: UserNotificationPrefs = { ...DEFAULT_NOTIFICATION_PREFS };
 
   const userProfileStore: UserProfileStore = {
     async findPublicProfilesByIds(userIds) {
@@ -564,6 +574,58 @@ async function main() {
         threadsCount: [...threads.values()].filter((t) => t.authorId === aliceProfile.id).length,
         postsCount: [...posts.values()].filter((p) => p.authorId === aliceProfile.id).length,
       };
+    },
+    async updateUserProfile(userId, input) {
+      if (userId !== aliceProfile.id) return null;
+      aliceProfile = {
+        ...aliceProfile,
+        ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
+        ...(input.avatarUrl !== undefined ? { avatarUrl: input.avatarUrl } : {}),
+        ...(input.bio !== undefined ? { bio: input.bio } : {}),
+        ...(input.location !== undefined ? { location: input.location } : {}),
+        ...(input.website !== undefined ? { website: input.website } : {}),
+        ...(input.signatureRaw !== undefined ? { signatureRaw: input.signatureRaw } : {}),
+      };
+      return aliceProfile;
+    },
+    async getNotificationPrefs() {
+      return aliceNotifPrefs;
+    },
+    async updateNotificationPrefs(_userId, patch) {
+      aliceNotifPrefs = {
+        onReply: patch.onReply ?? aliceNotifPrefs.onReply,
+        onMention: patch.onMention ?? aliceNotifPrefs.onMention,
+        onDm: patch.onDm ?? aliceNotifPrefs.onDm,
+        onFollow: patch.onFollow ?? aliceNotifPrefs.onFollow,
+        onSystem: patch.onSystem ?? aliceNotifPrefs.onSystem,
+      };
+      return aliceNotifPrefs;
+    },
+    async listActiveSessions(userId, currentNow) {
+      return [...sessions.values()]
+        .filter(
+          (s) =>
+            s.userId === userId &&
+            s.revokedAt === null &&
+            s.expiresAt.getTime() > currentNow.getTime(),
+        )
+        .map((s) => ({
+          id: s.id,
+          ip: s.ip,
+          userAgent: s.userAgent,
+          deviceLabel: s.deviceLabel,
+          expiresAt: s.expiresAt,
+          lastActiveAt: s.lastActiveAt,
+        }));
+    },
+    async revokeUserSession(userId, sessionId, revokedAt) {
+      for (const [tokenHash, s] of sessions.entries()) {
+        if (s.userId === userId && s.id === sessionId && s.revokedAt === null) {
+          sessions.set(tokenHash, { ...s, revokedAt });
+          return true;
+        }
+      }
+      return false;
     },
     async listThreadsByAuthor(userId, page, pageSize) {
       const items = [...threads.values()].filter((t) => t.authorId === userId && !t.deletedAt);
@@ -780,12 +842,191 @@ async function main() {
     },
   };
 
+  const currencies: CurrencyRecord[] = [
+    {
+      id: 1,
+      code: 'gold',
+      name: 'Gold',
+      unit: 'G',
+      isEnabled: true,
+      legacySlot: 2,
+    },
+    {
+      id: 2,
+      code: 'reputation',
+      name: 'Reputation',
+      unit: 'pts',
+      isEnabled: true,
+      legacySlot: 1,
+    },
+  ];
+  const creditBalances = new Map<string, number>([
+    [`${aliceUser.id}:1`, 250],
+    [`${aliceUser.id}:2`, 42],
+  ]);
+  const creditLedger: CreditLedgerRecord[] = [
+    {
+      id: 1,
+      userId: aliceUser.id,
+      currencyId: 1,
+      delta: 200,
+      balanceAfter: 200,
+      operation: 'welcome_bonus',
+      referenceType: 'system',
+      referenceId: 'init',
+      reason: 'Welcome community bonus',
+      createdAt: new Date(now.getTime() - 3600_000),
+    },
+    {
+      id: 2,
+      userId: aliceUser.id,
+      currencyId: 1,
+      delta: 50,
+      balanceAfter: 250,
+      operation: 'thread_created',
+      referenceType: 'thread',
+      referenceId: '1',
+      reason: 'Published Welcome to Moiradi Full-Stack E2E',
+      createdAt: now,
+    },
+  ];
+  let nextLedgerId = 3;
+
+  const creditStore: CreditStore = {
+    async listCurrencies(includeDisabled = false) {
+      return includeDisabled ? currencies : currencies.filter((c) => c.isEnabled);
+    },
+    async findCurrencyByCode(code) {
+      return currencies.find((c) => c.code === code) ?? null;
+    },
+    async getUserBalances(userId) {
+      const result: UserBalanceRecord[] = currencies.map((c) => ({
+        userId,
+        currencyId: c.id,
+        currencyCode: c.code,
+        currencyName: c.name,
+        currencyUnit: c.unit,
+        balance: creditBalances.get(`${userId}:${c.id}`) ?? 0,
+        updatedAt: now,
+      }));
+      return result;
+    },
+    async applyLedgerDelta(input) {
+      const key = `${input.userId}:${input.currencyId}`;
+      const next = (creditBalances.get(key) ?? 0) + input.delta;
+      creditBalances.set(key, next);
+      const entry: CreditLedgerRecord = {
+        id: nextLedgerId++,
+        userId: input.userId,
+        currencyId: input.currencyId,
+        delta: input.delta,
+        balanceAfter: next,
+        operation: input.operation,
+        referenceType: input.referenceType ?? null,
+        referenceId: input.referenceId ?? null,
+        reason: input.reason ?? '',
+        createdAt: input.now,
+      };
+      creditLedger.unshift(entry);
+      return entry;
+    },
+    async transferBalance(input) {
+      const debit = await this.applyLedgerDelta({
+        userId: input.fromUserId,
+        currencyId: input.currencyId,
+        delta: -input.amount,
+        operation: 'transfer_out',
+        reason: input.reason ?? 'Transfer',
+        now: input.now,
+      });
+      const credit = await this.applyLedgerDelta({
+        userId: input.toUserId,
+        currencyId: input.currencyId,
+        delta: input.amount,
+        operation: 'transfer_in',
+        reason: input.reason ?? 'Transfer',
+        now: input.now,
+      });
+      return { debit, credit };
+    },
+    async listLedger(options) {
+      const page = options.page ?? 1;
+      const pageSize = options.pageSize ?? 20;
+      const filtered = creditLedger.filter(
+        (l) =>
+          l.userId === options.userId &&
+          (options.currencyId === undefined || l.currencyId === options.currencyId),
+      );
+      const start = (page - 1) * pageSize;
+      return {
+        items: filtered.slice(start, start + pageSize),
+        total: filtered.length,
+        page,
+        pageSize,
+      };
+    },
+  };
+
+  const attachments = new Map<number, AttachmentRecord>();
+  let nextAttachmentId = 1;
+  const attachmentStore: AttachmentStore = {
+    async create(input) {
+      const rec: AttachmentRecord = {
+        id: nextAttachmentId++,
+        ownerUserId: input.ownerUserId,
+        entityType: input.entityType,
+        entityId: input.entityId,
+        filename: input.filename,
+        storageDriver: input.storageDriver,
+        storageKey: input.storageKey,
+        mimeType: input.mimeType,
+        fileSize: input.fileSize,
+        isImage: input.isImage,
+        downloadsCount: 0,
+        metadataJson: input.metadataJson ?? {},
+        createdAt: input.createdAt,
+      };
+      attachments.set(rec.id, rec);
+      return rec;
+    },
+    async findById(id) {
+      return attachments.get(id) ?? null;
+    },
+    async listByEntity(entityType, entityId) {
+      return [...attachments.values()].filter(
+        (a) => a.entityType === entityType && a.entityId === entityId,
+      );
+    },
+    async attachToEntity(attachmentIds, ownerUserId, entityType, entityId) {
+      let count = 0;
+      for (const id of attachmentIds) {
+        const a = attachments.get(id);
+        if (a && a.ownerUserId === ownerUserId) {
+          attachments.set(id, { ...a, entityType, entityId });
+          count++;
+        }
+      }
+      return count;
+    },
+    async incrementDownloads(id) {
+      const a = attachments.get(id);
+      if (a) attachments.set(id, { ...a, downloadsCount: a.downloadsCount + 1 });
+    },
+    async deleteById(id) {
+      return attachments.delete(id);
+    },
+  };
+  const attachmentStorage = new MemoryStorageDriver();
+
   const { app } = await createServer({
     autoConnectDb: false,
     renderMode: 'all-native',
     sessionSecret: 'e2e-test-session-secret',
     authStore,
     forumStore,
+    creditStore,
+    attachmentStore,
+    attachmentStorage,
     notificationStore,
     dmStore,
     searchStore,

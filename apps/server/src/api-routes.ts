@@ -180,6 +180,54 @@ const usernameParamsSchema = z.object({
   username: z.string().min(1).max(64),
 });
 
+const sessionIdParamsSchema = z.object({
+  sessionId: z.string().min(1).max(128),
+});
+
+function isSafeProfileUrl(raw: string): boolean {
+  if (raw.startsWith('/')) {
+    return !raw.startsWith('//');
+  }
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+const safeOptionalUrlSchema = z
+  .string()
+  .trim()
+  .max(512)
+  .refine((v) => v === '' || isSafeProfileUrl(v), {
+    message: 'URL must start with https://, http://, or /',
+  })
+  .nullable()
+  .optional();
+
+const updateProfileBodySchema = z.object({
+  displayName: z.string().trim().min(1).max(64).optional(),
+  avatarUrl: z.null().optional(),
+  bio: z.string().max(1000).nullable().optional(),
+  location: z.string().max(128).nullable().optional(),
+  website: safeOptionalUrlSchema,
+  signatureRaw: z.string().max(500).nullable().optional(),
+});
+
+const uploadAvatarBodySchema = z.object({
+  filename: z.string().min(1).max(255),
+  contentBase64: z.string().min(1),
+});
+
+const updateNotificationPrefsBodySchema = z.object({
+  onReply: z.boolean().optional(),
+  onMention: z.boolean().optional(),
+  onDm: z.boolean().optional(),
+  onFollow: z.boolean().optional(),
+  onSystem: z.boolean().optional(),
+});
+
 function toAuthorSummary(profile: PublicUserProfile | undefined) {
   if (!profile) return null;
   return {
@@ -765,6 +813,25 @@ export function registerCoreApiRoutes(
       },
     );
 
+    api.get(
+      '/api/v1/avatars/:attachmentId',
+      { schema: { params: attachmentIdParamsSchema } },
+      async (request, reply) => {
+        try {
+          const { record, data } = await attachmentService.downloadPublicAvatar(
+            request.params.attachmentId,
+          );
+          return reply
+            .header('Content-Type', record.mimeType)
+            .header('X-Content-Type-Options', 'nosniff')
+            .header('Cache-Control', 'public, max-age=31536000, immutable')
+            .send(Buffer.from(data));
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
     api.delete(
       '/api/v1/attachments/:attachmentId',
       { schema: { params: attachmentIdParamsSchema } },
@@ -1270,6 +1337,143 @@ export function registerCoreApiRoutes(
           new Date(),
         );
         return { blocked: active };
+      },
+    );
+
+    // ---------- User Settings API (Profile, Notifications, Sessions) ----------
+    api.get('/api/v1/settings/profile', async (request, reply) => {
+      const userId = requireUserId(request, reply);
+      if (userId === null) return;
+      const profiles = await profileStore.findPublicProfilesByIds([userId]);
+      const profile = profiles.get(userId);
+      if (!profile) {
+        return reply.code(404).send({ error: 'USER_NOT_FOUND', message: 'Profile not found.' });
+      }
+      return { profile };
+    });
+
+    api.patch(
+      '/api/v1/settings/profile',
+      { schema: { body: updateProfileBodySchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+        const body = request.body;
+        const updated = await profileStore.updateUserProfile(userId, {
+          ...(body.displayName !== undefined ? { displayName: body.displayName } : {}),
+          ...(body.avatarUrl === null ? { avatarUrl: null } : {}),
+          ...(body.bio !== undefined ? { bio: body.bio?.trim() || null } : {}),
+          ...(body.location !== undefined ? { location: body.location?.trim() || null } : {}),
+          ...(body.website !== undefined ? { website: body.website || null } : {}),
+          ...(body.signatureRaw !== undefined
+            ? { signatureRaw: body.signatureRaw?.trim() || null }
+            : {}),
+          now: new Date(),
+        });
+        if (!updated) {
+          return reply.code(404).send({ error: 'USER_NOT_FOUND', message: 'Profile not found.' });
+        }
+        return { profile: updated };
+      },
+    );
+
+    if (attachmentService) {
+      api.post(
+        '/api/v1/settings/avatar',
+        { schema: { body: uploadAvatarBodySchema } },
+        async (request, reply) => {
+          const userId = requireUserId(request, reply);
+          if (userId === null) return;
+
+          try {
+            const data = Buffer.from(request.body.contentBase64, 'base64');
+            const attachment = await attachmentService.upload({
+              ownerUserId: userId,
+              filename: request.body.filename,
+              data,
+              entityType: 'avatar',
+              entityId: userId,
+            });
+            if (!attachment.isImage) {
+              await attachmentService.deleteAttachment(attachment.id, { userId });
+              return reply.code(400).send({
+                error: 'INVALID_AVATAR_TYPE',
+                message: 'Avatar must be a PNG, JPEG, GIF, or WebP image.',
+              });
+            }
+            const avatarUrl = `/api/v1/avatars/${attachment.id}`;
+            const updated = await profileStore.updateUserProfile(userId, {
+              avatarUrl,
+              now: new Date(),
+            });
+            if (!updated) {
+              return reply
+                .code(404)
+                .send({ error: 'USER_NOT_FOUND', message: 'Profile not found.' });
+            }
+            return reply.code(201).send({ profile: updated, avatarUrl });
+          } catch (err) {
+            return sendDomainError(reply, err);
+          }
+        },
+      );
+    }
+
+    api.get('/api/v1/settings/notifications', async (request, reply) => {
+      const userId = requireUserId(request, reply);
+      if (userId === null) return;
+      const prefs = await profileStore.getNotificationPrefs(userId);
+      return { prefs };
+    });
+
+    api.patch(
+      '/api/v1/settings/notifications',
+      { schema: { body: updateNotificationPrefsBodySchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+        const body = request.body;
+        const prefs = await profileStore.updateNotificationPrefs(userId, {
+          ...(body.onReply !== undefined ? { onReply: body.onReply } : {}),
+          ...(body.onMention !== undefined ? { onMention: body.onMention } : {}),
+          ...(body.onDm !== undefined ? { onDm: body.onDm } : {}),
+          ...(body.onFollow !== undefined ? { onFollow: body.onFollow } : {}),
+          ...(body.onSystem !== undefined ? { onSystem: body.onSystem } : {}),
+        });
+        return { prefs };
+      },
+    );
+
+    api.get('/api/v1/settings/sessions', async (request, reply) => {
+      const userId = requireUserId(request, reply);
+      if (userId === null) return;
+      const currentSessionId = request.auth?.sessionId ?? '';
+      const sessions = await profileStore.listActiveSessions(userId, new Date());
+      return {
+        sessions: sessions.map((s) => ({
+          ...s,
+          isCurrent: s.id === currentSessionId,
+        })),
+      };
+    });
+
+    api.delete(
+      '/api/v1/settings/sessions/:sessionId',
+      { schema: { params: sessionIdParamsSchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+        const revoked = await profileStore.revokeUserSession(
+          userId,
+          request.params.sessionId,
+          new Date(),
+        );
+        if (!revoked) {
+          return reply
+            .code(404)
+            .send({ error: 'SESSION_NOT_FOUND', message: 'Session not found.' });
+        }
+        return { ok: true };
       },
     );
   }
