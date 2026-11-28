@@ -11,6 +11,7 @@ import {
   type NotificationStore,
   type SearchStore,
   type ThemeStore,
+  type UserProfileStore,
   createAdminStore,
   createAttachmentStore,
   createAuthStore,
@@ -21,6 +22,7 @@ import {
   createNotificationStore,
   createSearchStore,
   createThemeStore,
+  createUserProfileStore,
 } from '@moiradi/db';
 import {
   AuthService,
@@ -76,6 +78,7 @@ export interface CreateServerOptions {
   readonly searchStore?: SearchStore;
   readonly adminStore?: AdminStore;
   readonly themeStore?: ThemeStore;
+  readonly userProfileStore?: UserProfileStore;
   readonly themeRegistry?: ThemeRegistry;
   readonly userLookup?: UserLookupPort;
   readonly sessionSecret?: string;
@@ -127,6 +130,8 @@ export async function createServer(options: CreateServerOptions = {}) {
   const searchStore = options.searchStore ?? (dbHandle ? createSearchStore(dbHandle) : undefined);
   const adminStore = options.adminStore ?? (dbHandle ? createAdminStore(dbHandle) : undefined);
   const themeStore = options.themeStore ?? (dbHandle ? createThemeStore(dbHandle) : undefined);
+  const userProfileStore =
+    options.userProfileStore ?? (dbHandle ? createUserProfileStore(dbHandle) : undefined);
 
   const themeRegistry = options.themeRegistry ?? new ThemeRegistry();
   if (!themeRegistry.get('default-native')) {
@@ -242,6 +247,7 @@ export async function createServer(options: CreateServerOptions = {}) {
   registerCoreApiRoutes(app, kernel, {
     themeRegistry,
     ...(themeStore !== undefined ? { themeStore } : {}),
+    ...(userProfileStore !== undefined ? { userProfileStore } : {}),
   });
   if (options.staticAssets) {
     registerStaticAssetRoutes(app, options.staticAssets);

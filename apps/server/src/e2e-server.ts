@@ -3,16 +3,22 @@ import { fileURLToPath } from 'node:url';
 import type {
   AdminStore,
   AuditLogRecord,
+  DmConversationRecord,
+  DmMessageRecord,
+  DmParticipantRecord,
+  DmStore,
   ForumRecord,
   ForumStore,
   NotificationRecord,
   NotificationStore,
   PostRecord,
+  PublicUserProfile,
   SearchStore,
   SiteSettingRecord,
   ThemeStore,
   ThreadRecord,
   UserAppearancePreferences,
+  UserProfileStore,
 } from '@moiradi/db';
 import {
   type AuthSessionRecord,
@@ -302,8 +308,28 @@ async function main() {
     async moderateThread(input) {
       const t = threads.get(input.threadId);
       if (!t) return null;
-      const updated = { ...t, isLocked: input.isLocked ?? t.isLocked };
+      const nextStatus = input.status ?? t.status;
+      const updated: ThreadRecord = {
+        ...t,
+        ...(input.pinScope !== undefined ? { pinScope: input.pinScope } : {}),
+        ...(input.isFeatured !== undefined ? { isFeatured: input.isFeatured } : {}),
+        ...(input.isLocked !== undefined ? { isLocked: input.isLocked } : {}),
+        status: nextStatus,
+        deletedAt:
+          nextStatus === 'deleted'
+            ? (t.deletedAt ?? input.now)
+            : input.status !== undefined
+              ? null
+              : t.deletedAt,
+        updatedAt: input.now,
+      };
       threads.set(t.id, updated);
+      if (t.status === 'published' && nextStatus === 'deleted') {
+        const f = forums.get(t.forumId);
+        if (f) {
+          forums.set(f.id, { ...f, threadsCount: Math.max(0, f.threadsCount - 1) });
+        }
+      }
       return updated;
     },
     async listEnabledContentFilters() {
@@ -501,6 +527,259 @@ async function main() {
     colorSchemes: [{ id: 'light', name: 'Light' }],
   });
 
+  const relations = new Set<string>();
+  const aliceProfile: PublicUserProfile = {
+    id: aliceUser.id,
+    username: aliceUser.username,
+    displayName: aliceUser.displayName,
+    avatarUrl: null,
+    bio: 'Moiradi core maintainer and community admin.',
+    location: null,
+    website: null,
+    signatureRaw: 'Building Moiradi with TypeScript & React 19',
+    roleSlugs: aliceUser.roleSlugs,
+    threadsCount: 1,
+    postsCount: 1,
+    followersCount: 0,
+    followingCount: 0,
+    createdAt: now,
+  };
+
+  const userProfileStore: UserProfileStore = {
+    async findPublicProfilesByIds(userIds) {
+      const map = new Map<number, PublicUserProfile>();
+      if (userIds.includes(aliceProfile.id)) {
+        map.set(aliceProfile.id, {
+          ...aliceProfile,
+          threadsCount: [...threads.values()].filter((t) => t.authorId === aliceProfile.id).length,
+          postsCount: [...posts.values()].filter((p) => p.authorId === aliceProfile.id).length,
+        });
+      }
+      return map;
+    },
+    async findPublicProfileByUsername(username) {
+      if (username !== aliceProfile.username) return null;
+      return {
+        ...aliceProfile,
+        threadsCount: [...threads.values()].filter((t) => t.authorId === aliceProfile.id).length,
+        postsCount: [...posts.values()].filter((p) => p.authorId === aliceProfile.id).length,
+      };
+    },
+    async listThreadsByAuthor(userId, page, pageSize) {
+      const items = [...threads.values()].filter((t) => t.authorId === userId && !t.deletedAt);
+      return { items, total: items.length, page, pageSize };
+    },
+    async listBookmarkedThreads(userId, page, pageSize) {
+      const items = [...threads.values()].filter((t) => bookmarks.has(`${userId}:thread:${t.id}`));
+      return { items, total: items.length, page, pageSize };
+    },
+    async listGuideThreads(tab, page, pageSize) {
+      let items = [...threads.values()].filter((t) => !t.deletedAt);
+      if (tab === 'featured') items = items.filter((t) => t.isFeatured);
+      if (tab === 'hot') items = [...items].sort((a, b) => b.viewsCount - a.viewsCount);
+      return { items, total: items.length, page, pageSize };
+    },
+    async getRelationState(viewerId, targetUserId) {
+      return {
+        isFollowing: relations.has(`${viewerId}:${targetUserId}:follow`),
+        isBlocked: relations.has(`${viewerId}:${targetUserId}:block`),
+      };
+    },
+    async toggleRelation(userId, targetUserId, relationType) {
+      const key = `${userId}:${targetUserId}:${relationType}`;
+      if (relations.has(key)) {
+        relations.delete(key);
+        return { active: false };
+      }
+      relations.add(key);
+      return { active: true };
+    },
+  };
+
+  const dmConversations = new Map<number, DmConversationRecord>([
+    [
+      1,
+      {
+        id: 1,
+        type: 'direct',
+        subject: 'Welcome to Direct Messages',
+        creatorId: 2,
+        lastMessageAt: now,
+        createdAt: now,
+      },
+    ],
+  ]);
+  const dmParticipants: DmParticipantRecord[] = [
+    {
+      id: 1,
+      conversationId: 1,
+      userId: aliceUser.id,
+      lastReadMessageId: 0,
+      unreadCount: 1,
+      isMuted: false,
+      joinedAt: now,
+    },
+    {
+      id: 2,
+      conversationId: 1,
+      userId: 2,
+      lastReadMessageId: 1,
+      unreadCount: 0,
+      isMuted: false,
+      joinedAt: now,
+    },
+  ];
+  const dmMessages: DmMessageRecord[] = [
+    {
+      id: 1,
+      conversationId: 1,
+      senderId: 2,
+      body: 'Hey Alice! Direct messages are live in the E2E preview server.',
+      createdAt: now,
+      deletedAt: null,
+    },
+  ];
+  let nextConvId = 2;
+  let nextPartId = 3;
+  let nextMsgId = 2;
+
+  const dmStore: DmStore = {
+    async findOrCreateDirectConversation(userA, userB, t) {
+      for (const conv of dmConversations.values()) {
+        if (conv.type !== 'direct') continue;
+        const members = dmParticipants
+          .filter((p) => p.conversationId === conv.id)
+          .map((p) => p.userId);
+        if (members.includes(userA) && members.includes(userB) && members.length === 2) {
+          return conv;
+        }
+      }
+      const conv: DmConversationRecord = {
+        id: nextConvId++,
+        type: 'direct',
+        subject: '',
+        creatorId: userA,
+        lastMessageAt: t,
+        createdAt: t,
+      };
+      dmConversations.set(conv.id, conv);
+      for (const uid of new Set([userA, userB])) {
+        dmParticipants.push({
+          id: nextPartId++,
+          conversationId: conv.id,
+          userId: uid,
+          lastReadMessageId: 0,
+          unreadCount: 0,
+          isMuted: false,
+          joinedAt: t,
+        });
+      }
+      return conv;
+    },
+    async createGroupConversation(creatorId, participantIds, subject, t) {
+      const conv: DmConversationRecord = {
+        id: nextConvId++,
+        type: 'group',
+        subject,
+        creatorId,
+        lastMessageAt: t,
+        createdAt: t,
+      };
+      dmConversations.set(conv.id, conv);
+      for (const uid of new Set([creatorId, ...participantIds])) {
+        dmParticipants.push({
+          id: nextPartId++,
+          conversationId: conv.id,
+          userId: uid,
+          lastReadMessageId: 0,
+          unreadCount: 0,
+          isMuted: false,
+          joinedAt: t,
+        });
+      }
+      return conv;
+    },
+    async listConversationsForUser(userId, page = 1, pageSize = 20) {
+      const userParts = dmParticipants.filter((p) => p.userId === userId);
+      const items = userParts
+        .map((p) => {
+          const conv = dmConversations.get(p.conversationId);
+          if (!conv) return null;
+          return {
+            ...conv,
+            unreadCount: p.unreadCount,
+            lastReadMessageId: p.lastReadMessageId,
+            isMuted: p.isMuted,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null)
+        .sort((a, b) => b.lastMessageAt.getTime() - a.lastMessageAt.getTime());
+      const start = (page - 1) * pageSize;
+      return { items: items.slice(start, start + pageSize), total: items.length, page, pageSize };
+    },
+    async listParticipants(conversationId) {
+      return dmParticipants.filter((p) => p.conversationId === conversationId);
+    },
+    async isParticipant(conversationId, userId) {
+      return dmParticipants.some((p) => p.conversationId === conversationId && p.userId === userId);
+    },
+    async isBlockedBetween(userA, userB) {
+      return relations.has(`${userA}:${userB}:block`) || relations.has(`${userB}:${userA}:block`);
+    },
+    async sendMessage(conversationId, senderId, body, t) {
+      const msg: DmMessageRecord = {
+        id: nextMsgId++,
+        conversationId,
+        senderId,
+        body,
+        createdAt: t,
+        deletedAt: null,
+      };
+      dmMessages.push(msg);
+      const conv = dmConversations.get(conversationId);
+      if (conv) {
+        dmConversations.set(conversationId, { ...conv, lastMessageAt: t });
+      }
+      for (let i = 0; i < dmParticipants.length; i++) {
+        const p = dmParticipants[i];
+        if (p && p.conversationId === conversationId && p.userId !== senderId) {
+          dmParticipants[i] = { ...p, unreadCount: p.unreadCount + 1 };
+        }
+      }
+      return msg;
+    },
+    async listMessages(conversationId, page = 1, pageSize = 20) {
+      const items = dmMessages.filter(
+        (m) => m.conversationId === conversationId && m.deletedAt === null,
+      );
+      const start = (page - 1) * pageSize;
+      return { items: items.slice(start, start + pageSize), total: items.length, page, pageSize };
+    },
+    async markConversationRead(conversationId, userId, lastReadMessageId) {
+      for (let i = 0; i < dmParticipants.length; i++) {
+        const p = dmParticipants[i];
+        if (p && p.conversationId === conversationId && p.userId === userId) {
+          dmParticipants[i] = { ...p, lastReadMessageId, unreadCount: 0 };
+        }
+      }
+    },
+    async setMuted(conversationId, userId, isMuted) {
+      for (let i = 0; i < dmParticipants.length; i++) {
+        const p = dmParticipants[i];
+        if (p && p.conversationId === conversationId && p.userId === userId) {
+          dmParticipants[i] = { ...p, isMuted };
+        }
+      }
+    },
+    async softDeleteMessage(messageId, senderId, t) {
+      const idx = dmMessages.findIndex((m) => m.id === messageId && m.senderId === senderId);
+      const existing = dmMessages[idx];
+      if (!existing) return false;
+      dmMessages[idx] = { ...existing, deletedAt: t };
+      return true;
+    },
+  };
+
   const { app } = await createServer({
     autoConnectDb: false,
     renderMode: 'all-native',
@@ -508,9 +787,11 @@ async function main() {
     authStore,
     forumStore,
     notificationStore,
+    dmStore,
     searchStore,
     adminStore,
     themeStore,
+    userProfileStore,
     themeRegistry,
     staticAssets: {
       themesRootDir: path.resolve(repoRoot, 'themes'),

@@ -1,4 +1,4 @@
-import type { ThemeStore } from '@moiradi/db';
+import type { PublicUserProfile, ThemeStore, UserProfileStore } from '@moiradi/db';
 import type { MoiradiKernel, ThemeRegistry } from '@moiradi/kernel';
 import { ADMIN_SERVICE_TOKEN, AdminError, type AdminService } from '@moiradi/plugin-admin';
 import {
@@ -168,6 +168,30 @@ const adminCheckpointIdParamsSchema = z.object({
   checkpointId: z.string().min(1).max(128),
 });
 
+const guideQuerySchema = paginationQuerySchema.extend({
+  tab: z.enum(['latest', 'hot', 'featured']).default('latest'),
+});
+
+const threadDetailQuerySchema = paginationQuerySchema.extend({
+  countView: z.enum(['true', 'false', '1', '0']).optional(),
+});
+
+const usernameParamsSchema = z.object({
+  username: z.string().min(1).max(64),
+});
+
+function toAuthorSummary(profile: PublicUserProfile | undefined) {
+  if (!profile) return null;
+  return {
+    id: profile.id,
+    username: profile.username,
+    displayName: profile.displayName,
+    avatarUrl: profile.avatarUrl,
+    roleSlugs: profile.roleSlugs,
+    signatureRaw: profile.signatureRaw,
+  };
+}
+
 function isAdmin(request: FastifyRequest): boolean {
   const roles = request.auth?.roleSlugs ?? [];
   return roles.includes('admin');
@@ -257,7 +281,11 @@ function tryGetService<T>(kernel: MoiradiKernel, token: string): T | null {
 export function registerCoreApiRoutes(
   app: FastifyInstance,
   kernel: MoiradiKernel,
-  extra?: { readonly themeRegistry?: ThemeRegistry; readonly themeStore?: ThemeStore },
+  extra?: {
+    readonly themeRegistry?: ThemeRegistry;
+    readonly themeStore?: ThemeStore;
+    readonly userProfileStore?: UserProfileStore;
+  },
 ): void {
   const api = app.withTypeProvider<ZodTypeProvider>();
   const forumService = tryGetService<ForumService>(kernel, FORUM_SERVICE_TOKEN);
@@ -337,12 +365,27 @@ export function registerCoreApiRoutes(
     api.get(
       '/api/v1/forums/:forumId/threads',
       { schema: { params: forumIdParamsSchema, querystring: paginationQuerySchema } },
-      async (request) =>
-        forumService.listThreads({
+      async (request) => {
+        const res = await forumService.listThreads({
           forumId: request.params.forumId,
           ...(request.query.page !== undefined ? { page: request.query.page } : {}),
           ...(request.query.pageSize !== undefined ? { pageSize: request.query.pageSize } : {}),
-        }),
+        });
+        if (!extra?.userProfileStore || res.items.length === 0) {
+          return res;
+        }
+        const authorIds = res.items
+          .map((t) => t.authorId)
+          .filter((id): id is number => id !== null);
+        const profiles = await extra.userProfileStore.findPublicProfilesByIds(authorIds);
+        return {
+          ...res,
+          items: res.items.map((t) => ({
+            ...t,
+            author: t.authorId !== null ? toAuthorSummary(profiles.get(t.authorId)) : null,
+          })),
+        };
+      },
     );
 
     api.post(
@@ -379,11 +422,13 @@ export function registerCoreApiRoutes(
 
     api.get(
       '/api/v1/threads/:threadId',
-      { schema: { params: threadIdParamsSchema, querystring: paginationQuerySchema } },
+      { schema: { params: threadIdParamsSchema, querystring: threadDetailQuerySchema } },
       async (request, reply) => {
         try {
+          const shouldIncrementViews =
+            request.query.countView !== 'false' && request.query.countView !== '0';
           const { thread, tags } = await forumService.getThread(request.params.threadId, {
-            incrementViews: true,
+            incrementViews: shouldIncrementViews,
           });
           const postsPage = await forumService.listPosts({
             threadId: request.params.threadId,
@@ -414,11 +459,45 @@ export function registerCoreApiRoutes(
             }),
           );
 
+          if (!extra?.userProfileStore) {
+            return {
+              thread,
+              tags,
+              posts: {
+                items: renderedPosts,
+                total: postsPage.total,
+                page: postsPage.page,
+                pageSize: postsPage.pageSize,
+              },
+            };
+          }
+
+          const authorIds = [
+            ...(thread.authorId !== null ? [thread.authorId] : []),
+            ...renderedPosts
+              .map((entry) => entry.post.authorId)
+              .filter((id): id is number => id !== null),
+          ];
+          const profiles = await extra.userProfileStore.findPublicProfilesByIds(authorIds);
+
           return {
-            thread,
+            thread: {
+              ...thread,
+              author:
+                thread.authorId !== null ? toAuthorSummary(profiles.get(thread.authorId)) : null,
+            },
             tags,
             posts: {
-              items: renderedPosts,
+              items: renderedPosts.map((entry) => ({
+                ...entry,
+                post: {
+                  ...entry.post,
+                  author:
+                    entry.post.authorId !== null
+                      ? toAuthorSummary(profiles.get(entry.post.authorId))
+                      : null,
+                },
+              })),
               total: postsPage.total,
               page: postsPage.page,
               pageSize: postsPage.pageSize,
@@ -480,6 +559,25 @@ export function registerCoreApiRoutes(
               : {}),
           });
           return { thread };
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
+    api.delete(
+      '/api/v1/threads/:threadId',
+      { schema: { params: threadIdParamsSchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+
+        try {
+          const deleted = await forumService.deleteThread(request.params.threadId, {
+            userId,
+            isModerator: isModerator(request),
+          });
+          return { ok: true, forumId: deleted.forumId };
         } catch (err) {
           return sendDomainError(reply, err);
         }
@@ -1060,5 +1158,119 @@ export function registerCoreApiRoutes(
         },
       );
     }
+  }
+
+  // ---------- Guide, Bookmarks & Member Profile API ----------
+  if (extra?.userProfileStore) {
+    const profileStore = extra.userProfileStore;
+
+    api.get('/api/v1/guide', { schema: { querystring: guideQuerySchema } }, async (request) => {
+      const page = request.query.page ?? 1;
+      const pageSize = request.query.pageSize ?? 20;
+      const res = await profileStore.listGuideThreads(request.query.tab, page, pageSize);
+      const authorIds = res.items.map((t) => t.authorId).filter((id): id is number => id !== null);
+      const profiles = await profileStore.findPublicProfilesByIds(authorIds);
+      return {
+        tab: request.query.tab,
+        ...res,
+        items: res.items.map((t) => ({
+          ...t,
+          author: t.authorId !== null ? toAuthorSummary(profiles.get(t.authorId)) : null,
+        })),
+      };
+    });
+
+    api.get(
+      '/api/v1/bookmarks',
+      { schema: { querystring: paginationQuerySchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+        const page = request.query.page ?? 1;
+        const pageSize = request.query.pageSize ?? 20;
+        const res = await profileStore.listBookmarkedThreads(userId, page, pageSize);
+        const authorIds = res.items
+          .map((t) => t.authorId)
+          .filter((id): id is number => id !== null);
+        const profiles = await profileStore.findPublicProfilesByIds(authorIds);
+        return {
+          ...res,
+          items: res.items.map((t) => ({
+            ...t,
+            author: t.authorId !== null ? toAuthorSummary(profiles.get(t.authorId)) : null,
+          })),
+        };
+      },
+    );
+
+    api.get(
+      '/api/v1/users/:username',
+      { schema: { params: usernameParamsSchema, querystring: paginationQuerySchema } },
+      async (request, reply) => {
+        const profile = await profileStore.findPublicProfileByUsername(request.params.username);
+        if (!profile) {
+          return reply.code(404).send({ error: 'USER_NOT_FOUND', message: 'Member not found.' });
+        }
+        const page = request.query.page ?? 1;
+        const pageSize = request.query.pageSize ?? 20;
+        const threadsRes = await profileStore.listThreadsByAuthor(profile.id, page, pageSize);
+        const viewerId = request.auth?.userId ?? null;
+        const rel =
+          viewerId !== null && viewerId !== profile.id
+            ? await profileStore.getRelationState(viewerId, profile.id)
+            : { isFollowing: false, isBlocked: false };
+        return {
+          profile,
+          threads: {
+            ...threadsRes,
+            items: threadsRes.items.map((t) => ({ ...t, author: toAuthorSummary(profile) })),
+          },
+          isFollowing: rel.isFollowing,
+          isBlocked: rel.isBlocked,
+        };
+      },
+    );
+
+    api.post(
+      '/api/v1/users/:userId/follow',
+      { schema: { params: adminUserIdParamsSchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+        if (userId === request.params.userId) {
+          return reply
+            .code(400)
+            .send({ error: 'INVALID_TARGET', message: 'You cannot follow yourself.' });
+        }
+        const { active } = await profileStore.toggleRelation(
+          userId,
+          request.params.userId,
+          'follow',
+          new Date(),
+        );
+        return { following: active };
+      },
+    );
+
+    api.post(
+      '/api/v1/users/:userId/block',
+      { schema: { params: adminUserIdParamsSchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+        if (userId === request.params.userId) {
+          return reply
+            .code(400)
+            .send({ error: 'INVALID_TARGET', message: 'You cannot block yourself.' });
+        }
+        const { active } = await profileStore.toggleRelation(
+          userId,
+          request.params.userId,
+          'block',
+          new Date(),
+        );
+        return { blocked: active };
+      },
+    );
   }
 }
