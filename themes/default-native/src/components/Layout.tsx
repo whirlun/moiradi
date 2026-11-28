@@ -86,6 +86,15 @@ export function DefaultLayout({
               >
                 Boards
               </a>
+              <a
+                href="/guide"
+                onClick={handleLink('/guide')}
+                className={`btn btn-ghost btn-sm font-medium ${
+                  activeRoute === 'guide' ? 'btn-active' : ''
+                }`}
+              >
+                Feed
+              </a>
             </nav>
           </div>
 
@@ -175,6 +184,21 @@ export function DefaultLayout({
                     </span>
                   </summary>
                   <ul className="dropdown-content menu bg-base-100 border border-base-300 rounded-box z-40 mt-2 w-48 p-1.5 shadow-sm">
+                    {auth.username && (
+                      <li>
+                        <a
+                          href={`/u/${encodeURIComponent(auth.username)}`}
+                          onClick={handleLink(`/u/${encodeURIComponent(auth.username)}`)}
+                        >
+                          Profile
+                        </a>
+                      </li>
+                    )}
+                    <li>
+                      <a href="/bookmarks" onClick={handleLink('/bookmarks')}>
+                        Bookmarks
+                      </a>
+                    </li>
                     {auth.roleSlugs.includes('admin') && (
                       <li>
                         <a href="/admin" onClick={handleLink('/admin')}>

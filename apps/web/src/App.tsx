@@ -2,13 +2,16 @@ import type { ContentFormat } from '@moiradi/shared';
 import { defaultNativeTheme } from '@moiradi/theme-default-native';
 import type {
   AdminPageProps,
+  BookmarksPageProps,
   ComposerPageProps,
   ForumPageProps,
+  GuidePageProps,
   HomePageProps,
   LoginPageProps,
   MessagesPageProps,
   NotFoundPageProps,
   NotificationsPageProps,
+  ProfilePageProps,
   SearchPageProps,
   SettingsPageProps,
   ThemeAdminAuditItem,
@@ -26,6 +29,7 @@ import type {
   ThemeLayoutProps,
   ThemeNotificationItem,
   ThemePostEntry,
+  ThemePublicProfile,
   ThemeSearchHit,
   ThemeSlotName,
   ThemeThreadSummary,
@@ -181,6 +185,22 @@ function AppShell({
   const [adminSettings, setAdminSettings] = useState<readonly ThemeAdminSettingItem[]>([]);
   const [adminAuditLogs, setAdminAuditLogs] = useState<readonly ThemeAdminAuditItem[]>([]);
 
+  // Guide, Bookmarks & Profile state
+  const [guideState, setGuideState] = useState<
+    RouteQueryState<PaginatedResponse<ThemeThreadSummary>>
+  >({ data: null, loading: false, error: null });
+  const [bookmarksState, setBookmarksState] = useState<
+    RouteQueryState<PaginatedResponse<ThemeThreadSummary>>
+  >({ data: null, loading: false, error: null });
+  const [profileState, setProfileState] = useState<
+    RouteQueryState<{
+      readonly profile: ThemePublicProfile;
+      readonly threads: PaginatedResponse<ThemeThreadSummary>;
+      readonly isFollowing: boolean;
+      readonly isBlocked: boolean;
+    }>
+  >({ data: null, loading: false, error: null });
+
   // Load active theme pack dynamically unless overridden or in safe mode
   useEffect(() => {
     if (themeOverride) {
@@ -270,7 +290,13 @@ function AppShell({
 
   // Fetch thread detail + posts on /t/:threadId
   const loadThreadDetail = useCallback(
-    async (threadId: number, page: number, force = false, isCancelled?: () => boolean) => {
+    async (
+      threadId: number,
+      page: number,
+      force = false,
+      isCancelled?: () => boolean,
+      countView = true,
+    ) => {
       const key = `thread:${threadId}:page:${page}`;
       const cached = !force
         ? store.queries.get<{
@@ -285,9 +311,13 @@ function AppShell({
         setThreadState((prev) => ({ data: prev.data, loading: true, error: null }));
       }
       try {
-        const data = await store.queries.fetch(key, () => store.api.getThread(threadId, page, 20), {
-          force,
-        });
+        const data = await store.queries.fetch(
+          key,
+          () => store.api.getThread(threadId, page, 20, { countView }),
+          {
+            force,
+          },
+        );
         if (!isCancelled?.()) {
           setThreadState({ data, loading: false, error: null });
         }
@@ -495,6 +525,89 @@ function AppShell({
     };
   }, [route.name, isAdminUser, loadAdminData]);
 
+  // Fetch /guide feed
+  useEffect(() => {
+    if (route.name !== 'guide') return;
+    let cancelled = false;
+    setGuideState((prev) => ({ data: prev.data, loading: true, error: null }));
+    void store.api
+      .listGuideThreads(route.tab, route.page, 20)
+      .then((data) => {
+        if (!cancelled) setGuideState({ data, loading: false, error: null });
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setGuideState((prev) => ({
+            data: prev.data,
+            loading: false,
+            error: err instanceof Error ? err.message : 'Failed to load feed.',
+          }));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [route, store]);
+
+  // Fetch /bookmarks
+  const loadBookmarks = useCallback(
+    async (page: number, isCancelled?: () => boolean) => {
+      if (!auth?.authenticated) return;
+      setBookmarksState((prev) => ({ data: prev.data, loading: true, error: null }));
+      try {
+        const data = await store.api.listBookmarkedThreads(page, 20);
+        if (!isCancelled?.()) setBookmarksState({ data, loading: false, error: null });
+      } catch (err) {
+        if (!isCancelled?.()) {
+          setBookmarksState((prev) => ({
+            data: prev.data,
+            loading: false,
+            error: err instanceof Error ? err.message : 'Failed to load bookmarks.',
+          }));
+        }
+      }
+    },
+    [auth?.authenticated, store],
+  );
+
+  useEffect(() => {
+    if (route.name !== 'bookmarks' || !auth?.authenticated) return;
+    let cancelled = false;
+    void loadBookmarks(route.page, () => cancelled);
+    return () => {
+      cancelled = true;
+    };
+  }, [route, auth?.authenticated, loadBookmarks]);
+
+  // Fetch /u/:username
+  const loadProfile = useCallback(
+    async (username: string, page: number, isCancelled?: () => boolean) => {
+      setProfileState((prev) => ({ data: prev.data, loading: true, error: null }));
+      try {
+        const data = await store.api.getUserProfile(username, page);
+        if (!isCancelled?.()) setProfileState({ data, loading: false, error: null });
+      } catch (err) {
+        if (!isCancelled?.()) {
+          setProfileState({
+            data: null,
+            loading: false,
+            error: err instanceof Error ? err.message : 'Member not found.',
+          });
+        }
+      }
+    },
+    [store],
+  );
+
+  useEffect(() => {
+    if (route.name !== 'profile') return;
+    let cancelled = false;
+    void loadProfile(route.username, route.page, () => cancelled);
+    return () => {
+      cancelled = true;
+    };
+  }, [route, loadProfile]);
+
   const handleNavigate = useCallback(
     (path: string) => {
       store.navigate(path);
@@ -657,7 +770,7 @@ function AppShell({
       try {
         await store.api.createReply(threadId, input);
         store.queries.invalidatePrefix(`thread:${threadId}:`);
-        await loadThreadDetail(threadId, page, true);
+        await loadThreadDetail(threadId, page, true, undefined, false);
         store.pushToast('success', 'Reply posted.');
       } catch (err) {
         setReplyError(err instanceof Error ? err.message : 'Unable to post reply.');
@@ -819,9 +932,28 @@ function AppShell({
     activeTheme.pages?.admin,
     defaultNativeTheme.pages?.admin,
   );
+  const GuideComponent = resolveComponent<GuidePageProps>(
+    activeTheme.pages?.guide,
+    defaultNativeTheme.pages?.guide,
+  );
+  const BookmarksComponent = resolveComponent<BookmarksPageProps>(
+    activeTheme.pages?.bookmarks,
+    defaultNativeTheme.pages?.bookmarks,
+  );
+  const ProfileComponent = resolveComponent<ProfilePageProps>(
+    activeTheme.pages?.profile,
+    defaultNativeTheme.pages?.profile,
+  );
   const NotFoundComponent = resolveComponent<NotFoundPageProps>(
     activeTheme.pages?.notFound,
     defaultNativeTheme.pages?.notFound,
+  );
+
+  const isModeratorUser = Boolean(
+    auth?.authenticated &&
+      (auth.roleSlugs.includes('admin') ||
+        auth.roleSlugs.includes('super_moderator') ||
+        auth.roleSlugs.includes('moderator')),
   );
 
   let pageNode: ReactNode;
@@ -879,12 +1011,62 @@ function AppShell({
         bookmarked={bookmarkedThreads.has(route.threadId)}
         likedPostIds={likedPosts}
         canInteract={Boolean(auth?.authenticated)}
+        currentUserId={auth?.userId ?? null}
+        isModerator={isModeratorUser}
         replySubmitting={replySubmitting}
         replyError={replyError}
         onNavigate={handleNavigate}
         onPageChange={(nextPage) => handleNavigate(`/t/${route.threadId}?page=${nextPage}`)}
         onToggleBookmark={() => void handleToggleBookmark(route.threadId)}
         onToggleReaction={(postId, reaction) => void handleToggleReaction(postId, reaction)}
+        onEditPost={async (postId, contentRaw) => {
+          try {
+            await store.api.editPost(postId, { contentRaw });
+            store.queries.invalidatePrefix(`thread:${route.threadId}:`);
+            await loadThreadDetail(route.threadId, route.page, true, undefined, false);
+            store.pushToast('success', 'Post updated.');
+          } catch (err) {
+            store.pushToast('error', err instanceof Error ? err.message : 'Unable to edit post.');
+          }
+        }}
+        onDeletePost={async (postId) => {
+          try {
+            await store.api.deletePost(postId);
+            store.queries.invalidatePrefix(`thread:${route.threadId}:`);
+            await loadThreadDetail(route.threadId, route.page, true, undefined, false);
+            store.pushToast('info', 'Post deleted.');
+          } catch (err) {
+            store.pushToast('error', err instanceof Error ? err.message : 'Unable to delete post.');
+          }
+        }}
+        onModerateThread={async (modInput) => {
+          try {
+            await store.api.moderateThread(route.threadId, modInput);
+            store.queries.invalidatePrefix(`thread:${route.threadId}:`);
+            store.queries.invalidatePrefix('forum:');
+            store.queries.invalidatePrefix('guide:');
+            await loadThreadDetail(route.threadId, route.page, true, undefined, false);
+            store.pushToast('success', 'Topic updated.');
+          } catch (err) {
+            store.pushToast('error', err instanceof Error ? err.message : 'Moderation failed.');
+          }
+        }}
+        onDeleteThread={async () => {
+          try {
+            const res = await store.api.deleteThread(route.threadId);
+            store.queries.invalidatePrefix(`thread:${route.threadId}:`);
+            store.queries.invalidatePrefix('forum:');
+            store.queries.invalidatePrefix('guide:');
+            void loadForums(true);
+            store.pushToast('info', 'Topic deleted.');
+            handleNavigate(res.forumId ? `/f/${res.forumId}` : '/');
+          } catch (err) {
+            store.pushToast(
+              'error',
+              err instanceof Error ? err.message : 'Unable to delete topic.',
+            );
+          }
+        }}
         onSubmitReply={(input) => void handleSubmitReply(route.threadId, route.page, input)}
         onPreviewContent={handlePreviewContent}
         onConvertBbcode={handleConvertBbcode}
@@ -1050,6 +1232,82 @@ function AppShell({
             setAdminError(err instanceof Error ? err.message : 'Unable to save setting.');
           }
         }}
+        onNavigate={handleNavigate}
+      />
+    );
+  } else if (route.name === 'guide') {
+    const data = guideState.data;
+    pageNode = (
+      <GuideComponent
+        tab={route.tab}
+        threads={data?.items ?? []}
+        pagination={{
+          page: data?.page ?? route.page,
+          pageSize: data?.pageSize ?? 20,
+          total: data?.total ?? 0,
+        }}
+        loading={guideState.loading}
+        error={guideState.error}
+        onTabChange={(nextTab) => handleNavigate(`/guide?tab=${nextTab}`)}
+        onPageChange={(p) => handleNavigate(`/guide?tab=${route.tab}&page=${p}`)}
+        onNavigate={handleNavigate}
+      />
+    );
+  } else if (route.name === 'bookmarks') {
+    const data = bookmarksState.data;
+    pageNode = (
+      <BookmarksComponent
+        authenticated={Boolean(auth?.authenticated)}
+        threads={data?.items ?? []}
+        pagination={{
+          page: data?.page ?? route.page,
+          pageSize: data?.pageSize ?? 20,
+          total: data?.total ?? 0,
+        }}
+        loading={bookmarksState.loading}
+        error={bookmarksState.error}
+        onRemoveBookmark={async (tid) => {
+          await handleToggleBookmark(tid);
+          await loadBookmarks(route.page);
+        }}
+        onPageChange={(p) => handleNavigate(`/bookmarks?page=${p}`)}
+        onNavigate={handleNavigate}
+      />
+    );
+  } else if (route.name === 'profile') {
+    const data = profileState.data;
+    pageNode = (
+      <ProfileComponent
+        username={route.username}
+        profile={data?.profile ?? null}
+        threads={data?.threads.items ?? []}
+        pagination={{
+          page: data?.threads.page ?? route.page,
+          pageSize: data?.threads.pageSize ?? 20,
+          total: data?.threads.total ?? 0,
+        }}
+        loading={profileState.loading}
+        error={profileState.error}
+        isSelf={Boolean(auth?.authenticated && auth.userId === data?.profile.id)}
+        canInteract={Boolean(auth?.authenticated)}
+        isFollowing={Boolean(data?.isFollowing)}
+        isBlocked={Boolean(data?.isBlocked)}
+        onToggleFollow={async () => {
+          if (!data?.profile) return;
+          const res = await store.api.toggleFollowUser(data.profile.id);
+          setProfileState((prev) =>
+            prev.data ? { ...prev, data: { ...prev.data, isFollowing: res.following } } : prev,
+          );
+        }}
+        onToggleBlock={async () => {
+          if (!data?.profile) return;
+          const res = await store.api.toggleBlockUser(data.profile.id);
+          setProfileState((prev) =>
+            prev.data ? { ...prev, data: { ...prev.data, isBlocked: res.blocked } } : prev,
+          );
+        }}
+        onStartDm={(uid) => void handleStartDirectDm(uid)}
+        onPageChange={(p) => handleNavigate(`/u/${encodeURIComponent(route.username)}?page=${p}`)}
         onNavigate={handleNavigate}
       />
     );

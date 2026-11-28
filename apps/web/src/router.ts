@@ -9,6 +9,9 @@ export type AppRoute =
   | { readonly name: 'settings' }
   | { readonly name: 'search'; readonly query: string; readonly page: number }
   | { readonly name: 'admin' }
+  | { readonly name: 'guide'; readonly tab: 'latest' | 'hot' | 'featured'; readonly page: number }
+  | { readonly name: 'bookmarks'; readonly page: number }
+  | { readonly name: 'profile'; readonly username: string; readonly page: number }
   | { readonly name: 'not_found'; readonly path: string };
 
 function parseSafePositiveId(raw: string | undefined): number | null {
@@ -46,6 +49,26 @@ export function parseAppRoute(rawUrl: string): AppRoute {
   }
   if (pathname === '/admin') {
     return { name: 'admin' };
+  }
+  if (pathname === '/guide') {
+    const rawTab = params.get('tab');
+    const tab = rawTab === 'hot' || rawTab === 'featured' ? rawTab : 'latest';
+    return { name: 'guide', tab, page };
+  }
+  if (pathname === '/bookmarks') {
+    return { name: 'bookmarks', page };
+  }
+
+  const profileMatch = /^\/u\/([^/]+)$/.exec(pathname);
+  if (profileMatch?.[1]) {
+    try {
+      const username = decodeURIComponent(profileMatch[1]).trim();
+      if (username) {
+        return { name: 'profile', username, page };
+      }
+    } catch {
+      return { name: 'not_found', path: pathname };
+    }
   }
   if (pathname === '/messages') {
     return { name: 'messages', conversationId: null };

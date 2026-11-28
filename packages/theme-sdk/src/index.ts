@@ -51,7 +51,10 @@ export type ThemeRouteName =
   | 'messages'
   | 'settings'
   | 'search'
-  | 'admin';
+  | 'admin'
+  | 'guide'
+  | 'bookmarks'
+  | 'profile';
 
 export interface ThemePackAssetManifest {
   readonly themeId: string;
@@ -82,10 +85,20 @@ export interface ThemeForumNode {
   readonly children: readonly ThemeForumNode[];
 }
 
+export interface ThemeAuthorSummary {
+  readonly id: number;
+  readonly username: string;
+  readonly displayName: string;
+  readonly avatarUrl: string | null;
+  readonly roleSlugs: readonly string[];
+  readonly signatureRaw?: string | null;
+}
+
 export interface ThemeThreadSummary {
   readonly id: number;
   readonly forumId: number;
   readonly authorId: number | null;
+  readonly author?: ThemeAuthorSummary | null;
   readonly subject: string;
   readonly pinScope: 'none' | 'forum' | 'category' | 'global';
   readonly isFeatured: boolean;
@@ -99,6 +112,7 @@ export interface ThemeRenderedPost {
   readonly id: number;
   readonly threadId: number;
   readonly authorId: number | null;
+  readonly author?: ThemeAuthorSummary | null;
   readonly isFirst: boolean;
   readonly position: number;
   readonly subject: string;
@@ -141,6 +155,9 @@ export interface ThemePagesMap {
   readonly settings?: unknown;
   readonly search?: unknown;
   readonly admin?: unknown;
+  readonly guide?: unknown;
+  readonly bookmarks?: unknown;
+  readonly profile?: unknown;
   readonly notFound?: unknown;
   readonly [key: string]: unknown;
 }
@@ -275,12 +292,22 @@ export interface ThreadPageProps<TNode = unknown> {
   readonly bookmarked: boolean;
   readonly likedPostIds: ReadonlySet<number>;
   readonly canInteract: boolean;
+  readonly currentUserId?: number | null;
+  readonly isModerator?: boolean;
   readonly replySubmitting?: boolean;
   readonly replyError?: string | null;
   readonly onNavigate: (path: string) => void;
   readonly onPageChange: (page: number) => void;
   readonly onToggleBookmark: () => void;
   readonly onToggleReaction: (postId: number, reaction: string) => void;
+  readonly onEditPost?: (postId: number, contentRaw: string) => Promise<void> | void;
+  readonly onDeletePost?: (postId: number) => Promise<void> | void;
+  readonly onModerateThread?: (input: {
+    readonly pinScope?: 'none' | 'forum' | 'category' | 'global';
+    readonly isFeatured?: boolean;
+    readonly isLocked?: boolean;
+  }) => Promise<void> | void;
+  readonly onDeleteThread?: () => Promise<void> | void;
   readonly onSubmitReply?: (input: {
     readonly contentRaw: string;
     readonly contentFormat: ContentFormat;
@@ -472,6 +499,63 @@ export interface AdminPageProps {
   readonly onCreateCheckpoint: () => Promise<void> | void;
   readonly onRollbackCheckpoint: (checkpointId: string) => Promise<void> | void;
   readonly onUpdateSetting: (key: string, value: unknown) => Promise<void> | void;
+  readonly onNavigate: (path: string) => void;
+}
+
+export interface ThemePublicProfile {
+  readonly id: number;
+  readonly username: string;
+  readonly displayName: string;
+  readonly avatarUrl: string | null;
+  readonly bio: string | null;
+  readonly location: string | null;
+  readonly website: string | null;
+  readonly signatureRaw: string | null;
+  readonly roleSlugs: readonly string[];
+  readonly threadsCount: number;
+  readonly postsCount: number;
+  readonly followersCount: number;
+  readonly followingCount: number;
+  readonly createdAt: string;
+}
+
+export interface GuidePageProps {
+  readonly tab: 'latest' | 'hot' | 'featured';
+  readonly threads: readonly ThemeThreadSummary[];
+  readonly pagination: ThemePagination;
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly onTabChange: (tab: 'latest' | 'hot' | 'featured') => void;
+  readonly onPageChange: (page: number) => void;
+  readonly onNavigate: (path: string) => void;
+}
+
+export interface BookmarksPageProps {
+  readonly authenticated: boolean;
+  readonly threads: readonly ThemeThreadSummary[];
+  readonly pagination: ThemePagination;
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly onRemoveBookmark: (threadId: number) => Promise<void> | void;
+  readonly onPageChange: (page: number) => void;
+  readonly onNavigate: (path: string) => void;
+}
+
+export interface ProfilePageProps {
+  readonly username: string;
+  readonly profile: ThemePublicProfile | null;
+  readonly threads: readonly ThemeThreadSummary[];
+  readonly pagination: ThemePagination;
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly isSelf: boolean;
+  readonly canInteract: boolean;
+  readonly isFollowing: boolean;
+  readonly isBlocked: boolean;
+  readonly onToggleFollow: () => Promise<void> | void;
+  readonly onToggleBlock: () => Promise<void> | void;
+  readonly onStartDm: (targetUserId: number) => Promise<void> | void;
+  readonly onPageChange: (page: number) => void;
   readonly onNavigate: (path: string) => void;
 }
 

@@ -146,7 +146,11 @@ export function ForumPage({
                     </span>
                   </div>
                   <div className="text-xs text-base-content/55 mt-1 flex items-center gap-3">
-                    <span>{thread.authorId !== null ? `Member #${thread.authorId}` : 'Guest'}</span>
+                    <span>
+                      {thread.author?.displayName ??
+                        thread.author?.username ??
+                        (thread.authorId !== null ? `Member #${thread.authorId}` : 'Guest')}
+                    </span>
                     <span className="sm:hidden">
                       {thread.repliesCount} replies · {thread.viewsCount} views
                     </span>

@@ -40,6 +40,7 @@ export class MoiradiAppStore {
   readonly queries: QueryCache;
   private state: AppState;
   private readonly listeners = new Set<StoreListener>();
+  private readonly toastTimers = new Map<number, ReturnType<typeof setTimeout>>();
   private nextToastId = 1;
 
   constructor(deps: MoiradiStoreDeps) {
@@ -100,16 +101,27 @@ export class MoiradiAppStore {
     this.setState({ route: parseAppRoute(path) });
   }
 
-  pushToast(kind: AppToast['kind'], message: string): number {
+  pushToast(kind: AppToast['kind'], message: string, durationMs = 2000): number {
     const id = this.nextToastId++;
     this.setState((prev) => ({
       ...prev,
       toasts: [...prev.toasts, { id, kind, message }],
     }));
+    if (durationMs > 0) {
+      const timer = setTimeout(() => {
+        this.dismissToast(id);
+      }, durationMs);
+      this.toastTimers.set(id, timer);
+    }
     return id;
   }
 
   dismissToast(id: number): void {
+    const timer = this.toastTimers.get(id);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      this.toastTimers.delete(id);
+    }
     this.setState((prev) => ({
       ...prev,
       toasts: prev.toasts.filter((t) => t.id !== id),

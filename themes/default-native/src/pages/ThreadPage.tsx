@@ -1,5 +1,5 @@
 import type { ThreadPageProps } from '@moiradi/theme-sdk';
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Composer } from '../components/Composer.js';
 import { Pagination } from '../components/Pagination.js';
 import { TimeLabel } from '../components/TimeLabel.js';
@@ -16,12 +16,18 @@ export function ThreadPage({
   bookmarked,
   likedPostIds,
   canInteract,
+  currentUserId = null,
+  isModerator = false,
   replySubmitting = false,
   replyError = null,
   onNavigate,
   onPageChange,
   onToggleBookmark,
   onToggleReaction,
+  onEditPost,
+  onDeletePost,
+  onModerateThread,
+  onDeleteThread,
   onSubmitReply,
   onPreviewContent,
   onConvertBbcode,
@@ -30,10 +36,32 @@ export function ThreadPage({
   onRetry,
   renderSlot,
 }: ThreadPageProps<ReactNode>) {
+  const [editingPostId, setEditingPostId] = useState<number | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
+  const [confirmDeleteThread, setConfirmDeleteThread] = useState(false);
+  const [deletingThread, setDeletingThread] = useState(false);
+  const [quoteSeed, setQuoteSeed] = useState<{ readonly key: number; readonly text: string }>({
+    key: 0,
+    text: '',
+  });
+
   const handleLink = (path: string) => (e: React.MouseEvent<HTMLAnchorElement>) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
     onNavigate(path);
+  };
+
+  const handleSaveEdit = async (postId: number) => {
+    if (!onEditPost || !editDraft.trim()) return;
+    setEditSaving(true);
+    try {
+      await onEditPost(postId, editDraft);
+      setEditingPostId(null);
+      setEditDraft('');
+    } finally {
+      setEditSaving(false);
+    }
   };
 
   return (
@@ -73,7 +101,6 @@ export function ThreadPage({
 
       {thread && (
         <header className="space-y-2.5">
-          {/* Full-width title — actions live in the metadata strip below so the title never wraps unnecessarily */}
           <h1 className="text-2xl font-bold tracking-tight text-base-content leading-snug">
             {thread.subject}
           </h1>
@@ -101,28 +128,99 @@ export function ThreadPage({
               <span>{thread.viewsCount} views</span>
             </div>
 
-            {canInteract && (
-              <button
-                type="button"
-                aria-pressed={bookmarked}
-                onClick={onToggleBookmark}
-                className={`btn btn-xs gap-1.5 ${
-                  bookmarked ? 'btn-primary btn-soft' : 'btn-ghost border border-base-300'
-                }`}
-              >
-                <svg
-                  aria-hidden="true"
-                  viewBox="0 0 24 24"
-                  fill={bookmarked ? 'currentColor' : 'none'}
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  className="w-3.5 h-3.5"
+            <div className="flex flex-wrap items-center gap-1.5">
+              {isModerator && onModerateThread && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void onModerateThread({
+                        pinScope: thread.pinScope === 'none' ? 'forum' : 'none',
+                      })
+                    }
+                    className="btn btn-ghost btn-xs border border-base-300"
+                  >
+                    {thread.pinScope === 'none' ? 'Pin' : 'Unpin'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void onModerateThread({ isFeatured: !thread.isFeatured })}
+                    className="btn btn-ghost btn-xs border border-base-300"
+                  >
+                    {thread.isFeatured ? 'Unfeature' : 'Feature'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void onModerateThread({ isLocked: !thread.isLocked })}
+                    className="btn btn-ghost btn-xs border border-base-300"
+                  >
+                    {thread.isLocked ? 'Unlock' : 'Lock'}
+                  </button>
+                </>
+              )}
+
+              {(isModerator || (currentUserId !== null && thread.authorId === currentUserId)) &&
+                onDeleteThread &&
+                (confirmDeleteThread ? (
+                  <span className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={deletingThread}
+                      onClick={async () => {
+                        setDeletingThread(true);
+                        try {
+                          await onDeleteThread();
+                        } finally {
+                          setDeletingThread(false);
+                          setConfirmDeleteThread(false);
+                        }
+                      }}
+                      className="btn btn-error btn-xs"
+                    >
+                      {deletingThread ? 'Deleting…' : 'Confirm delete'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingThread}
+                      onClick={() => setConfirmDeleteThread(false)}
+                      className="btn btn-ghost btn-xs border border-base-300"
+                    >
+                      Cancel
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteThread(true)}
+                    className="btn btn-ghost btn-xs border border-error/40 text-error hover:bg-error/10"
+                  >
+                    Delete
+                  </button>
+                ))}
+
+              {canInteract && (
+                <button
+                  type="button"
+                  aria-pressed={bookmarked}
+                  onClick={onToggleBookmark}
+                  className={`btn btn-xs gap-1.5 ${
+                    bookmarked ? 'btn-primary btn-soft' : 'btn-ghost border border-base-300'
+                  }`}
                 >
-                  <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
-                </svg>
-                {bookmarked ? 'Bookmarked' : 'Bookmark'}
-              </button>
-            )}
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    fill={bookmarked ? 'currentColor' : 'none'}
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    className="w-3.5 h-3.5"
+                  >
+                    <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+                  </svg>
+                  {bookmarked ? 'Bookmarked' : 'Bookmark'}
+                </button>
+              )}
+            </div>
           </div>
         </header>
       )}
@@ -142,8 +240,22 @@ export function ThreadPage({
         <div className="space-y-4">
           {posts.map(({ post, html }) => {
             const isLiked = likedPostIds.has(post.id);
-            const authorLabel = post.authorId !== null ? `Member #${post.authorId}` : 'Guest';
-            const monogram = post.authorId !== null ? 'M' : 'G';
+            const author = post.author;
+            const authorLabel =
+              author?.displayName ??
+              author?.username ??
+              (post.authorId !== null ? `Member #${post.authorId}` : 'Guest');
+            const monogram = authorLabel.slice(0, 1).toUpperCase();
+            const roleBadge = author?.roleSlugs.includes('admin')
+              ? 'Admin'
+              : author?.roleSlugs.includes('moderator') ||
+                  author?.roleSlugs.includes('super_moderator')
+                ? 'Mod'
+                : null;
+            const canModify =
+              isModerator || (currentUserId !== null && post.authorId === currentUserId);
+            const isEditing = editingPostId === post.id;
+
             return (
               <article
                 key={post.id}
@@ -152,15 +264,40 @@ export function ThreadPage({
               >
                 <div className="px-5 py-3.5 border-b border-base-200 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span
-                      aria-hidden="true"
-                      className="w-8 h-8 rounded-full bg-primary/15 text-primary inline-flex items-center justify-center text-xs font-semibold shrink-0"
-                    >
-                      {monogram}
-                    </span>
+                    {author?.avatarUrl ? (
+                      <img
+                        src={author.avatarUrl}
+                        alt={authorLabel}
+                        className="w-8 h-8 rounded-full object-cover border border-base-300 shrink-0"
+                      />
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className="w-8 h-8 rounded-full bg-primary/15 text-primary inline-flex items-center justify-center text-xs font-semibold shrink-0"
+                      >
+                        {monogram}
+                      </span>
+                    )}
                     <div className="min-w-0">
-                      <div className="text-sm font-semibold text-base-content truncate">
-                        {authorLabel}
+                      <div className="flex items-center gap-1.5">
+                        {author?.username ? (
+                          <a
+                            href={`/u/${encodeURIComponent(author.username)}`}
+                            onClick={handleLink(`/u/${encodeURIComponent(author.username)}`)}
+                            className="text-sm font-semibold text-base-content hover:text-primary truncate"
+                          >
+                            {authorLabel}
+                          </a>
+                        ) : (
+                          <span className="text-sm font-semibold text-base-content truncate">
+                            {authorLabel}
+                          </span>
+                        )}
+                        {roleBadge && (
+                          <span className="badge badge-primary badge-soft badge-xs font-medium">
+                            {roleBadge}
+                          </span>
+                        )}
                       </div>
                       <TimeLabel
                         iso={post.createdAt}
@@ -176,16 +313,57 @@ export function ThreadPage({
                   </a>
                 </div>
 
-                <div className="px-5 py-4">
-                  <div
-                    className="mr-prose"
-                    // biome-ignore lint/security/noDangerouslySetInnerHtml: server-rendered XSS-safe AST HTML
-                    dangerouslySetInnerHTML={{ __html: html }}
-                  />
+                <div className="px-5 py-4 space-y-3">
+                  {isEditing ? (
+                    <div className="space-y-2.5">
+                      <textarea
+                        rows={5}
+                        value={editDraft}
+                        disabled={editSaving}
+                        onChange={(e) => setEditDraft(e.target.value)}
+                        aria-label="Edit post content"
+                        className="textarea textarea-bordered w-full font-mono text-sm"
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={editSaving}
+                          onClick={() => {
+                            setEditingPostId(null);
+                            setEditDraft('');
+                          }}
+                          className="btn btn-ghost btn-xs"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={editSaving || !editDraft.trim()}
+                          onClick={() => void handleSaveEdit(post.id)}
+                          className="btn btn-primary btn-xs"
+                        >
+                          {editSaving ? 'Saving…' : 'Save'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div
+                        className="mr-prose"
+                        // biome-ignore lint/security/noDangerouslySetInnerHtml: server-rendered XSS-safe AST HTML
+                        dangerouslySetInnerHTML={{ __html: html }}
+                      />
+                      {author?.signatureRaw && (
+                        <div className="pt-3 border-t border-base-200 text-xs text-base-content/55">
+                          {author.signatureRaw}
+                        </div>
+                      )}
+                    </>
+                  )}
                 </div>
 
                 <div className="px-5 py-2.5 border-t border-base-200 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {canInteract && (
                       <button
                         type="button"
@@ -208,6 +386,45 @@ export function ThreadPage({
                         {isLiked ? 'Liked' : 'Like'}
                       </button>
                     )}
+
+                    {canInteract && !thread?.isLocked && onSubmitReply && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const excerpt = post.contentRaw.trim().slice(0, 180).replace(/\n/g, ' ');
+                          setQuoteSeed((prev) => ({
+                            key: prev.key + 1,
+                            text: `> **${authorLabel}** (#${post.position}): ${excerpt}\n\n`,
+                          }));
+                        }}
+                        className="btn btn-ghost btn-xs"
+                      >
+                        Quote
+                      </button>
+                    )}
+
+                    {canModify && onEditPost && !isEditing && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingPostId(post.id);
+                          setEditDraft(post.contentRaw);
+                        }}
+                        className="btn btn-ghost btn-xs"
+                      >
+                        Edit
+                      </button>
+                    )}
+
+                    {canModify && onDeletePost && !post.isFirst && (
+                      <button
+                        type="button"
+                        onClick={() => void onDeletePost(post.id)}
+                        className="btn btn-ghost btn-xs text-error"
+                      >
+                        Delete
+                      </button>
+                    )}
                   </div>
                   <div>{renderSlot('thread.below_post')}</div>
                 </div>
@@ -227,7 +444,9 @@ export function ThreadPage({
         <section className="space-y-3 pt-2">
           <h2 className="text-base font-semibold tracking-tight">Reply</h2>
           <Composer
+            key={quoteSeed.key}
             mode="reply"
+            initialContent={quoteSeed.text}
             submitting={replySubmitting}
             error={replyError}
             onSubmit={(input) =>

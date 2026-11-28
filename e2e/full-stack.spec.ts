@@ -69,6 +69,31 @@ test.describe('Moiradi Full-Stack Native UI E2E', () => {
     await expect(page.getByRole('heading', { name: 'E2E Dual Format Topic' })).toBeVisible();
     await expect(page.locator('.mr-prose code', { hasText: 'const x = 1;' })).toBeVisible();
 
+    // 5b. Real author profile link, post edit, moderator lock/unlock, /guide, /bookmarks, /u/alice
+    await expect(page.getByRole('link', { name: 'Alice' }).first()).toBeVisible();
+    await page.getByRole('button', { name: 'Edit' }).first().click();
+    await page.getByLabel('Edit post content').fill('Updated **post** body');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.locator('.mr-prose strong', { hasText: 'post' })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Lock', exact: true }).click();
+    await expect(page.getByText('This topic is locked.')).toBeVisible();
+    await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+
+    await page.getByRole('link', { name: 'Feed' }).click();
+    await expect(page.getByRole('heading', { name: 'Feed' })).toBeVisible();
+    await expect(page.getByText('E2E Dual Format Topic')).toBeVisible();
+
+    await page.locator('summary', { hasText: 'alice' }).click();
+    await page.getByRole('link', { name: 'Bookmarks' }).click();
+    await expect(page.getByRole('heading', { name: 'Bookmarks' })).toBeVisible();
+    await expect(page.getByText('Welcome to Moiradi Full-Stack E2E')).toBeVisible();
+
+    await page.locator('summary', { hasText: 'alice' }).click();
+    await page.getByRole('link', { name: 'Profile' }).click();
+    await expect(page.getByRole('heading', { name: 'Alice' })).toBeVisible();
+    await expect(page.getByText('Moiradi core maintainer')).toBeVisible();
+
     // 6. User dropdown auto-dismisses on Appearance click + Dark mode persistence
     await page.locator('summary', { hasText: 'alice' }).click();
     await page.getByRole('link', { name: 'Appearance' }).click();

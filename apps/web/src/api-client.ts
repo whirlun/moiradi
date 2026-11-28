@@ -8,6 +8,7 @@ import type {
   ThemeAuthView,
   ThemeCatalogEntry,
   ThemeForumNode,
+  ThemePublicProfile,
   ThemeRenderedPost,
   ThemeSearchHit,
   ThemeThreadSummary,
@@ -209,6 +210,7 @@ export class MoiradiApiClient {
     threadId: number,
     page = 1,
     pageSize = 20,
+    options?: { readonly countView?: boolean },
   ): Promise<{
     readonly thread: ThemeThreadSummary;
     readonly tags: readonly {
@@ -218,7 +220,11 @@ export class MoiradiApiClient {
     }[];
     readonly posts: PaginatedResponse<{ readonly post: ThemeRenderedPost; readonly html: string }>;
   }> {
-    return this.request('GET', `/threads/${threadId}?page=${page}&pageSize=${pageSize}`);
+    const countViewParam = options?.countView === false ? '&countView=false' : '';
+    return this.request(
+      'GET',
+      `/threads/${threadId}?page=${page}&pageSize=${pageSize}${countViewParam}`,
+    );
   }
 
   async createReply(
@@ -411,5 +417,57 @@ export class MoiradiApiClient {
 
   async adminListAuditLogs(page = 1): Promise<PaginatedResponse<ThemeAdminAuditItem>> {
     return this.request('GET', `/admin/audit-logs?page=${page}`);
+  }
+
+  async moderateThread(
+    threadId: number,
+    input: {
+      readonly pinScope?: 'none' | 'forum' | 'category' | 'global';
+      readonly isFeatured?: boolean;
+      readonly isLocked?: boolean;
+    },
+  ): Promise<{ readonly thread: ThemeThreadSummary }> {
+    return this.request('PATCH', `/threads/${threadId}/moderate`, input);
+  }
+
+  async deleteThread(
+    threadId: number,
+  ): Promise<{ readonly ok: boolean; readonly forumId: number }> {
+    return this.request('DELETE', `/threads/${threadId}`);
+  }
+
+  async listGuideThreads(
+    tab: 'latest' | 'hot' | 'featured' = 'latest',
+    page = 1,
+    pageSize = 20,
+  ): Promise<PaginatedResponse<ThemeThreadSummary> & { readonly tab: string }> {
+    return this.request('GET', `/guide?tab=${tab}&page=${page}&pageSize=${pageSize}`);
+  }
+
+  async listBookmarkedThreads(
+    page = 1,
+    pageSize = 20,
+  ): Promise<PaginatedResponse<ThemeThreadSummary>> {
+    return this.request('GET', `/bookmarks?page=${page}&pageSize=${pageSize}`);
+  }
+
+  async getUserProfile(
+    username: string,
+    page = 1,
+  ): Promise<{
+    readonly profile: ThemePublicProfile;
+    readonly threads: PaginatedResponse<ThemeThreadSummary>;
+    readonly isFollowing: boolean;
+    readonly isBlocked: boolean;
+  }> {
+    return this.request('GET', `/users/${encodeURIComponent(username)}?page=${page}`);
+  }
+
+  async toggleFollowUser(targetUserId: number): Promise<{ readonly following: boolean }> {
+    return this.request('POST', `/users/${targetUserId}/follow`, {});
+  }
+
+  async toggleBlockUser(targetUserId: number): Promise<{ readonly blocked: boolean }> {
+    return this.request('POST', `/users/${targetUserId}/block`, {});
   }
 }
