@@ -5,6 +5,7 @@ import {
   type StoredCredential,
   authenticateAndUpgradeCredential,
   generateSessionToken,
+  hashPassword,
   hashSessionToken,
 } from './password.js';
 
@@ -255,5 +256,40 @@ export class AuthService {
 
   public async revokeAllSessions(userId: number): Promise<void> {
     await this.store.revokeAllSessionsForUser(userId, this.now());
+  }
+
+  public async changePassword(
+    userId: number,
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<
+    | { readonly ok: true }
+    | {
+        readonly ok: false;
+        readonly code: 'USER_NOT_FOUND' | 'INVALID_CURRENT_PASSWORD' | 'WEAK_PASSWORD';
+      }
+  > {
+    if (newPassword.length < 8) {
+      return { ok: false, code: 'WEAK_PASSWORD' };
+    }
+    const user = await this.store.findUserById(userId);
+    if (!user) {
+      return { ok: false, code: 'USER_NOT_FOUND' };
+    }
+    const found = await this.store.findUserForLogin(user.username);
+    if (!found) {
+      return { ok: false, code: 'USER_NOT_FOUND' };
+    }
+    const check = await authenticateAndUpgradeCredential(
+      currentPassword,
+      found.credential,
+      async () => {},
+    );
+    if (!check.authenticated) {
+      return { ok: false, code: 'INVALID_CURRENT_PASSWORD' };
+    }
+    const nextHash = await hashPassword(newPassword);
+    await this.store.upgradeCredential(userId, nextHash);
+    return { ok: true };
   }
 }

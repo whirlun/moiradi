@@ -301,6 +301,20 @@ export class AttachmentService {
     return { record, data };
   }
 
+  async downloadPublicAvatar(
+    attachmentId: number,
+  ): Promise<{ readonly record: AttachmentRecord; readonly data: Uint8Array }> {
+    const record = await this.store.findById(attachmentId);
+    if (!record || record.entityType !== 'avatar' || !record.isImage) {
+      throw new AttachmentError('ATTACHMENT_NOT_FOUND', `Avatar ${attachmentId} not found`);
+    }
+    const data = await this.storage.get(record.storageKey);
+    if (!data) {
+      throw new AttachmentError('ATTACHMENT_NOT_FOUND', 'Avatar blob is missing from storage');
+    }
+    return { record, data };
+  }
+
   async deleteAttachment(
     attachmentId: number,
     actor: { readonly userId: number; readonly isModerator?: boolean },

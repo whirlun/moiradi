@@ -1,9 +1,34 @@
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import type { ThreadRecord } from '../../forum-store.js';
-import type { PublicUserProfile, UserProfileStore } from '../../user-profile-store.js';
+import {
+  DEFAULT_NOTIFICATION_PREFS,
+  type PublicUserProfile,
+  type UserNotificationPrefs,
+  type UserProfileStore,
+} from '../../user-profile-store.js';
 import type { PostgresMoiradiDb } from './client.js';
 import { pgMrBookmarks, pgMrThreads, pgMrUserRelations, pgMrUserStats } from './schema/forum.js';
-import { pgMrRoleAssignments, pgMrRoles, pgMrUserProfiles, pgMrUsers } from './schema/ring0.js';
+import {
+  pgMrRoleAssignments,
+  pgMrRoles,
+  pgMrUserPreferences,
+  pgMrUserProfiles,
+  pgMrUserSessions,
+  pgMrUsers,
+} from './schema/ring0.js';
+
+function normalizeNotifPrefs(
+  raw: Record<string, unknown> | null | undefined,
+): UserNotificationPrefs {
+  const { onReply, onMention, onDm, onFollow, onSystem } = raw ?? {};
+  return {
+    onReply: typeof onReply === 'boolean' ? onReply : DEFAULT_NOTIFICATION_PREFS.onReply,
+    onMention: typeof onMention === 'boolean' ? onMention : DEFAULT_NOTIFICATION_PREFS.onMention,
+    onDm: typeof onDm === 'boolean' ? onDm : DEFAULT_NOTIFICATION_PREFS.onDm,
+    onFollow: typeof onFollow === 'boolean' ? onFollow : DEFAULT_NOTIFICATION_PREFS.onFollow,
+    onSystem: typeof onSystem === 'boolean' ? onSystem : DEFAULT_NOTIFICATION_PREFS.onSystem,
+  };
+}
 
 function toThreadRecord(row: typeof pgMrThreads.$inferSelect): ThreadRecord {
   return {
@@ -80,6 +105,126 @@ export function createPostgresUserProfileStore(db: PostgresMoiradiDb): UserProfi
       const map = await hydrateProfiles(rows);
       const first = rows[0];
       return first ? (map.get(first.id) ?? null) : null;
+    },
+
+    async updateUserProfile(userId, input) {
+      await db.transaction(async (tx) => {
+        const userUpdates: Partial<typeof pgMrUsers.$inferInsert> = { updatedAt: input.now };
+        if (input.displayName !== undefined) userUpdates.displayName = input.displayName;
+        if (input.avatarUrl !== undefined) userUpdates.avatarUrl = input.avatarUrl;
+        await tx.update(pgMrUsers).set(userUpdates).where(eq(pgMrUsers.id, userId));
+
+        const existingProfile = await tx
+          .select()
+          .from(pgMrUserProfiles)
+          .where(eq(pgMrUserProfiles.userId, userId))
+          .limit(1);
+        const cur = existingProfile[0];
+        const nextBio = input.bio !== undefined ? input.bio : (cur?.bio ?? null);
+        const nextLocation =
+          input.location !== undefined ? input.location : (cur?.location ?? null);
+        const nextWebsite = input.website !== undefined ? input.website : (cur?.website ?? null);
+        const nextSig =
+          input.signatureRaw !== undefined ? input.signatureRaw : (cur?.signatureRaw ?? null);
+
+        if (cur) {
+          await tx
+            .update(pgMrUserProfiles)
+            .set({
+              bio: nextBio,
+              location: nextLocation,
+              website: nextWebsite,
+              signatureRaw: nextSig,
+            })
+            .where(eq(pgMrUserProfiles.userId, userId));
+        } else {
+          await tx.insert(pgMrUserProfiles).values({
+            userId,
+            bio: nextBio,
+            location: nextLocation,
+            website: nextWebsite,
+            signatureRaw: nextSig,
+            signatureHtml: null,
+            customFields: {},
+          });
+        }
+      });
+
+      const rows = await db.select().from(pgMrUsers).where(eq(pgMrUsers.id, userId)).limit(1);
+      const map = await hydrateProfiles(rows);
+      return map.get(userId) ?? null;
+    },
+
+    async getNotificationPrefs(userId) {
+      const rows = await db
+        .select({ notificationPrefs: pgMrUserPreferences.notificationPrefs })
+        .from(pgMrUserPreferences)
+        .where(eq(pgMrUserPreferences.userId, userId))
+        .limit(1);
+      return normalizeNotifPrefs(rows[0]?.notificationPrefs);
+    },
+
+    async updateNotificationPrefs(userId, patch) {
+      const current = await this.getNotificationPrefs(userId);
+      const merged: UserNotificationPrefs = {
+        onReply: patch.onReply ?? current.onReply,
+        onMention: patch.onMention ?? current.onMention,
+        onDm: patch.onDm ?? current.onDm,
+        onFollow: patch.onFollow ?? current.onFollow,
+        onSystem: patch.onSystem ?? current.onSystem,
+      };
+      await db
+        .insert(pgMrUserPreferences)
+        .values({
+          userId,
+          desktopThemeId: null,
+          mobileThemeId: null,
+          colorScheme: null,
+          renderMode: 'site-default',
+          notificationPrefs: { ...merged },
+          privacyPrefs: {},
+        })
+        .onConflictDoUpdate({
+          target: pgMrUserPreferences.userId,
+          set: { notificationPrefs: { ...merged } },
+        });
+      return merged;
+    },
+
+    async listActiveSessions(userId, now) {
+      return db
+        .select({
+          id: pgMrUserSessions.id,
+          ip: pgMrUserSessions.ip,
+          userAgent: pgMrUserSessions.userAgent,
+          deviceLabel: pgMrUserSessions.deviceLabel,
+          expiresAt: pgMrUserSessions.expiresAt,
+          lastActiveAt: pgMrUserSessions.lastActiveAt,
+        })
+        .from(pgMrUserSessions)
+        .where(
+          and(
+            eq(pgMrUserSessions.userId, userId),
+            isNull(pgMrUserSessions.revokedAt),
+            gt(pgMrUserSessions.expiresAt, now),
+          ),
+        )
+        .orderBy(desc(pgMrUserSessions.lastActiveAt));
+    },
+
+    async revokeUserSession(userId, sessionId, now) {
+      const rows = await db
+        .update(pgMrUserSessions)
+        .set({ revokedAt: now })
+        .where(
+          and(
+            eq(pgMrUserSessions.id, sessionId),
+            eq(pgMrUserSessions.userId, userId),
+            isNull(pgMrUserSessions.revokedAt),
+          ),
+        )
+        .returning({ id: pgMrUserSessions.id });
+      return rows.length > 0;
     },
 
     async listThreadsByAuthor(userId, page, pageSize) {

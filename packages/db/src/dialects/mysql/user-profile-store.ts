@@ -1,8 +1,33 @@
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
-import type { PublicUserProfile, UserProfileStore } from '../../user-profile-store.js';
+import { and, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import {
+  DEFAULT_NOTIFICATION_PREFS,
+  type PublicUserProfile,
+  type UserNotificationPrefs,
+  type UserProfileStore,
+} from '../../user-profile-store.js';
 import type { MysqlMoiradiDb } from './client.js';
 import { mrBookmarks, mrThreads, mrUserRelations, mrUserStats } from './schema/forum.js';
-import { mrRoleAssignments, mrRoles, mrUserProfiles, mrUsers } from './schema/ring0.js';
+import {
+  mrRoleAssignments,
+  mrRoles,
+  mrUserPreferences,
+  mrUserProfiles,
+  mrUserSessions,
+  mrUsers,
+} from './schema/ring0.js';
+
+function normalizeNotifPrefs(
+  raw: Record<string, unknown> | null | undefined,
+): UserNotificationPrefs {
+  const { onReply, onMention, onDm, onFollow, onSystem } = raw ?? {};
+  return {
+    onReply: typeof onReply === 'boolean' ? onReply : DEFAULT_NOTIFICATION_PREFS.onReply,
+    onMention: typeof onMention === 'boolean' ? onMention : DEFAULT_NOTIFICATION_PREFS.onMention,
+    onDm: typeof onDm === 'boolean' ? onDm : DEFAULT_NOTIFICATION_PREFS.onDm,
+    onFollow: typeof onFollow === 'boolean' ? onFollow : DEFAULT_NOTIFICATION_PREFS.onFollow,
+    onSystem: typeof onSystem === 'boolean' ? onSystem : DEFAULT_NOTIFICATION_PREFS.onSystem,
+  };
+}
 
 export function createMysqlUserProfileStore(db: MysqlMoiradiDb): UserProfileStore {
   async function hydrateProfiles(
@@ -67,6 +92,138 @@ export function createMysqlUserProfileStore(db: MysqlMoiradiDb): UserProfileStor
       const map = await hydrateProfiles(rows);
       const first = rows[0];
       return first ? (map.get(first.id) ?? null) : null;
+    },
+
+    async updateUserProfile(userId, input) {
+      await db.transaction(async (tx) => {
+        const userUpdates: Partial<typeof mrUsers.$inferInsert> = { updatedAt: input.now };
+        if (input.displayName !== undefined) userUpdates.displayName = input.displayName;
+        if (input.avatarUrl !== undefined) userUpdates.avatarUrl = input.avatarUrl;
+        await tx.update(mrUsers).set(userUpdates).where(eq(mrUsers.id, userId));
+
+        const existingProfile = await tx
+          .select()
+          .from(mrUserProfiles)
+          .where(eq(mrUserProfiles.userId, userId))
+          .limit(1);
+        const cur = existingProfile[0];
+        const nextBio = input.bio !== undefined ? input.bio : (cur?.bio ?? null);
+        const nextLocation =
+          input.location !== undefined ? input.location : (cur?.location ?? null);
+        const nextWebsite = input.website !== undefined ? input.website : (cur?.website ?? null);
+        const nextSig =
+          input.signatureRaw !== undefined ? input.signatureRaw : (cur?.signatureRaw ?? null);
+
+        if (cur) {
+          await tx
+            .update(mrUserProfiles)
+            .set({
+              bio: nextBio,
+              location: nextLocation,
+              website: nextWebsite,
+              signatureRaw: nextSig,
+            })
+            .where(eq(mrUserProfiles.userId, userId));
+        } else {
+          await tx.insert(mrUserProfiles).values({
+            userId,
+            bio: nextBio,
+            location: nextLocation,
+            website: nextWebsite,
+            signatureRaw: nextSig,
+            signatureHtml: null,
+            customFields: {},
+          });
+        }
+      });
+
+      const rows = await db.select().from(mrUsers).where(eq(mrUsers.id, userId)).limit(1);
+      const map = await hydrateProfiles(rows);
+      return map.get(userId) ?? null;
+    },
+
+    async getNotificationPrefs(userId) {
+      const rows = await db
+        .select({ notificationPrefs: mrUserPreferences.notificationPrefs })
+        .from(mrUserPreferences)
+        .where(eq(mrUserPreferences.userId, userId))
+        .limit(1);
+      return normalizeNotifPrefs(rows[0]?.notificationPrefs);
+    },
+
+    async updateNotificationPrefs(userId, patch) {
+      const current = await this.getNotificationPrefs(userId);
+      const merged: UserNotificationPrefs = {
+        onReply: patch.onReply ?? current.onReply,
+        onMention: patch.onMention ?? current.onMention,
+        onDm: patch.onDm ?? current.onDm,
+        onFollow: patch.onFollow ?? current.onFollow,
+        onSystem: patch.onSystem ?? current.onSystem,
+      };
+      const existing = await db
+        .select({ userId: mrUserPreferences.userId })
+        .from(mrUserPreferences)
+        .where(eq(mrUserPreferences.userId, userId))
+        .limit(1);
+      if (existing.length > 0) {
+        await db
+          .update(mrUserPreferences)
+          .set({ notificationPrefs: { ...merged } })
+          .where(eq(mrUserPreferences.userId, userId));
+      } else {
+        await db.insert(mrUserPreferences).values({
+          userId,
+          desktopThemeId: null,
+          mobileThemeId: null,
+          colorScheme: null,
+          renderMode: 'site-default',
+          notificationPrefs: { ...merged },
+          privacyPrefs: {},
+        });
+      }
+      return merged;
+    },
+
+    async listActiveSessions(userId, now) {
+      const rows = await db
+        .select({
+          id: mrUserSessions.id,
+          ip: mrUserSessions.ip,
+          userAgent: mrUserSessions.userAgent,
+          deviceLabel: mrUserSessions.deviceLabel,
+          expiresAt: mrUserSessions.expiresAt,
+          lastActiveAt: mrUserSessions.lastActiveAt,
+        })
+        .from(mrUserSessions)
+        .where(
+          and(
+            eq(mrUserSessions.userId, userId),
+            isNull(mrUserSessions.revokedAt),
+            gt(mrUserSessions.expiresAt, now),
+          ),
+        )
+        .orderBy(desc(mrUserSessions.lastActiveAt));
+      return rows;
+    },
+
+    async revokeUserSession(userId, sessionId, now) {
+      const rows = await db
+        .select({ id: mrUserSessions.id })
+        .from(mrUserSessions)
+        .where(
+          and(
+            eq(mrUserSessions.id, sessionId),
+            eq(mrUserSessions.userId, userId),
+            isNull(mrUserSessions.revokedAt),
+          ),
+        )
+        .limit(1);
+      if (rows.length === 0) return false;
+      await db
+        .update(mrUserSessions)
+        .set({ revokedAt: now })
+        .where(and(eq(mrUserSessions.id, sessionId), eq(mrUserSessions.userId, userId)));
+      return true;
     },
 
     async listThreadsByAuthor(userId, page, pageSize) {
