@@ -94,15 +94,38 @@ test.describe('Moiradi Full-Stack Native UI E2E', () => {
     await expect(page.getByRole('heading', { name: 'Alice' })).toBeVisible();
     await expect(page.getByText('Moiradi core maintainer')).toBeVisible();
 
-    // 6. User dropdown auto-dismisses on Appearance click + Dark mode persistence
+    // 6. User dropdown auto-dismisses on Settings click + Profile, Appearance, Security, Credits, Notifications
     await page.locator('summary', { hasText: 'alice' }).click();
-    await page.getByRole('link', { name: 'Appearance' }).click();
+    await page.getByRole('link', { name: 'Settings' }).click();
     await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
     await expect(page.locator('details.dropdown')).not.toHaveAttribute('open', '');
 
+    // Profile settings update
+    await page.getByLabel('Location').fill('San Francisco');
+    await page.getByRole('button', { name: 'Save profile' }).click();
+    await expect(page.getByText('Profile updated.')).toBeVisible();
+
+    // Appearance settings (Dark mode persistence)
+    await page.getByRole('link', { name: 'Appearance' }).click();
     await page.getByRole('button', { name: 'Dark', exact: true }).click();
     await page.getByRole('button', { name: 'Save preferences' }).click();
     await expect(page.locator('[data-color-scheme="dark"]').first()).toBeVisible();
+
+    // Security sessions list
+    await page.getByRole('link', { name: 'Security' }).click();
+    await expect(page.getByRole('heading', { name: 'Active sessions' })).toBeVisible();
+    await expect(page.getByText('Current')).toBeVisible();
+
+    // Credits balances & ledger
+    await page.getByRole('link', { name: 'Credits' }).click();
+    await expect(page.getByRole('heading', { name: 'Credit balances' })).toBeVisible();
+    await expect(page.getByText('Welcome community bonus')).toBeVisible();
+
+    // Notification preferences
+    await page.getByRole('link', { name: 'Notifications', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Notification preferences' })).toBeVisible();
+    await page.getByRole('button', { name: 'Save preferences' }).click();
+    await expect(page.getByText('Notification preferences saved.')).toBeVisible();
 
     // 7. Search UI queries live @moiradi/plugin-search
     await page.getByRole('link', { name: 'Search' }).click();

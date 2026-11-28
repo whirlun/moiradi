@@ -207,8 +207,8 @@ export function DefaultLayout({
                       </li>
                     )}
                     <li>
-                      <a href="/settings/appearance" onClick={handleLink('/settings/appearance')}>
-                        Appearance
+                      <a href="/settings/profile" onClick={handleLink('/settings/profile')}>
+                        Settings
                       </a>
                     </li>
                     <li>

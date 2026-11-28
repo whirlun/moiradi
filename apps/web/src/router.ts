@@ -1,3 +1,10 @@
+export type SettingsRouteSection =
+  | 'profile'
+  | 'appearance'
+  | 'security'
+  | 'credits'
+  | 'notifications';
+
 export type AppRoute =
   | { readonly name: 'home' }
   | { readonly name: 'forum'; readonly forumId: number; readonly page: number }
@@ -6,7 +13,7 @@ export type AppRoute =
   | { readonly name: 'login' }
   | { readonly name: 'notifications' }
   | { readonly name: 'messages'; readonly conversationId: number | null }
-  | { readonly name: 'settings' }
+  | { readonly name: 'settings'; readonly section: SettingsRouteSection }
   | { readonly name: 'search'; readonly query: string; readonly page: number }
   | { readonly name: 'admin' }
   | { readonly name: 'guide'; readonly tab: 'latest' | 'hot' | 'featured'; readonly page: number }
@@ -41,8 +48,20 @@ export function parseAppRoute(rawUrl: string): AppRoute {
   if (pathname === '/notifications') {
     return { name: 'notifications' };
   }
+  if (pathname === '/settings' || pathname === '/settings/profile') {
+    return { name: 'settings', section: 'profile' };
+  }
   if (pathname === '/settings/appearance') {
-    return { name: 'settings' };
+    return { name: 'settings', section: 'appearance' };
+  }
+  if (pathname === '/settings/security') {
+    return { name: 'settings', section: 'security' };
+  }
+  if (pathname === '/settings/credits') {
+    return { name: 'settings', section: 'credits' };
+  }
+  if (pathname === '/settings/notifications') {
+    return { name: 'settings', section: 'notifications' };
   }
   if (pathname === '/search') {
     return { name: 'search', query: params.get('q') ?? '', page };

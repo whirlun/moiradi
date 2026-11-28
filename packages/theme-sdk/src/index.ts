@@ -415,15 +415,81 @@ export interface MessagesPageProps {
   readonly onNavigate: (path: string) => void;
 }
 
+export type SettingsSection = 'profile' | 'appearance' | 'security' | 'credits' | 'notifications';
+
+export interface ThemeNotificationPrefs {
+  readonly onReply: boolean;
+  readonly onMention: boolean;
+  readonly onDm: boolean;
+  readonly onFollow: boolean;
+  readonly onSystem: boolean;
+}
+
+export interface ThemeUserSession {
+  readonly id: string;
+  readonly ip: string;
+  readonly userAgent: string;
+  readonly deviceLabel: string;
+  readonly expiresAt: string;
+  readonly lastActiveAt: string;
+  readonly isCurrent: boolean;
+}
+
+export interface ThemeCreditBalance {
+  readonly currencyId: number;
+  readonly currencyCode: string;
+  readonly currencyName: string;
+  readonly currencyUnit: string;
+  readonly balance: number;
+}
+
+export interface ThemeCreditLedgerEntry {
+  readonly id: number;
+  readonly currencyId: number;
+  readonly delta: number;
+  readonly balanceAfter: number;
+  readonly operation: string;
+  readonly reason: string;
+  readonly createdAt: string;
+}
+
 export interface SettingsPageProps {
   readonly authenticated: boolean;
+  readonly section?: SettingsSection;
   readonly availableThemes: readonly ThemeCatalogEntry[];
   readonly activeThemeId: string;
   readonly colorScheme: string;
   readonly appearance: ThemeAppearancePreferences | null;
+  readonly profile?: ThemePublicProfile | null;
+  readonly notificationPrefs?: ThemeNotificationPrefs | null;
+  readonly sessions?: readonly ThemeUserSession[];
+  readonly creditsEnabled?: boolean;
+  readonly creditBalances?: readonly ThemeCreditBalance[];
+  readonly creditLedger?: readonly ThemeCreditLedgerEntry[];
+  readonly loadingSection?: boolean;
   readonly saving: boolean;
   readonly error: string | null;
   readonly onSaveAppearance: (prefs: Partial<ThemeAppearancePreferences>) => Promise<void> | void;
+  readonly onSaveProfile?: (input: {
+    readonly displayName?: string;
+    readonly bio?: string | null;
+    readonly location?: string | null;
+    readonly website?: string | null;
+    readonly signatureRaw?: string | null;
+  }) => Promise<void> | void;
+  readonly onUploadAvatar?: (file: {
+    readonly filename: string;
+    readonly contentBase64: string;
+  }) => Promise<void> | void;
+  readonly onRemoveAvatar?: () => Promise<void> | void;
+  readonly onChangePassword?: (input: {
+    readonly currentPassword: string;
+    readonly newPassword: string;
+  }) => Promise<boolean> | boolean;
+  readonly onRevokeSession?: (sessionId: string) => Promise<void> | void;
+  readonly onSaveNotificationPrefs?: (
+    prefs: Partial<ThemeNotificationPrefs>,
+  ) => Promise<void> | void;
   readonly onNavigate: (path: string) => void;
 }
 

@@ -22,12 +22,15 @@ import type {
   ThemeAppearancePreferences,
   ThemeBootstrapData,
   ThemeCatalogEntry,
+  ThemeCreditBalance,
+  ThemeCreditLedgerEntry,
   ThemeDefinition,
   ThemeDmConversation,
   ThemeDmMessage,
   ThemeForumNode,
   ThemeLayoutProps,
   ThemeNotificationItem,
+  ThemeNotificationPrefs,
   ThemePostEntry,
   ThemePublicProfile,
   ThemeSearchHit,
@@ -35,6 +38,7 @@ import type {
   ThemeThreadSummary,
   ThemeThreadTag,
   ThemeUploadedAttachment,
+  ThemeUserSession,
   ThreadPageProps,
 } from '@moiradi/theme-sdk';
 import {
@@ -166,8 +170,19 @@ function AppShell({
   const [dmSending, setDmSending] = useState(false);
   const [dmError, setDmError] = useState<string | null>(null);
 
-  // Appearance settings state
+  // User settings state (profile, appearance, security, credits, notifications)
   const [availableThemes, setAvailableThemes] = useState<readonly ThemeCatalogEntry[]>([]);
+  const [settingsProfile, setSettingsProfile] = useState<ThemePublicProfile | null>(null);
+  const [settingsNotifPrefs, setSettingsNotifPrefs] = useState<ThemeNotificationPrefs | null>(null);
+  const [settingsSessions, setSettingsSessions] = useState<readonly ThemeUserSession[]>([]);
+  const [settingsCreditsEnabled, setSettingsCreditsEnabled] = useState(true);
+  const [settingsCreditBalances, setSettingsCreditBalances] = useState<
+    readonly ThemeCreditBalance[]
+  >([]);
+  const [settingsCreditLedger, setSettingsCreditLedger] = useState<
+    readonly ThemeCreditLedgerEntry[]
+  >([]);
+  const [settingsSectionLoading, setSettingsSectionLoading] = useState(false);
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
 
@@ -444,18 +459,59 @@ function AppShell({
   useEffect(() => {
     if (route.name !== 'settings') return;
     let cancelled = false;
-    void store.api
-      .listThemes()
-      .then((themes) => {
-        if (!cancelled) setAvailableThemes(themes);
-      })
-      .catch(() => {
-        if (!cancelled) setAvailableThemes([]);
-      });
+    setSettingsError(null);
+
+    if (route.section === 'appearance') {
+      void store.api
+        .listThemes()
+        .then((themes) => {
+          if (!cancelled) setAvailableThemes(themes);
+        })
+        .catch(() => {
+          if (!cancelled) setAvailableThemes([]);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (!auth?.authenticated) return;
+    setSettingsSectionLoading(true);
+    const loadSection = async () => {
+      try {
+        if (route.section === 'profile') {
+          const res = await store.api.getMyProfileSettings();
+          if (!cancelled) setSettingsProfile(res.profile);
+        } else if (route.section === 'notifications') {
+          const res = await store.api.getNotificationPrefs();
+          if (!cancelled) setSettingsNotifPrefs(res.prefs);
+        } else if (route.section === 'security') {
+          const res = await store.api.listActiveSessions();
+          if (!cancelled) setSettingsSessions(res.sessions);
+        } else if (route.section === 'credits') {
+          const [balRes, ledgerRes] = await Promise.all([
+            store.api.getCreditBalances(),
+            store.api.listCreditLedger(1, 20),
+          ]);
+          if (!cancelled) {
+            setSettingsCreditsEnabled(balRes.enabled);
+            setSettingsCreditBalances(balRes.balances);
+            setSettingsCreditLedger(ledgerRes.items);
+          }
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setSettingsError(err instanceof Error ? err.message : 'Failed to load settings.');
+        }
+      } finally {
+        if (!cancelled) setSettingsSectionLoading(false);
+      }
+    };
+    void loadSection();
     return () => {
       cancelled = true;
     };
-  }, [route.name, store]);
+  }, [route, auth?.authenticated, store]);
 
   // Fetch search hits on /search?q=...
   useEffect(() => {
@@ -1155,13 +1211,99 @@ function AppShell({
     pageNode = (
       <SettingsComponent
         authenticated={Boolean(auth?.authenticated)}
+        section={route.section}
         availableThemes={availableThemes}
         activeThemeId={activeThemeId}
         colorScheme={colorScheme}
         appearance={appearance}
+        profile={settingsProfile}
+        notificationPrefs={settingsNotifPrefs}
+        sessions={settingsSessions}
+        creditsEnabled={settingsCreditsEnabled}
+        creditBalances={settingsCreditBalances}
+        creditLedger={settingsCreditLedger}
+        loadingSection={settingsSectionLoading}
         saving={settingsSaving}
         error={settingsError}
         onSaveAppearance={(prefs) => void handleSaveAppearance(prefs)}
+        onSaveProfile={async (input) => {
+          setSettingsSaving(true);
+          setSettingsError(null);
+          try {
+            const res = await store.api.updateMyProfileSettings(input);
+            setSettingsProfile(res.profile);
+            store.pushToast('success', 'Profile updated.');
+          } catch (err) {
+            setSettingsError(err instanceof Error ? err.message : 'Unable to save profile.');
+          } finally {
+            setSettingsSaving(false);
+          }
+        }}
+        onUploadAvatar={async (file) => {
+          setSettingsSaving(true);
+          setSettingsError(null);
+          try {
+            const res = await store.api.uploadAvatar(file);
+            setSettingsProfile(res.profile);
+            store.pushToast('success', 'Avatar updated.');
+          } catch (err) {
+            setSettingsError(err instanceof Error ? err.message : 'Unable to upload avatar.');
+          } finally {
+            setSettingsSaving(false);
+          }
+        }}
+        onRemoveAvatar={async () => {
+          setSettingsSaving(true);
+          setSettingsError(null);
+          try {
+            const res = await store.api.updateMyProfileSettings({ avatarUrl: null });
+            setSettingsProfile(res.profile);
+            store.pushToast('info', 'Avatar removed.');
+          } catch (err) {
+            setSettingsError(err instanceof Error ? err.message : 'Unable to remove avatar.');
+          } finally {
+            setSettingsSaving(false);
+          }
+        }}
+        onChangePassword={async (input) => {
+          setSettingsSaving(true);
+          setSettingsError(null);
+          try {
+            await store.api.changePassword(input);
+            store.pushToast('success', 'Password updated.');
+            return true;
+          } catch (err) {
+            setSettingsError(err instanceof Error ? err.message : 'Unable to change password.');
+            return false;
+          } finally {
+            setSettingsSaving(false);
+          }
+        }}
+        onRevokeSession={async (sessionId) => {
+          setSettingsError(null);
+          try {
+            await store.api.revokeSession(sessionId);
+            setSettingsSessions((prev) => prev.filter((s) => s.id !== sessionId));
+            store.pushToast('info', 'Session revoked.');
+          } catch (err) {
+            setSettingsError(err instanceof Error ? err.message : 'Unable to revoke session.');
+          }
+        }}
+        onSaveNotificationPrefs={async (prefs) => {
+          setSettingsSaving(true);
+          setSettingsError(null);
+          try {
+            const res = await store.api.updateNotificationPrefs(prefs);
+            setSettingsNotifPrefs(res.prefs);
+            store.pushToast('success', 'Notification preferences saved.');
+          } catch (err) {
+            setSettingsError(
+              err instanceof Error ? err.message : 'Unable to save notification preferences.',
+            );
+          } finally {
+            setSettingsSaving(false);
+          }
+        }}
         onNavigate={handleNavigate}
       />
     );

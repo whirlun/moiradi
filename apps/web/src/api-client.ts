@@ -7,11 +7,15 @@ import type {
   ThemeAdminThemeItem,
   ThemeAuthView,
   ThemeCatalogEntry,
+  ThemeCreditBalance,
+  ThemeCreditLedgerEntry,
   ThemeForumNode,
+  ThemeNotificationPrefs,
   ThemePublicProfile,
   ThemeRenderedPost,
   ThemeSearchHit,
   ThemeThreadSummary,
+  ThemeUserSession,
 } from '@moiradi/theme-sdk';
 
 export class ApiClientError extends Error {
@@ -469,5 +473,66 @@ export class MoiradiApiClient {
 
   async toggleBlockUser(targetUserId: number): Promise<{ readonly blocked: boolean }> {
     return this.request('POST', `/users/${targetUserId}/block`, {});
+  }
+
+  async getMyProfileSettings(): Promise<{ readonly profile: ThemePublicProfile }> {
+    return this.request('GET', '/settings/profile');
+  }
+
+  async updateMyProfileSettings(input: {
+    readonly displayName?: string;
+    readonly avatarUrl?: null;
+    readonly bio?: string | null;
+    readonly location?: string | null;
+    readonly website?: string | null;
+    readonly signatureRaw?: string | null;
+  }): Promise<{ readonly profile: ThemePublicProfile }> {
+    return this.request('PATCH', '/settings/profile', input);
+  }
+
+  async uploadAvatar(input: {
+    readonly filename: string;
+    readonly contentBase64: string;
+  }): Promise<{ readonly profile: ThemePublicProfile; readonly avatarUrl: string }> {
+    return this.request('POST', '/settings/avatar', input);
+  }
+
+  async getNotificationPrefs(): Promise<{ readonly prefs: ThemeNotificationPrefs }> {
+    return this.request('GET', '/settings/notifications');
+  }
+
+  async updateNotificationPrefs(
+    prefs: Partial<ThemeNotificationPrefs>,
+  ): Promise<{ readonly prefs: ThemeNotificationPrefs }> {
+    return this.request('PATCH', '/settings/notifications', prefs);
+  }
+
+  async changePassword(input: {
+    readonly currentPassword: string;
+    readonly newPassword: string;
+  }): Promise<{ readonly ok: boolean }> {
+    return this.request('POST', '/settings/password', input);
+  }
+
+  async listActiveSessions(): Promise<{ readonly sessions: readonly ThemeUserSession[] }> {
+    return this.request('GET', '/settings/sessions');
+  }
+
+  async revokeSession(sessionId: string): Promise<{ readonly ok: boolean }> {
+    return this.request('DELETE', `/settings/sessions/${encodeURIComponent(sessionId)}`);
+  }
+
+  async getCreditBalances(): Promise<{
+    readonly enabled: boolean;
+    readonly balances: readonly ThemeCreditBalance[];
+  }> {
+    return this.request('GET', '/credits/balances');
+  }
+
+  async listCreditLedger(
+    page = 1,
+    pageSize = 20,
+  ): Promise<PaginatedResponse<ThemeCreditLedgerEntry>> {
+    return this.request('GET', `/credits/ledger?page=${page}&pageSize=${pageSize}`);
   }
 }

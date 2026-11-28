@@ -18,7 +18,18 @@ describe('@moiradi/web router & typed API client', () => {
     expect(parseAppRoute('/notifications')).toEqual({ name: 'notifications' });
     expect(parseAppRoute('/messages')).toEqual({ name: 'messages', conversationId: null });
     expect(parseAppRoute('/messages/7')).toEqual({ name: 'messages', conversationId: 7 });
-    expect(parseAppRoute('/settings/appearance')).toEqual({ name: 'settings' });
+    expect(parseAppRoute('/settings')).toEqual({ name: 'settings', section: 'profile' });
+    expect(parseAppRoute('/settings/profile')).toEqual({ name: 'settings', section: 'profile' });
+    expect(parseAppRoute('/settings/appearance')).toEqual({
+      name: 'settings',
+      section: 'appearance',
+    });
+    expect(parseAppRoute('/settings/security')).toEqual({ name: 'settings', section: 'security' });
+    expect(parseAppRoute('/settings/credits')).toEqual({ name: 'settings', section: 'credits' });
+    expect(parseAppRoute('/settings/notifications')).toEqual({
+      name: 'settings',
+      section: 'notifications',
+    });
     expect(parseAppRoute('/unknown/path')).toEqual({ name: 'not_found', path: '/unknown/path' });
   });
 

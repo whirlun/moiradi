@@ -1,36 +1,107 @@
-import type { SettingsPageProps } from '@moiradi/theme-sdk';
+import type {
+  SettingsPageProps,
+  SettingsSection,
+  ThemeNotificationPrefs,
+} from '@moiradi/theme-sdk';
 import { useState } from 'react';
+import { TimeLabel } from '../components/TimeLabel.js';
 
 interface SettingsNavItem {
-  readonly id: string;
+  readonly id: SettingsSection;
   readonly label: string;
   readonly path: string;
 }
 
 const SETTINGS_NAV: readonly SettingsNavItem[] = [
+  { id: 'profile', label: 'Profile', path: '/settings/profile' },
   { id: 'appearance', label: 'Appearance', path: '/settings/appearance' },
+  { id: 'security', label: 'Security', path: '/settings/security' },
+  { id: 'credits', label: 'Credits', path: '/settings/credits' },
+  { id: 'notifications', label: 'Notifications', path: '/settings/notifications' },
+];
+
+const NOTIF_ITEMS: readonly {
+  readonly key: keyof ThemeNotificationPrefs;
+  readonly label: string;
+  readonly description: string;
+}[] = [
+  {
+    key: 'onReply',
+    label: 'Topic replies',
+    description: 'Notify me when someone replies to my topics or posts.',
+  },
+  {
+    key: 'onMention',
+    label: 'Mentions',
+    description: 'Notify me when another member mentions my username.',
+  },
+  {
+    key: 'onDm',
+    label: 'Direct messages',
+    description: 'Notify me when I receive a new private message.',
+  },
+  {
+    key: 'onFollow',
+    label: 'New followers',
+    description: 'Notify me when someone starts following my profile.',
+  },
+  {
+    key: 'onSystem',
+    label: 'System announcements',
+    description: 'Important moderation notices and account alerts.',
+  },
 ];
 
 export function SettingsPage({
   authenticated,
+  section = 'appearance',
   availableThemes,
   activeThemeId,
   colorScheme,
   appearance,
+  profile = null,
+  notificationPrefs = null,
+  sessions = [],
+  creditsEnabled = true,
+  creditBalances = [],
+  creditLedger = [],
+  loadingSection = false,
   saving,
   error,
   onSaveAppearance,
+  onSaveProfile,
+  onUploadAvatar,
+  onRemoveAvatar,
+  onChangePassword,
+  onRevokeSession,
+  onSaveNotificationPrefs,
   onNavigate,
 }: SettingsPageProps) {
-  const [draft, setDraft] = useState<{
+  // Appearance draft overrides (zero useEffect)
+  const [appearanceDraft, setAppearanceDraft] = useState<{
     readonly colorScheme?: string;
     readonly desktopThemeId?: string;
     readonly mobileThemeId?: string;
   }>({});
 
-  const selectedScheme = draft.colorScheme ?? appearance?.colorScheme ?? colorScheme;
-  const desktopThemeId = draft.desktopThemeId ?? appearance?.desktopThemeId ?? '';
-  const mobileThemeId = draft.mobileThemeId ?? appearance?.mobileThemeId ?? '';
+  // Profile draft overrides
+  const [profileDraft, setProfileDraft] = useState<{
+    readonly displayName?: string;
+    readonly bio?: string;
+    readonly location?: string;
+    readonly website?: string;
+    readonly signatureRaw?: string;
+  }>({});
+  const [avatarError, setAvatarError] = useState<string | null>(null);
+
+  // Password form state
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordMismatch, setPasswordMismatch] = useState<string | null>(null);
+
+  // Notification prefs draft overrides
+  const [notifDraft, setNotifDraft] = useState<Partial<ThemeNotificationPrefs>>({});
 
   if (!authenticated) {
     return (
@@ -49,18 +120,102 @@ export function SettingsPage({
     );
   }
 
+  const selectedScheme = appearanceDraft.colorScheme ?? appearance?.colorScheme ?? colorScheme;
+  const desktopThemeId = appearanceDraft.desktopThemeId ?? appearance?.desktopThemeId ?? '';
+  const mobileThemeId = appearanceDraft.mobileThemeId ?? appearance?.mobileThemeId ?? '';
   const desktopThemes = availableThemes.filter((t) => t.supportsDesktop);
   const mobileThemes = availableThemes.filter((t) => t.supportsMobile);
 
-  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+  const displayName = profileDraft.displayName ?? profile?.displayName ?? '';
+  const bio = profileDraft.bio ?? profile?.bio ?? '';
+  const location = profileDraft.location ?? profile?.location ?? '';
+  const website = profileDraft.website ?? profile?.website ?? '';
+  const signatureRaw = profileDraft.signatureRaw ?? profile?.signatureRaw ?? '';
+
+  const effectiveNotifPrefs: ThemeNotificationPrefs = {
+    onReply: notifDraft.onReply ?? notificationPrefs?.onReply ?? true,
+    onMention: notifDraft.onMention ?? notificationPrefs?.onMention ?? true,
+    onDm: notifDraft.onDm ?? notificationPrefs?.onDm ?? true,
+    onFollow: notifDraft.onFollow ?? notificationPrefs?.onFollow ?? true,
+    onSystem: notifDraft.onSystem ?? notificationPrefs?.onSystem ?? true,
+  };
+
+  const handleAppearanceSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     await onSaveAppearance({
       colorScheme: selectedScheme,
       desktopThemeId: desktopThemeId || null,
       mobileThemeId: mobileThemeId || null,
     });
-    setDraft({});
+    setAppearanceDraft({});
   };
+
+  const handleProfileSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!onSaveProfile) return;
+    await onSaveProfile({
+      displayName: displayName.trim(),
+      bio: bio.trim() || null,
+      location: location.trim() || null,
+      website: website.trim() || null,
+      signatureRaw: signatureRaw.trim() || null,
+    });
+    setProfileDraft({});
+  };
+
+  const handleAvatarFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onUploadAvatar) return;
+    if (!file.type.startsWith('image/')) {
+      setAvatarError('Please choose a PNG, JPEG, GIF, or WebP image.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setAvatarError('Avatar image must be 5 MB or smaller.');
+      return;
+    }
+    setAvatarError(null);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      const base64 = commaIdx >= 0 ? result.slice(commaIdx + 1) : '';
+      if (base64) {
+        void onUploadAvatar({ filename: file.name, contentBase64: base64 });
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handlePasswordSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!onChangePassword) return;
+    if (newPassword.length < 8) {
+      setPasswordMismatch('New password must be at least 8 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordMismatch('New passwords do not match.');
+      return;
+    }
+    setPasswordMismatch(null);
+    const ok = await onChangePassword({ currentPassword, newPassword });
+    if (ok) {
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+    }
+  };
+
+  const handleNotifSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!onSaveNotificationPrefs) return;
+    await onSaveNotificationPrefs(effectiveNotifPrefs);
+    setNotifDraft({});
+  };
+
+  const currencyNameById = new Map(creditBalances.map((b) => [b.currencyId, b.currencyName]));
 
   return (
     <div className="space-y-5">
@@ -73,13 +228,13 @@ export function SettingsPage({
               <li key={item.id}>
                 <a
                   href={item.path}
-                  aria-current={item.id === 'appearance' ? 'page' : undefined}
+                  aria-current={item.id === section ? 'page' : undefined}
                   onClick={(e) => {
                     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
                     e.preventDefault();
                     onNavigate(item.path);
                   }}
-                  className={item.id === 'appearance' ? 'menu-active font-medium' : ''}
+                  className={item.id === section ? 'menu-active font-medium' : ''}
                 >
                   {item.label}
                 </a>
@@ -88,97 +243,542 @@ export function SettingsPage({
           </ul>
         </aside>
 
-        <section className="md:col-span-3">
-          <form
-            onSubmit={(e) => void handleSubmit(e)}
-            className="card bg-base-100 border border-base-300"
-          >
-            <div className="card-body p-6 space-y-5">
-              <h2 className="text-base font-semibold tracking-tight">Appearance</h2>
-
-              <div className="space-y-2">
-                <span className="text-xs font-semibold uppercase tracking-wider text-base-content/60 block">
-                  Color scheme
-                </span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {[
-                    { id: 'light', label: 'Light', swatch: '#ffffff' },
-                    { id: 'dark', label: 'Dark', swatch: '#0f172a' },
-                  ].map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setDraft((prev) => ({ ...prev, colorScheme: opt.id }))}
-                      className={`flex items-center gap-3 p-3 rounded-box border text-left transition-colors ${
-                        selectedScheme === opt.id
-                          ? 'border-primary bg-primary/5 font-semibold'
-                          : 'border-base-300 hover:bg-base-200/60'
-                      }`}
+        <section className="md:col-span-3 space-y-5">
+          {section === 'profile' && (
+            <form
+              onSubmit={(e) => void handleProfileSubmit(e)}
+              className="card bg-base-100 border border-base-300"
+            >
+              <div className="card-body p-6 space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="text-base font-semibold tracking-tight">Profile</h2>
+                  {profile?.username && (
+                    <a
+                      href={`/u/${encodeURIComponent(profile.username)}`}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+                          return;
+                        }
+                        e.preventDefault();
+                        onNavigate(`/u/${encodeURIComponent(profile.username)}`);
+                      }}
+                      className="link link-primary text-xs"
                     >
-                      <span
-                        aria-hidden="true"
-                        className="w-5 h-5 rounded-full border border-base-300 shrink-0"
-                        style={{ backgroundColor: opt.swatch }}
+                      View public profile
+                    </a>
+                  )}
+                </div>
+
+                {loadingSection && !profile ? (
+                  <div className="space-y-3">
+                    <div className="skeleton h-9 w-full" />
+                    <div className="skeleton h-20 w-full" />
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-center gap-4 pb-2 border-b border-base-200">
+                      {profile?.avatarUrl ? (
+                        <img
+                          src={profile.avatarUrl}
+                          alt={displayName || 'Avatar'}
+                          className="w-16 h-16 rounded-full object-cover border border-base-300 shrink-0"
+                        />
+                      ) : (
+                        <span
+                          aria-hidden="true"
+                          className="w-16 h-16 rounded-full bg-primary/15 text-primary inline-flex items-center justify-center text-xl font-bold shrink-0"
+                        >
+                          {(displayName || profile?.username || 'U').slice(0, 1).toUpperCase()}
+                        </span>
+                      )}
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {onUploadAvatar && (
+                            <label className="btn btn-outline btn-xs cursor-pointer">
+                              <span>{saving ? 'Uploading…' : 'Upload avatar'}</span>
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/gif,image/webp"
+                                disabled={saving}
+                                onChange={handleAvatarFileChange}
+                                className="hidden"
+                              />
+                            </label>
+                          )}
+                          {profile?.avatarUrl && onRemoveAvatar && (
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => void onRemoveAvatar()}
+                              className="btn btn-ghost btn-xs text-error"
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                        <p className="text-xs text-base-content/60">
+                          PNG, JPEG, GIF, or WebP up to 5 MB. Hosted directly on this site.
+                        </p>
+                        {avatarError && <p className="text-xs text-error">{avatarError}</p>}
+                      </div>
+                    </div>
+
+                    <label className="flex flex-col gap-1.5">
+                      <span className="text-xs font-medium text-base-content/75">Display name</span>
+                      <input
+                        type="text"
+                        required
+                        maxLength={64}
+                        disabled={saving}
+                        value={displayName}
+                        onChange={(e) =>
+                          setProfileDraft((prev) => ({ ...prev, displayName: e.target.value }))
+                        }
+                        className="input input-bordered input-sm w-full"
                       />
-                      <span className="text-sm">{opt.label}</span>
+                    </label>
+
+                    <label className="block space-y-1.5">
+                      <span className="text-xs font-medium text-base-content/75">Bio</span>
+                      <textarea
+                        rows={3}
+                        maxLength={1000}
+                        disabled={saving}
+                        value={bio}
+                        onChange={(e) =>
+                          setProfileDraft((prev) => ({ ...prev, bio: e.target.value }))
+                        }
+                        placeholder="Tell the community a bit about yourself…"
+                        className="textarea textarea-bordered textarea-sm w-full"
+                      />
+                    </label>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <label className="block space-y-1.5">
+                        <span className="text-xs font-medium text-base-content/75">Location</span>
+                        <input
+                          type="text"
+                          maxLength={128}
+                          disabled={saving}
+                          value={location}
+                          onChange={(e) =>
+                            setProfileDraft((prev) => ({ ...prev, location: e.target.value }))
+                          }
+                          placeholder="City, Country"
+                          className="input input-bordered input-sm w-full"
+                        />
+                      </label>
+
+                      <label className="block space-y-1.5">
+                        <span className="text-xs font-medium text-base-content/75">Website</span>
+                        <input
+                          type="url"
+                          maxLength={255}
+                          disabled={saving}
+                          value={website}
+                          onChange={(e) =>
+                            setProfileDraft((prev) => ({ ...prev, website: e.target.value }))
+                          }
+                          placeholder="https://yoursite.example"
+                          className="input input-bordered input-sm w-full"
+                        />
+                      </label>
+                    </div>
+
+                    <label className="block space-y-1.5">
+                      <span className="text-xs font-medium text-base-content/75">
+                        Post signature
+                      </span>
+                      <textarea
+                        rows={2}
+                        maxLength={500}
+                        disabled={saving}
+                        value={signatureRaw}
+                        onChange={(e) =>
+                          setProfileDraft((prev) => ({ ...prev, signatureRaw: e.target.value }))
+                        }
+                        placeholder="Displayed beneath your forum posts"
+                        className="textarea textarea-bordered textarea-sm w-full"
+                      />
+                    </label>
+
+                    {error && (
+                      <div role="alert" className="alert alert-error alert-soft py-2 text-xs">
+                        <span>{error}</span>
+                      </div>
+                    )}
+
+                    <div className="flex justify-end pt-1">
+                      <button type="submit" disabled={saving} className="btn btn-primary btn-sm">
+                        {saving ? 'Saving…' : 'Save profile'}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            </form>
+          )}
+
+          {section === 'appearance' && (
+            <form
+              onSubmit={(e) => void handleAppearanceSubmit(e)}
+              className="card bg-base-100 border border-base-300"
+            >
+              <div className="card-body p-6 space-y-5">
+                <h2 className="text-base font-semibold tracking-tight">Appearance</h2>
+
+                <div className="space-y-2">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-base-content/60 block">
+                    Color scheme
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {[
+                      { id: 'light', label: 'Light', swatch: '#ffffff' },
+                      { id: 'dark', label: 'Dark', swatch: '#0f172a' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          setAppearanceDraft((prev) => ({ ...prev, colorScheme: opt.id }))
+                        }
+                        className={`flex items-center gap-3 p-3 rounded-box border text-left transition-colors ${
+                          selectedScheme === opt.id
+                            ? 'border-primary bg-primary/5 font-semibold'
+                            : 'border-base-300 hover:bg-base-200/60'
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="w-5 h-5 rounded-full border border-base-300 shrink-0"
+                          style={{ backgroundColor: opt.swatch }}
+                        />
+                        <span className="text-sm">{opt.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <label className="block space-y-1.5">
+                    <span className="text-xs font-medium text-base-content/75">Desktop theme</span>
+                    <select
+                      value={desktopThemeId}
+                      disabled={saving}
+                      onChange={(e) =>
+                        setAppearanceDraft((prev) => ({ ...prev, desktopThemeId: e.target.value }))
+                      }
+                      className="select select-bordered select-sm w-full"
+                    >
+                      <option value="">Site default ({activeThemeId})</option>
+                      {desktopThemes.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name} ({t.version})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="block space-y-1.5">
+                    <span className="text-xs font-medium text-base-content/75">Mobile theme</span>
+                    <select
+                      value={mobileThemeId}
+                      disabled={saving}
+                      onChange={(e) =>
+                        setAppearanceDraft((prev) => ({ ...prev, mobileThemeId: e.target.value }))
+                      }
+                      className="select select-bordered select-sm w-full"
+                    >
+                      <option value="">Site default ({activeThemeId})</option>
+                      {mobileThemes.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name} ({t.version})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                {error && (
+                  <div role="alert" className="alert alert-error alert-soft py-2 text-xs">
+                    <span>{error}</span>
+                  </div>
+                )}
+
+                <div className="flex justify-end pt-1">
+                  <button type="submit" disabled={saving} className="btn btn-primary btn-sm">
+                    {saving ? 'Saving…' : 'Save preferences'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+
+          {section === 'security' && (
+            <>
+              <form
+                onSubmit={(e) => void handlePasswordSubmit(e)}
+                className="card bg-base-100 border border-base-300"
+              >
+                <div className="card-body p-6 space-y-4">
+                  <h2 className="text-base font-semibold tracking-tight">Change password</h2>
+
+                  <label className="flex flex-col gap-1.5">
+                    <span className="text-xs font-medium text-base-content/75">
+                      Current password
+                    </span>
+                    <input
+                      type="password"
+                      required
+                      autoComplete="current-password"
+                      disabled={saving}
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      className="input input-bordered input-sm w-full"
+                    />
+                  </label>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <label className="flex flex-col gap-1.5">
+                      <span className="text-xs font-medium text-base-content/75">New password</span>
+                      <input
+                        type="password"
+                        required
+                        minLength={8}
+                        autoComplete="new-password"
+                        disabled={saving}
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        className="input input-bordered input-sm w-full"
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1.5">
+                      <span className="text-xs font-medium text-base-content/75">
+                        Confirm new password
+                      </span>
+                      <input
+                        type="password"
+                        required
+                        minLength={8}
+                        autoComplete="new-password"
+                        disabled={saving}
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        className="input input-bordered input-sm w-full"
+                      />
+                    </label>
+                  </div>
+
+                  {(passwordMismatch || error) && (
+                    <div role="alert" className="alert alert-error alert-soft py-2 text-xs">
+                      <span>{passwordMismatch ?? error}</span>
+                    </div>
+                  )}
+
+                  <div className="flex justify-end pt-1">
+                    <button type="submit" disabled={saving} className="btn btn-primary btn-sm">
+                      {saving ? 'Updating…' : 'Update password'}
                     </button>
-                  ))}
+                  </div>
+                </div>
+              </form>
+
+              <div className="card bg-base-100 border border-base-300">
+                <div className="card-body p-6 space-y-4">
+                  <h2 className="text-base font-semibold tracking-tight">Active sessions</h2>
+
+                  {loadingSection && sessions.length === 0 ? (
+                    <div className="skeleton h-16 w-full" />
+                  ) : sessions.length === 0 ? (
+                    <p className="text-sm text-base-content/60">No active sessions found.</p>
+                  ) : (
+                    <ul className="divide-y divide-base-200">
+                      {sessions.map((s) => (
+                        <li
+                          key={s.id}
+                          className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 text-sm font-medium">
+                              <span className="truncate">
+                                {s.deviceLabel || s.userAgent || 'Browser session'}
+                              </span>
+                              {s.isCurrent && (
+                                <span className="badge badge-success badge-soft badge-xs">
+                                  Current
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-base-content/60 mt-0.5 flex flex-wrap gap-2">
+                              <span>IP: {s.ip || 'unknown'}</span>
+                              <span>·</span>
+                              <span>
+                                Last active <TimeLabel iso={s.lastActiveAt} />
+                              </span>
+                            </div>
+                          </div>
+                          {!s.isCurrent && onRevokeSession && (
+                            <button
+                              type="button"
+                              onClick={() => void onRevokeSession(s.id)}
+                              className="btn btn-ghost btn-xs border border-error/40 text-error shrink-0"
+                            >
+                              Revoke
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+
+          {section === 'credits' && (
+            <div className="space-y-5">
+              <div className="card bg-base-100 border border-base-300">
+                <div className="card-body p-6 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-base font-semibold tracking-tight">Credit balances</h2>
+                    {!creditsEnabled && (
+                      <span className="badge badge-ghost badge-sm">Credits disabled</span>
+                    )}
+                  </div>
+
+                  {loadingSection && creditBalances.length === 0 ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="skeleton h-20 w-full" />
+                      <div className="skeleton h-20 w-full" />
+                    </div>
+                  ) : creditBalances.length === 0 ? (
+                    <p className="text-sm text-base-content/60">No currencies configured.</p>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {creditBalances.map((b) => (
+                        <div
+                          key={b.currencyId}
+                          className="rounded-box border border-base-300 bg-base-200/40 p-4"
+                        >
+                          <div className="text-xs text-base-content/60">{b.currencyName}</div>
+                          <div className="text-2xl font-bold tabular-nums mt-1">
+                            {b.balance}{' '}
+                            <span className="text-xs font-normal text-base-content/60">
+                              {b.currencyUnit}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <label className="block space-y-1.5">
-                  <span className="text-xs font-medium text-base-content/75">Desktop theme</span>
-                  <select
-                    value={desktopThemeId}
-                    disabled={saving}
-                    onChange={(e) =>
-                      setDraft((prev) => ({ ...prev, desktopThemeId: e.target.value }))
-                    }
-                    className="select select-bordered select-sm w-full"
-                  >
-                    <option value="">Site default ({activeThemeId})</option>
-                    {desktopThemes.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name} ({t.version})
-                      </option>
-                    ))}
-                  </select>
-                </label>
+              <div className="card bg-base-100 border border-base-300">
+                <div className="card-body p-6 space-y-4">
+                  <h2 className="text-base font-semibold tracking-tight">Transaction ledger</h2>
 
-                <label className="block space-y-1.5">
-                  <span className="text-xs font-medium text-base-content/75">Mobile theme</span>
-                  <select
-                    value={mobileThemeId}
-                    disabled={saving}
-                    onChange={(e) =>
-                      setDraft((prev) => ({ ...prev, mobileThemeId: e.target.value }))
-                    }
-                    className="select select-bordered select-sm w-full"
-                  >
-                    <option value="">Site default ({activeThemeId})</option>
-                    {mobileThemes.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name} ({t.version})
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
+                  {error && (
+                    <div role="alert" className="alert alert-error alert-soft py-2 text-xs">
+                      <span>{error}</span>
+                    </div>
+                  )}
 
-              {error && (
-                <div role="alert" className="alert alert-error alert-soft py-2 text-xs">
-                  <span>{error}</span>
+                  {creditLedger.length === 0 ? (
+                    <p className="text-sm text-base-content/60">No transactions yet.</p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="table table-sm">
+                        <thead>
+                          <tr>
+                            <th>When</th>
+                            <th>Currency</th>
+                            <th>Reason</th>
+                            <th className="text-right">Change</th>
+                            <th className="text-right">Balance</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {creditLedger.map((entry) => (
+                            <tr key={entry.id}>
+                              <td className="whitespace-nowrap text-xs text-base-content/65">
+                                <TimeLabel iso={entry.createdAt} />
+                              </td>
+                              <td className="text-xs font-medium">
+                                {currencyNameById.get(entry.currencyId) ?? `#${entry.currencyId}`}
+                              </td>
+                              <td className="text-xs">{entry.reason || entry.operation}</td>
+                              <td
+                                className={`text-right font-mono text-xs font-semibold ${
+                                  entry.delta >= 0 ? 'text-success' : 'text-error'
+                                }`}
+                              >
+                                {entry.delta >= 0 ? `+${entry.delta}` : entry.delta}
+                              </td>
+                              <td className="text-right font-mono text-xs tabular-nums">
+                                {entry.balanceAfter}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
-              )}
-
-              <div className="flex justify-end pt-1">
-                <button type="submit" disabled={saving} className="btn btn-primary btn-sm">
-                  {saving ? 'Saving…' : 'Save preferences'}
-                </button>
               </div>
             </div>
-          </form>
+          )}
+
+          {section === 'notifications' && (
+            <form
+              onSubmit={(e) => void handleNotifSubmit(e)}
+              className="card bg-base-100 border border-base-300"
+            >
+              <div className="card-body p-6 space-y-5">
+                <h2 className="text-base font-semibold tracking-tight">Notification preferences</h2>
+
+                {loadingSection && !notificationPrefs ? (
+                  <div className="skeleton h-32 w-full" />
+                ) : (
+                  <div className="divide-y divide-base-200">
+                    {NOTIF_ITEMS.map((item) => (
+                      <label
+                        key={item.key}
+                        className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-4 cursor-pointer"
+                      >
+                        <div>
+                          <div className="text-sm font-medium">{item.label}</div>
+                          <div className="text-xs text-base-content/60">{item.description}</div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          disabled={saving}
+                          checked={effectiveNotifPrefs[item.key]}
+                          onChange={(e) =>
+                            setNotifDraft((prev) => ({ ...prev, [item.key]: e.target.checked }))
+                          }
+                          className="toggle toggle-primary toggle-sm"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                )}
+
+                {error && (
+                  <div role="alert" className="alert alert-error alert-soft py-2 text-xs">
+                    <span>{error}</span>
+                  </div>
+                )}
+
+                <div className="flex justify-end pt-1">
+                  <button type="submit" disabled={saving} className="btn btn-primary btn-sm">
+                    {saving ? 'Saving…' : 'Save preferences'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
         </section>
       </div>
     </div>
