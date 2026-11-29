@@ -1,10 +1,14 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   type AdminStore,
+  type AnnouncementRecord,
   type AttachmentRecord,
   type AttachmentStore,
   type AuditLogRecord,
+  type ContentFilterRecord,
   type CreditLedgerRecord,
   type CreditStore,
   type CurrencyRecord,
@@ -15,12 +19,15 @@ import {
   type DmStore,
   type ForumRecord,
   type ForumStore,
+  type ModerationStore,
   type NotificationRecord,
   type NotificationStore,
   type PostRecord,
   type PublicUserProfile,
+  type ReportRecord,
   type SearchStore,
   type SiteSettingRecord,
+  type TagRecord,
   type ThemeStore,
   type ThreadRecord,
   type UserAppearancePreferences,
@@ -302,7 +309,12 @@ async function main() {
       return forums.get(id) ?? null;
     },
     async listThreads(opt) {
-      const items = [...threads.values()].filter((t) => t.forumId === opt.forumId && !t.deletedAt);
+      const items = [...threads.values()].filter(
+        (t) =>
+          t.forumId === opt.forumId &&
+          !t.deletedAt &&
+          (opt.includeHidden || t.status === 'published'),
+      );
       return { items, total: items.length, page: opt.page ?? 1, pageSize: opt.pageSize ?? 20 };
     },
     async findThreadById(id) {
@@ -314,7 +326,12 @@ async function main() {
     },
     async listPosts(opt) {
       const items = [...posts.values()]
-        .filter((p) => p.threadId === opt.threadId && p.status === 'published')
+        .filter(
+          (p) =>
+            p.threadId === opt.threadId &&
+            p.status !== 'deleted' &&
+            (opt.includeHidden || p.status === 'published'),
+        )
         .sort((a, b) => a.position - b.position);
       return { items, total: items.length, page: opt.page ?? 1, pageSize: opt.pageSize ?? 20 };
     },
@@ -363,6 +380,20 @@ async function main() {
       };
       threads.set(thread.id, thread);
       posts.set(post.id, post);
+      if (input.status === 'published') {
+        const f = forums.get(input.forumId);
+        if (f) {
+          forums.set(f.id, {
+            ...f,
+            threadsCount: f.threadsCount + 1,
+            postsCount: f.postsCount + 1,
+            todayPostsCount: f.todayPostsCount + 1,
+          });
+        }
+      }
+      if (input.tagIds && input.tagIds.length > 0) {
+        threadTags.set(thread.id, [...input.tagIds]);
+      }
       return { thread, post };
     },
     async createReplyPost(input) {
@@ -386,6 +417,26 @@ async function main() {
         deletedAt: null,
       };
       posts.set(post.id, post);
+      if (input.status === 'published') {
+        const th = threads.get(input.threadId);
+        if (th) {
+          threads.set(th.id, {
+            ...th,
+            repliesCount: th.repliesCount + 1,
+            lastPosterId: input.authorId,
+            lastPostAt: input.now,
+            updatedAt: input.now,
+          });
+        }
+        const f = forums.get(input.forumId);
+        if (f) {
+          forums.set(f.id, {
+            ...f,
+            postsCount: f.postsCount + 1,
+            todayPostsCount: f.todayPostsCount + 1,
+          });
+        }
+      }
       return post;
     },
     async editPost(input) {
@@ -429,10 +480,12 @@ async function main() {
       return updated;
     },
     async listEnabledContentFilters() {
-      return [];
+      return contentFilters.filter((f) => f.isEnabled);
     },
-    async listTagsForEntity() {
-      return [];
+    async listTagsForEntity(entityType, entityId) {
+      if (entityType !== 'thread') return [];
+      const ids = threadTags.get(entityId) ?? [];
+      return ids.map((id) => tagsMap.get(id)).filter((t): t is TagRecord => t !== undefined);
     },
     async toggleReaction(userId, entityType, entityId, reaction) {
       const key = `${userId}:${entityType}:${entityId}:${reaction}`;
@@ -594,6 +647,14 @@ async function main() {
     },
   };
 
+  let defaultThemeHash = '01000000';
+  try {
+    const entryBytes = readFileSync(path.resolve(repoRoot, 'themes/default-native/dist/index.js'));
+    defaultThemeHash = createHash('sha256').update(entryBytes).digest('hex').slice(0, 8);
+  } catch {
+    // fallback if dist not built yet
+  }
+
   const themeRegistry = new ThemeRegistry();
   themeRegistry.register({
     id: 'default-native',
@@ -601,7 +662,7 @@ async function main() {
     status: 'active',
     name: 'Moiradi Default',
     version: '0.1.0',
-    contentHash: '01000000',
+    contentHash: defaultThemeHash,
     author: 'Moiradi Core',
     supportsDesktop: true,
     supportsMobile: true,
@@ -1151,6 +1212,244 @@ async function main() {
   };
   const attachmentStorage = new MemoryStorageDriver();
 
+  const tagsMap = new Map<number, TagRecord>([
+    [1, { id: 1, slug: 'release', name: 'Release', forumId: null, color: '#2563eb' }],
+    [2, { id: 2, slug: 'guide', name: 'Guide', forumId: null, color: '#16a34a' }],
+    [3, { id: 3, slug: 'discussion', name: 'Discussion', forumId: null, color: '#9333ea' }],
+  ]);
+  let nextTagId = 4;
+  const threadTags = new Map<number, number[]>([[1, [1, 2]]]);
+
+  const announcementsList: AnnouncementRecord[] = [
+    {
+      id: 1,
+      authorId: aliceUser.id,
+      title: 'Welcome to Moiradi',
+      content: 'Explore topics by tag, report issues to moderators, and customize your profile.',
+      scopeForumIds: [],
+      displayOrder: 0,
+      startsAt: new Date(now.getTime() - 3600_000),
+      endsAt: null,
+      createdAt: now,
+    },
+  ];
+  let nextAnnouncementId = 2;
+
+  const reportsList: ReportRecord[] = [];
+  let nextReportId = 1;
+
+  const contentFilters: ContentFilterRecord[] = [
+    {
+      id: 1,
+      pattern: 'spam_link',
+      matchType: 'literal',
+      action: 'replace',
+      replacement: '[filtered]',
+      isEnabled: true,
+      createdAt: now,
+    },
+  ];
+  let nextFilterId = 2;
+
+  const moderationStore: ModerationStore = {
+    async createReport(input) {
+      const rec: ReportRecord = {
+        id: nextReportId++,
+        reporterId: input.reporterId,
+        targetType: input.targetType,
+        targetId: input.targetId,
+        reason: input.reason,
+        status: 'open',
+        resolvedBy: null,
+        resolutionNote: '',
+        createdAt: input.now,
+        resolvedAt: null,
+      };
+      reportsList.unshift(rec);
+      return rec;
+    },
+    async listReports(options) {
+      const filtered = options.status
+        ? reportsList.filter((r) => r.status === options.status)
+        : reportsList;
+      const start = (options.page - 1) * options.pageSize;
+      return {
+        items: filtered.slice(start, start + options.pageSize),
+        total: filtered.length,
+        page: options.page,
+        pageSize: options.pageSize,
+      };
+    },
+    async resolveReport(input) {
+      const idx = reportsList.findIndex((r) => r.id === input.reportId);
+      const cur = reportsList[idx];
+      if (!cur) return null;
+      const updated: ReportRecord = {
+        ...cur,
+        status: input.status,
+        resolvedBy: input.resolvedBy,
+        resolutionNote: input.resolutionNote,
+        resolvedAt: input.now,
+      };
+      reportsList[idx] = updated;
+      return updated;
+    },
+    async listThreadsByStatus(status, page, pageSize) {
+      const filtered = [...threads.values()].filter((t) => t.status === status);
+      const start = (page - 1) * pageSize;
+      return {
+        items: filtered.slice(start, start + pageSize),
+        total: filtered.length,
+        page,
+        pageSize,
+      };
+    },
+    async approveThread(threadId, currentNow) {
+      const t = threads.get(threadId);
+      if (!t || t.status !== 'pending_review') return null;
+      const updated: ThreadRecord = { ...t, status: 'published', updatedAt: currentNow };
+      threads.set(threadId, updated);
+      for (const [pid, p] of posts.entries()) {
+        if (p.threadId === threadId && p.status === 'pending_review') {
+          posts.set(pid, { ...p, status: 'published', updatedAt: currentNow });
+        }
+      }
+      const f = forums.get(t.forumId);
+      if (f) {
+        forums.set(f.id, {
+          ...f,
+          threadsCount: f.threadsCount + 1,
+          postsCount: f.postsCount + 1,
+          todayPostsCount: f.todayPostsCount + 1,
+        });
+      }
+      return updated;
+    },
+    async restoreDeletedThread(threadId, currentNow) {
+      const t = threads.get(threadId);
+      if (!t || t.status !== 'deleted') return null;
+      const updated: ThreadRecord = {
+        ...t,
+        status: 'published',
+        deletedAt: null,
+        updatedAt: currentNow,
+      };
+      threads.set(threadId, updated);
+      const f = forums.get(t.forumId);
+      if (f) {
+        forums.set(f.id, { ...f, threadsCount: f.threadsCount + 1 });
+      }
+      return updated;
+    },
+    async listActiveAnnouncements(currentNow, forumId) {
+      return announcementsList.filter((a) => {
+        if (a.startsAt.getTime() > currentNow.getTime()) return false;
+        if (a.endsAt && a.endsAt.getTime() <= currentNow.getTime()) return false;
+        if (a.scopeForumIds.length === 0) return true;
+        return forumId !== undefined ? a.scopeForumIds.includes(forumId) : true;
+      });
+    },
+    async listAllAnnouncements() {
+      return [...announcementsList];
+    },
+    async createAnnouncement(input) {
+      const rec: AnnouncementRecord = {
+        id: nextAnnouncementId++,
+        authorId: input.authorId,
+        title: input.title,
+        content: input.content,
+        scopeForumIds: [...input.scopeForumIds],
+        displayOrder: input.displayOrder,
+        startsAt: input.startsAt,
+        endsAt: input.endsAt,
+        createdAt: input.now,
+      };
+      announcementsList.unshift(rec);
+      return rec;
+    },
+    async deleteAnnouncement(id) {
+      const idx = announcementsList.findIndex((a) => a.id === id);
+      if (idx === -1) return false;
+      announcementsList.splice(idx, 1);
+      return true;
+    },
+    async listTags(forumId) {
+      return [...tagsMap.values()].filter(
+        (t) => forumId === undefined || t.forumId === null || t.forumId === forumId,
+      );
+    },
+    async createTag(input) {
+      const rec: TagRecord = {
+        id: nextTagId++,
+        slug: input.slug,
+        name: input.name,
+        forumId: input.forumId,
+        color: input.color,
+      };
+      tagsMap.set(rec.id, rec);
+      return rec;
+    },
+    async listThreadsByTagSlug(slug, page, pageSize) {
+      const tag = [...tagsMap.values()].find((t) => t.slug === slug) ?? null;
+      if (!tag) {
+        return { tag: null, threads: { items: [], total: 0, page, pageSize } };
+      }
+      const matching = [...threads.values()].filter(
+        (th) =>
+          th.status === 'published' &&
+          th.deletedAt === null &&
+          (threadTags.get(th.id) ?? []).includes(tag.id),
+      );
+      const start = (page - 1) * pageSize;
+      return {
+        tag,
+        threads: {
+          items: matching.slice(start, start + pageSize),
+          total: matching.length,
+          page,
+          pageSize,
+        },
+      };
+    },
+    async listContentFilters() {
+      return [...contentFilters];
+    },
+    async createContentFilter(input) {
+      const rec: ContentFilterRecord = {
+        id: nextFilterId++,
+        pattern: input.pattern,
+        matchType: input.matchType,
+        action: input.action,
+        replacement: input.replacement,
+        isEnabled: input.isEnabled,
+        createdAt: input.now,
+      };
+      contentFilters.unshift(rec);
+      return rec;
+    },
+    async updateContentFilter(id, patch) {
+      const idx = contentFilters.findIndex((f) => f.id === id);
+      const cur = contentFilters[idx];
+      if (!cur) return null;
+      const next: ContentFilterRecord = {
+        ...cur,
+        pattern: patch.pattern ?? cur.pattern,
+        matchType: patch.matchType ?? cur.matchType,
+        action: patch.action ?? cur.action,
+        replacement: patch.replacement ?? cur.replacement,
+        isEnabled: patch.isEnabled ?? cur.isEnabled,
+      };
+      contentFilters[idx] = next;
+      return next;
+    },
+    async deleteContentFilter(id) {
+      const idx = contentFilters.findIndex((f) => f.id === id);
+      if (idx === -1) return false;
+      contentFilters.splice(idx, 1);
+      return true;
+    },
+  };
+
   const { app } = await createServer({
     autoConnectDb: false,
     renderMode: 'all-native',
@@ -1166,6 +1465,7 @@ async function main() {
     adminStore,
     themeStore,
     userProfileStore,
+    moderationStore,
     themeRegistry,
     staticAssets: {
       themesRootDir: path.resolve(repoRoot, 'themes'),

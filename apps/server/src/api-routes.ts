@@ -1,4 +1,4 @@
-import type { PublicUserProfile, ThemeStore, UserProfileStore } from '@moiradi/db';
+import type { ModerationStore, PublicUserProfile, ThemeStore, UserProfileStore } from '@moiradi/db';
 import type { MoiradiKernel, ThemeRegistry } from '@moiradi/kernel';
 import { ADMIN_SERVICE_TOKEN, AdminError, type AdminService } from '@moiradi/plugin-admin';
 import {
@@ -228,6 +228,76 @@ const updateNotificationPrefsBodySchema = z.object({
   onSystem: z.boolean().optional(),
 });
 
+const optionalForumQuerySchema = z.object({
+  forumId: positiveInt.optional(),
+});
+
+const tagSlugParamsSchema = z.object({
+  slug: z.string().min(1).max(64),
+});
+
+const createReportBodySchema = z.object({
+  targetType: z.enum(['thread', 'post', 'user']),
+  targetId: z.number().int().positive(),
+  reason: z.string().trim().min(3).max(1000),
+});
+
+const listReportsQuerySchema = paginationQuerySchema.extend({
+  status: z.enum(['open', 'resolved', 'dismissed']).optional(),
+});
+
+const reportIdParamsSchema = z.object({
+  reportId: positiveInt,
+});
+
+const resolveReportBodySchema = z.object({
+  status: z.enum(['resolved', 'dismissed']),
+  resolutionNote: z.string().max(255).default(''),
+});
+
+const modQueueQuerySchema = paginationQuerySchema.extend({
+  tab: z.enum(['pending', 'recycle']).default('pending'),
+});
+
+const createAnnouncementBodySchema = z.object({
+  title: z.string().trim().min(1).max(255),
+  content: z.string().trim().min(1).max(5000),
+  scopeForumIds: z.array(z.number().int().positive()).default([]),
+  displayOrder: z.number().int().default(0),
+});
+
+const numericIdParamsSchema = z.object({
+  id: positiveInt,
+});
+
+const createTagBodySchema = z.object({
+  slug: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .regex(/^[a-z0-9-]+$/i),
+  name: z.string().trim().min(1).max(64),
+  forumId: z.number().int().positive().nullable().default(null),
+  color: z.string().max(32).default(''),
+});
+
+const createFilterBodySchema = z.object({
+  pattern: z.string().trim().min(1).max(255),
+  matchType: z.enum(['literal', 'regex']).default('literal'),
+  action: z.enum(['replace', 'moderate', 'block']).default('replace'),
+  replacement: z.string().max(255).default('***'),
+  isEnabled: z.boolean().default(true),
+});
+
+const updateFilterBodySchema = z.object({
+  pattern: z.string().trim().min(1).max(255).optional(),
+  matchType: z.enum(['literal', 'regex']).optional(),
+  action: z.enum(['replace', 'moderate', 'block']).optional(),
+  replacement: z.string().max(255).optional(),
+  isEnabled: z.boolean().optional(),
+});
+
 function toAuthorSummary(profile: PublicUserProfile | undefined) {
   if (!profile) return null;
   return {
@@ -333,6 +403,7 @@ export function registerCoreApiRoutes(
     readonly themeRegistry?: ThemeRegistry;
     readonly themeStore?: ThemeStore;
     readonly userProfileStore?: UserProfileStore;
+    readonly moderationStore?: ModerationStore;
   },
 ): void {
   const api = app.withTypeProvider<ZodTypeProvider>();
@@ -478,13 +549,15 @@ export function registerCoreApiRoutes(
           const { thread, tags } = await forumService.getThread(request.params.threadId, {
             incrementViews: shouldIncrementViews,
           });
+          const viewerId = request.auth?.userId ?? null;
+          const viewerMod = isModerator(request);
+          const canViewPending = viewerMod || (viewerId !== null && thread.authorId === viewerId);
           const postsPage = await forumService.listPosts({
             threadId: request.params.threadId,
+            ...(canViewPending ? { includeHidden: true } : {}),
             ...(request.query.page !== undefined ? { page: request.query.page } : {}),
             ...(request.query.pageSize !== undefined ? { pageSize: request.query.pageSize } : {}),
           });
-          const viewerId = request.auth?.userId ?? null;
-          const viewerMod = isModerator(request);
 
           const renderedPosts = await Promise.all(
             postsPage.items.map(async (post) => {
@@ -1472,6 +1545,338 @@ export function registerCoreApiRoutes(
           return reply
             .code(404)
             .send({ error: 'SESSION_NOT_FOUND', message: 'Session not found.' });
+        }
+        return { ok: true };
+      },
+    );
+  }
+
+  // ---------- Moderation Queue, Reports, Tags, Announcements & Content Filters ----------
+  if (extra?.moderationStore) {
+    const modStore = extra.moderationStore;
+
+    api.get(
+      '/api/v1/announcements',
+      { schema: { querystring: optionalForumQuerySchema } },
+      async (request) => {
+        const items = await modStore.listActiveAnnouncements(new Date(), request.query.forumId);
+        return { items };
+      },
+    );
+
+    api.get(
+      '/api/v1/tags',
+      { schema: { querystring: optionalForumQuerySchema } },
+      async (request) => {
+        const items = await modStore.listTags(request.query.forumId);
+        return { items };
+      },
+    );
+
+    api.get(
+      '/api/v1/tags/:slug/threads',
+      { schema: { params: tagSlugParamsSchema, querystring: paginationQuerySchema } },
+      async (request, reply) => {
+        const page = request.query.page ?? 1;
+        const pageSize = request.query.pageSize ?? 20;
+        const res = await modStore.listThreadsByTagSlug(request.params.slug, page, pageSize);
+        if (!res.tag) {
+          return reply.code(404).send({ error: 'TAG_NOT_FOUND', message: 'Tag not found.' });
+        }
+        if (!extra.userProfileStore || res.threads.items.length === 0) {
+          return res;
+        }
+        const authorIds = res.threads.items
+          .map((t) => t.authorId)
+          .filter((id): id is number => id !== null);
+        const profiles = await extra.userProfileStore.findPublicProfilesByIds(authorIds);
+        return {
+          tag: res.tag,
+          threads: {
+            ...res.threads,
+            items: res.threads.items.map((t) => ({
+              ...t,
+              author: t.authorId !== null ? toAuthorSummary(profiles.get(t.authorId)) : null,
+            })),
+          },
+        };
+      },
+    );
+
+    api.post(
+      '/api/v1/reports',
+      { schema: { body: createReportBodySchema } },
+      async (request, reply) => {
+        const userId = requireUserId(request, reply);
+        if (userId === null) return;
+        const report = await modStore.createReport({
+          reporterId: userId,
+          targetType: request.body.targetType,
+          targetId: request.body.targetId,
+          reason: request.body.reason,
+          now: new Date(),
+        });
+        return reply.code(201).send({ report });
+      },
+    );
+
+    const requireMod = (request: FastifyRequest, reply: FastifyReply): number | null => {
+      const userId = requireUserId(request, reply);
+      if (userId === null) return null;
+      if (!isModerator(request)) {
+        reply.code(403).send({ error: 'FORBIDDEN', message: 'Moderator privileges required.' });
+        return null;
+      }
+      return userId;
+    };
+
+    api.get(
+      '/api/v1/mod/reports',
+      { schema: { querystring: listReportsQuerySchema } },
+      async (request, reply) => {
+        if (requireMod(request, reply) === null) return;
+        const res = await modStore.listReports({
+          ...(request.query.status !== undefined ? { status: request.query.status } : {}),
+          page: request.query.page ?? 1,
+          pageSize: request.query.pageSize ?? 20,
+        });
+        const reporterIds = res.items.map((r) => r.reporterId);
+        const profiles = extra.userProfileStore
+          ? await extra.userProfileStore.findPublicProfilesByIds(reporterIds)
+          : new Map<number, PublicUserProfile>();
+
+        const enriched = await Promise.all(
+          res.items.map(async (r) => {
+            const reporter = profiles.get(r.reporterId);
+            const reporterName = reporter?.displayName ?? reporter?.username ?? null;
+            let threadId: number | null = null;
+            let targetTitle: string | null = null;
+            let targetExcerpt: string | null = null;
+
+            if (forumService && r.targetType === 'post') {
+              const post = await forumService.getPostById(r.targetId);
+              if (post) {
+                threadId = post.threadId;
+                targetExcerpt = post.contentRaw.trim().slice(0, 180) || null;
+                try {
+                  const { thread } = await forumService.getThread(post.threadId);
+                  targetTitle = thread.subject;
+                } catch {
+                  targetTitle = post.subject || null;
+                }
+              }
+            } else if (forumService && r.targetType === 'thread') {
+              threadId = r.targetId;
+              try {
+                const { thread } = await forumService.getThread(r.targetId);
+                targetTitle = thread.subject;
+              } catch {
+                targetTitle = null;
+              }
+            }
+
+            return {
+              ...r,
+              reporterName,
+              threadId,
+              targetTitle,
+              targetExcerpt,
+            };
+          }),
+        );
+        return { ...res, items: enriched };
+      },
+    );
+
+    api.patch(
+      '/api/v1/mod/reports/:reportId',
+      { schema: { params: reportIdParamsSchema, body: resolveReportBodySchema } },
+      async (request, reply) => {
+        const modUserId = requireMod(request, reply);
+        if (modUserId === null) return;
+        const report = await modStore.resolveReport({
+          reportId: request.params.reportId,
+          status: request.body.status,
+          resolvedBy: modUserId,
+          resolutionNote: request.body.resolutionNote,
+          now: new Date(),
+        });
+        if (!report) {
+          return reply.code(404).send({ error: 'REPORT_NOT_FOUND', message: 'Report not found.' });
+        }
+        return { report };
+      },
+    );
+
+    api.get(
+      '/api/v1/mod/queue',
+      { schema: { querystring: modQueueQuerySchema } },
+      async (request, reply) => {
+        if (requireMod(request, reply) === null) return;
+        const status = request.query.tab === 'recycle' ? 'deleted' : 'pending_review';
+        const res = await modStore.listThreadsByStatus(
+          status,
+          request.query.page ?? 1,
+          request.query.pageSize ?? 20,
+        );
+        if (!extra.userProfileStore || res.items.length === 0) {
+          return res;
+        }
+        const authorIds = res.items
+          .map((t) => t.authorId)
+          .filter((id): id is number => id !== null);
+        const profiles = await extra.userProfileStore.findPublicProfilesByIds(authorIds);
+        return {
+          ...res,
+          items: res.items.map((t) => ({
+            ...t,
+            author: t.authorId !== null ? toAuthorSummary(profiles.get(t.authorId)) : null,
+          })),
+        };
+      },
+    );
+
+    api.post(
+      '/api/v1/mod/threads/:threadId/approve',
+      { schema: { params: threadIdParamsSchema } },
+      async (request, reply) => {
+        if (requireMod(request, reply) === null) return;
+        const thread = await modStore.approveThread(request.params.threadId, new Date());
+        if (!thread) {
+          return reply
+            .code(404)
+            .send({ error: 'THREAD_NOT_FOUND', message: 'Pending thread not found.' });
+        }
+        return { thread };
+      },
+    );
+
+    api.post(
+      '/api/v1/mod/threads/:threadId/restore',
+      { schema: { params: threadIdParamsSchema } },
+      async (request, reply) => {
+        if (requireMod(request, reply) === null) return;
+        const thread = await modStore.restoreDeletedThread(request.params.threadId, new Date());
+        if (!thread) {
+          return reply
+            .code(404)
+            .send({ error: 'THREAD_NOT_FOUND', message: 'Deleted thread not found.' });
+        }
+        return { thread };
+      },
+    );
+
+    api.get('/api/v1/mod/announcements', async (request, reply) => {
+      if (requireMod(request, reply) === null) return;
+      return { items: await modStore.listAllAnnouncements() };
+    });
+
+    api.post(
+      '/api/v1/mod/announcements',
+      { schema: { body: createAnnouncementBodySchema } },
+      async (request, reply) => {
+        const modUserId = requireMod(request, reply);
+        if (modUserId === null) return;
+        const now = new Date();
+        const announcement = await modStore.createAnnouncement({
+          authorId: modUserId,
+          title: request.body.title,
+          content: request.body.content,
+          scopeForumIds: request.body.scopeForumIds,
+          displayOrder: request.body.displayOrder,
+          startsAt: now,
+          endsAt: null,
+          now,
+        });
+        return reply.code(201).send({ announcement });
+      },
+    );
+
+    api.delete(
+      '/api/v1/mod/announcements/:id',
+      { schema: { params: numericIdParamsSchema } },
+      async (request, reply) => {
+        if (requireMod(request, reply) === null) return;
+        const ok = await modStore.deleteAnnouncement(request.params.id);
+        if (!ok) {
+          return reply
+            .code(404)
+            .send({ error: 'ANNOUNCEMENT_NOT_FOUND', message: 'Announcement not found.' });
+        }
+        return { ok: true };
+      },
+    );
+
+    api.post(
+      '/api/v1/mod/tags',
+      { schema: { body: createTagBodySchema } },
+      async (request, reply) => {
+        if (requireMod(request, reply) === null) return;
+        const tag = await modStore.createTag({
+          slug: request.body.slug.toLowerCase(),
+          name: request.body.name,
+          forumId: request.body.forumId,
+          color: request.body.color,
+          now: new Date(),
+        });
+        return reply.code(201).send({ tag });
+      },
+    );
+
+    api.get('/api/v1/mod/filters', async (request, reply) => {
+      if (requireMod(request, reply) === null) return;
+      return { items: await modStore.listContentFilters() };
+    });
+
+    api.post(
+      '/api/v1/mod/filters',
+      { schema: { body: createFilterBodySchema } },
+      async (request, reply) => {
+        if (requireMod(request, reply) === null) return;
+        const filter = await modStore.createContentFilter({
+          pattern: request.body.pattern,
+          matchType: request.body.matchType,
+          action: request.body.action,
+          replacement: request.body.replacement,
+          isEnabled: request.body.isEnabled,
+          now: new Date(),
+        });
+        return reply.code(201).send({ filter });
+      },
+    );
+
+    api.patch(
+      '/api/v1/mod/filters/:id',
+      { schema: { params: numericIdParamsSchema, body: updateFilterBodySchema } },
+      async (request, reply) => {
+        if (requireMod(request, reply) === null) return;
+        const body = request.body;
+        const filter = await modStore.updateContentFilter(request.params.id, {
+          ...(body.pattern !== undefined ? { pattern: body.pattern } : {}),
+          ...(body.matchType !== undefined ? { matchType: body.matchType } : {}),
+          ...(body.action !== undefined ? { action: body.action } : {}),
+          ...(body.replacement !== undefined ? { replacement: body.replacement } : {}),
+          ...(body.isEnabled !== undefined ? { isEnabled: body.isEnabled } : {}),
+        });
+        if (!filter) {
+          return reply
+            .code(404)
+            .send({ error: 'FILTER_NOT_FOUND', message: 'Content filter not found.' });
+        }
+        return { filter };
+      },
+    );
+
+    api.delete(
+      '/api/v1/mod/filters/:id',
+      { schema: { params: numericIdParamsSchema } },
+      async (request, reply) => {
+        if (requireMod(request, reply) === null) return;
+        const ok = await modStore.deleteContentFilter(request.params.id);
+        if (!ok) {
+          return reply
+            .code(404)
+            .send({ error: 'FILTER_NOT_FOUND', message: 'Content filter not found.' });
         }
         return { ok: true };
       },

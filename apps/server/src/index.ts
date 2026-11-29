@@ -8,6 +8,7 @@ import {
   type DbHandle,
   type DmStore,
   type ForumStore,
+  type ModerationStore,
   type NotificationStore,
   type SearchStore,
   type ThemeStore,
@@ -19,6 +20,7 @@ import {
   createDb,
   createDmStore,
   createForumStore,
+  createModerationStore,
   createNotificationStore,
   createSearchStore,
   createThemeStore,
@@ -79,6 +81,7 @@ export interface CreateServerOptions {
   readonly adminStore?: AdminStore;
   readonly themeStore?: ThemeStore;
   readonly userProfileStore?: UserProfileStore;
+  readonly moderationStore?: ModerationStore;
   readonly themeRegistry?: ThemeRegistry;
   readonly userLookup?: UserLookupPort;
   readonly sessionSecret?: string;
@@ -132,6 +135,8 @@ export async function createServer(options: CreateServerOptions = {}) {
   const themeStore = options.themeStore ?? (dbHandle ? createThemeStore(dbHandle) : undefined);
   const userProfileStore =
     options.userProfileStore ?? (dbHandle ? createUserProfileStore(dbHandle) : undefined);
+  const moderationStore =
+    options.moderationStore ?? (dbHandle ? createModerationStore(dbHandle) : undefined);
 
   const themeRegistry = options.themeRegistry ?? new ThemeRegistry();
   if (!themeRegistry.get('default-native')) {
@@ -252,6 +257,7 @@ export async function createServer(options: CreateServerOptions = {}) {
     themeRegistry,
     ...(themeStore !== undefined ? { themeStore } : {}),
     ...(userProfileStore !== undefined ? { userProfileStore } : {}),
+    ...(moderationStore !== undefined ? { moderationStore } : {}),
   });
   if (options.staticAssets) {
     registerStaticAssetRoutes(app, options.staticAssets);

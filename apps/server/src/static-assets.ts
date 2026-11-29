@@ -87,10 +87,7 @@ async function serveFile(
     reply
       .header('Content-Type', contentType)
       .header('X-Content-Type-Options', 'nosniff')
-      .header(
-        'Cache-Control',
-        immutable ? 'public, max-age=31536000, immutable' : 'public, max-age=300',
-      );
+      .header('Cache-Control', immutable ? 'public, max-age=31536000, immutable' : 'no-cache');
     return reply.code(200).send(data);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
@@ -123,7 +120,9 @@ export function registerStaticAssetRoutes(
   if (options.webDistDir) {
     const webDir = options.webDistDir;
     app.get<{ Params: { '*': string } }>('/assets/web/*', async (request, reply) => {
-      return serveFile(reply, webDir, request.params['*'], true);
+      const rel = request.params['*'];
+      const isHashedChunk = rel.startsWith('chunks/');
+      return serveFile(reply, webDir, rel, isHashedChunk);
     });
   }
 
