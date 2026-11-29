@@ -226,6 +226,10 @@ export class ForumService {
     return this.store.listPosts(options);
   }
 
+  async getPostById(postId: number): Promise<PostRecord | null> {
+    return this.store.findPostById(postId);
+  }
+
   async renderPostForViewer(post: PostRecord, viewer: ForumViewer): Promise<RenderedPost> {
     const isAuthor = viewer.userId !== null && post.authorId === viewer.userId;
     const isMod = Boolean(viewer.isModerator);
