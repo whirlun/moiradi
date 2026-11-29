@@ -9,6 +9,28 @@ const changePasswordBodySchema = z.object({
   newPassword: z.string().min(8).max(256),
 });
 
+const registerBodySchema = z.object({
+  username: z.string().trim().min(3).max(32),
+  email: z.string().trim().email().max(255),
+  password: z.string().min(8).max(256),
+  displayName: z.string().trim().max(64).optional(),
+  captchaToken: z.string().max(2048).optional(),
+});
+
+const verifyEmailBodySchema = z.object({
+  token: z.string().min(1).max(256),
+});
+
+const requestPasswordResetBodySchema = z.object({
+  identifier: z.string().trim().min(1).max(255),
+  captchaToken: z.string().max(2048).optional(),
+});
+
+const confirmPasswordResetBodySchema = z.object({
+  token: z.string().min(1).max(256),
+  newPassword: z.string().min(8).max(256),
+});
+
 export const SESSION_COOKIE_NAME = 'mr_session';
 
 declare module 'fastify' {
@@ -142,6 +164,106 @@ export function registerAuthMiddlewareAndRoutes(
             ? 'New password must be at least 8 characters.'
             : 'Current password is incorrect.';
         return reply.code(status).send({ error: result.code, message });
+      }
+      return { ok: true };
+    },
+  );
+
+  typedApp.post(
+    '/api/v1/auth/register',
+    { schema: { body: registerBodySchema } },
+    async (request, reply) => {
+      const result = await authService.registerWithPassword({
+        username: request.body.username,
+        email: request.body.email,
+        password: request.body.password,
+        ...(request.body.displayName !== undefined
+          ? { displayName: request.body.displayName }
+          : {}),
+        ...(request.body.captchaToken !== undefined
+          ? { captchaToken: request.body.captchaToken }
+          : {}),
+        ip: request.ip,
+        userAgent: request.headers['user-agent'] ?? '',
+      });
+
+      if (!result.ok) {
+        const status =
+          result.code === 'USERNAME_TAKEN' || result.code === 'EMAIL_TAKEN'
+            ? 409
+            : result.code === 'REGISTRATION_UNAVAILABLE'
+              ? 503
+              : 400;
+        return reply.code(status).send({ error: result.code, message: result.message });
+      }
+
+      if (result.rawToken) {
+        reply.header(
+          'Set-Cookie',
+          serializeSessionCookie(result.rawToken, {
+            maxAgeSec: 60 * 60 * 24 * 30,
+            secure: options.isProduction,
+          }),
+        );
+      }
+
+      return reply.code(201).send({
+        ok: true,
+        user: result.user,
+        requiresEmailVerification: result.requiresEmailVerification,
+        ...(!options.isProduction && result.verificationToken
+          ? { devVerificationToken: result.verificationToken }
+          : {}),
+      });
+    },
+  );
+
+  typedApp.post(
+    '/api/v1/auth/verify-email',
+    { schema: { body: verifyEmailBodySchema } },
+    async (request, reply) => {
+      const result = await authService.verifyEmailToken(request.body.token);
+      if (!result.ok) {
+        return reply.code(400).send({
+          error: result.code,
+          message: 'Verification link is invalid or has expired.',
+        });
+      }
+      return { ok: true };
+    },
+  );
+
+  typedApp.post(
+    '/api/v1/auth/password-reset/request',
+    { schema: { body: requestPasswordResetBodySchema } },
+    async (request, reply) => {
+      const result = await authService.requestPasswordReset({
+        identifier: request.body.identifier,
+        ip: request.ip,
+        ...(request.body.captchaToken !== undefined
+          ? { captchaToken: request.body.captchaToken }
+          : {}),
+      });
+      if (!result.ok) {
+        return reply.code(400).send({ error: result.code, message: result.message });
+      }
+      return {
+        ok: true,
+        ...(!options.isProduction && result.resetToken ? { devResetToken: result.resetToken } : {}),
+      };
+    },
+  );
+
+  typedApp.post(
+    '/api/v1/auth/password-reset/confirm',
+    { schema: { body: confirmPasswordResetBodySchema } },
+    async (request, reply) => {
+      const result = await authService.confirmPasswordReset({
+        token: request.body.token,
+        newPassword: request.body.newPassword,
+      });
+      if (!result.ok) {
+        return reply.code(400).send({ error: result.code, message: result.message });
       }
       return { ok: true };
     },

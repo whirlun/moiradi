@@ -33,6 +33,7 @@ import {
   type AuthStore,
   type AuthUserSummary,
   ThemeRegistry,
+  type VerificationTokenRecord,
   hashPassword,
 } from '@moiradi/kernel';
 import { MemoryStorageDriver } from '@moiradi/plugin-attachments';
@@ -54,25 +55,51 @@ async function main() {
     primaryRoleId: 1,
     roleSlugs: ['admin', 'member'],
   };
-  let aliceCred = {
-    passwordHash,
-    legacyUcHash: null as string | null,
-    legacyUcSalt: null as string | null,
-  };
+  const registeredUsers = new Map<
+    number,
+    {
+      user: AuthUserSummary;
+      credential: {
+        passwordHash: string | null;
+        legacyUcHash: string | null;
+        legacyUcSalt: string | null;
+      };
+    }
+  >([
+    [
+      aliceUser.id,
+      {
+        user: aliceUser,
+        credential: {
+          passwordHash,
+          legacyUcHash: null,
+          legacyUcSalt: null,
+        },
+      },
+    ],
+  ]);
+  let nextUserId = 100;
+  const verificationTokens: VerificationTokenRecord[] = [];
+  let nextVerifTokenId = 1;
 
   const sessions = new Map<string, AuthSessionRecord>();
   const authStore: AuthStore = {
     async findUserForLogin(identifier) {
-      if (identifier === aliceUser.username || identifier === aliceUser.email) {
-        return { user: aliceUser, credential: aliceCred };
+      for (const entry of registeredUsers.values()) {
+        if (entry.user.username === identifier || entry.user.email === identifier) {
+          return { user: entry.user, credential: entry.credential };
+        }
       }
       return null;
     },
     async findUserById(id) {
-      return id === aliceUser.id ? aliceUser : null;
+      return registeredUsers.get(id)?.user ?? null;
     },
-    async upgradeCredential(_uid, nextHash) {
-      aliceCred = { passwordHash: nextHash, legacyUcHash: null, legacyUcSalt: null };
+    async upgradeCredential(uid, nextHash) {
+      const entry = registeredUsers.get(uid);
+      if (entry) {
+        entry.credential = { passwordHash: nextHash, legacyUcHash: null, legacyUcSalt: null };
+      }
     },
     async createSession(session) {
       sessions.set(session.tokenHash, session);
@@ -84,7 +111,67 @@ async function main() {
       const s = sessions.get(tokenHash);
       if (s) sessions.set(tokenHash, { ...s, revokedAt });
     },
-    async revokeAllSessionsForUser() {},
+    async revokeAllSessionsForUser(uid, revokedAt) {
+      for (const [k, s] of sessions.entries()) {
+        if (s.userId === uid && s.revokedAt === null) {
+          sessions.set(k, { ...s, revokedAt });
+        }
+      }
+    },
+    async createUser(input) {
+      const user: AuthUserSummary = {
+        id: nextUserId++,
+        username: input.username,
+        displayName: input.displayName,
+        email: input.email,
+        status: input.status,
+        primaryRoleId: 2,
+        roleSlugs: ['member'],
+      };
+      registeredUsers.set(user.id, {
+        user,
+        credential: {
+          passwordHash: input.passwordHash,
+          legacyUcHash: null,
+          legacyUcSalt: null,
+        },
+      });
+      return user;
+    },
+    async createVerificationToken(input) {
+      const rec: VerificationTokenRecord = {
+        id: nextVerifTokenId++,
+        userId: input.userId,
+        type: input.type,
+        identifier: input.identifier,
+        tokenHash: input.tokenHash,
+        expiresAt: input.expiresAt,
+        consumedAt: null,
+        createdAt: input.createdAt,
+      };
+      verificationTokens.push(rec);
+      return rec;
+    },
+    async consumeVerificationToken(type, tokenHash, currentNow) {
+      const idx = verificationTokens.findIndex(
+        (t) =>
+          t.type === type &&
+          t.tokenHash === tokenHash &&
+          t.consumedAt === null &&
+          t.expiresAt.getTime() > currentNow.getTime(),
+      );
+      const found = verificationTokens[idx];
+      if (!found) return null;
+      const updated: VerificationTokenRecord = { ...found, consumedAt: currentNow };
+      verificationTokens[idx] = updated;
+      return updated;
+    },
+    async markEmailVerified(uid) {
+      const entry = registeredUsers.get(uid);
+      if (entry && entry.user.status === 'pending') {
+        entry.user = { ...entry.user, status: 'active' };
+      }
+    },
   };
 
   const forums = new Map<number, ForumRecord>([
@@ -537,48 +624,87 @@ async function main() {
   });
 
   const relations = new Set<string>();
-  let aliceProfile: PublicUserProfile = {
-    id: aliceUser.id,
-    username: aliceUser.username,
-    displayName: aliceUser.displayName,
-    avatarUrl: null,
-    bio: 'Moiradi core maintainer and community admin.',
-    location: null,
-    website: null,
-    signatureRaw: 'Building Moiradi with TypeScript & React 19',
-    roleSlugs: aliceUser.roleSlugs,
-    threadsCount: 1,
-    postsCount: 1,
-    followersCount: 0,
-    followingCount: 0,
-    createdAt: now,
-  };
-  let aliceNotifPrefs: UserNotificationPrefs = { ...DEFAULT_NOTIFICATION_PREFS };
+  const profilesById = new Map<number, PublicUserProfile>([
+    [
+      aliceUser.id,
+      {
+        id: aliceUser.id,
+        username: aliceUser.username,
+        displayName: aliceUser.displayName,
+        avatarUrl: null,
+        bio: 'Moiradi core maintainer and community admin.',
+        location: null,
+        website: null,
+        signatureRaw: 'Building Moiradi with TypeScript & React 19',
+        roleSlugs: aliceUser.roleSlugs,
+        threadsCount: 1,
+        postsCount: 1,
+        followersCount: 0,
+        followingCount: 0,
+        createdAt: now,
+      },
+    ],
+  ]);
+  const notifPrefsByUser = new Map<number, UserNotificationPrefs>();
+
+  function getOrBuildProfile(userId: number): PublicUserProfile | null {
+    const existing = profilesById.get(userId);
+    const authEntry = registeredUsers.get(userId);
+    let base: PublicUserProfile;
+    if (existing) {
+      base = existing;
+    } else if (authEntry) {
+      base = {
+        id: authEntry.user.id,
+        username: authEntry.user.username,
+        displayName: authEntry.user.displayName || authEntry.user.username,
+        avatarUrl: null,
+        bio: null,
+        location: null,
+        website: null,
+        signatureRaw: null,
+        roleSlugs: authEntry.user.roleSlugs,
+        threadsCount: 0,
+        postsCount: 0,
+        followersCount: 0,
+        followingCount: 0,
+        createdAt: now,
+      };
+    } else {
+      return null;
+    }
+    return {
+      ...base,
+      threadsCount: [...threads.values()].filter((t) => t.authorId === userId && !t.deletedAt)
+        .length,
+      postsCount: [...posts.values()].filter((p) => p.authorId === userId && !p.deletedAt).length,
+    };
+  }
 
   const userProfileStore: UserProfileStore = {
     async findPublicProfilesByIds(userIds) {
       const map = new Map<number, PublicUserProfile>();
-      if (userIds.includes(aliceProfile.id)) {
-        map.set(aliceProfile.id, {
-          ...aliceProfile,
-          threadsCount: [...threads.values()].filter((t) => t.authorId === aliceProfile.id).length,
-          postsCount: [...posts.values()].filter((p) => p.authorId === aliceProfile.id).length,
-        });
+      for (const id of userIds) {
+        const profile = getOrBuildProfile(id);
+        if (profile) {
+          map.set(id, profile);
+        }
       }
       return map;
     },
     async findPublicProfileByUsername(username) {
-      if (username !== aliceProfile.username) return null;
-      return {
-        ...aliceProfile,
-        threadsCount: [...threads.values()].filter((t) => t.authorId === aliceProfile.id).length,
-        postsCount: [...posts.values()].filter((p) => p.authorId === aliceProfile.id).length,
-      };
+      for (const entry of registeredUsers.values()) {
+        if (entry.user.username === username) {
+          return getOrBuildProfile(entry.user.id);
+        }
+      }
+      return null;
     },
     async updateUserProfile(userId, input) {
-      if (userId !== aliceProfile.id) return null;
-      aliceProfile = {
-        ...aliceProfile,
+      const current = getOrBuildProfile(userId);
+      if (!current) return null;
+      const updated: PublicUserProfile = {
+        ...current,
         ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
         ...(input.avatarUrl !== undefined ? { avatarUrl: input.avatarUrl } : {}),
         ...(input.bio !== undefined ? { bio: input.bio } : {}),
@@ -586,20 +712,27 @@ async function main() {
         ...(input.website !== undefined ? { website: input.website } : {}),
         ...(input.signatureRaw !== undefined ? { signatureRaw: input.signatureRaw } : {}),
       };
-      return aliceProfile;
+      profilesById.set(userId, updated);
+      const authEntry = registeredUsers.get(userId);
+      if (authEntry && input.displayName !== undefined) {
+        authEntry.user = { ...authEntry.user, displayName: input.displayName };
+      }
+      return updated;
     },
-    async getNotificationPrefs() {
-      return aliceNotifPrefs;
+    async getNotificationPrefs(userId) {
+      return notifPrefsByUser.get(userId) ?? { ...DEFAULT_NOTIFICATION_PREFS };
     },
-    async updateNotificationPrefs(_userId, patch) {
-      aliceNotifPrefs = {
-        onReply: patch.onReply ?? aliceNotifPrefs.onReply,
-        onMention: patch.onMention ?? aliceNotifPrefs.onMention,
-        onDm: patch.onDm ?? aliceNotifPrefs.onDm,
-        onFollow: patch.onFollow ?? aliceNotifPrefs.onFollow,
-        onSystem: patch.onSystem ?? aliceNotifPrefs.onSystem,
+    async updateNotificationPrefs(userId, patch) {
+      const cur = notifPrefsByUser.get(userId) ?? { ...DEFAULT_NOTIFICATION_PREFS };
+      const next: UserNotificationPrefs = {
+        onReply: patch.onReply ?? cur.onReply,
+        onMention: patch.onMention ?? cur.onMention,
+        onDm: patch.onDm ?? cur.onDm,
+        onFollow: patch.onFollow ?? cur.onFollow,
+        onSystem: patch.onSystem ?? cur.onSystem,
       };
-      return aliceNotifPrefs;
+      notifPrefsByUser.set(userId, next);
+      return next;
     },
     async listActiveSessions(userId, currentNow) {
       return [...sessions.values()]

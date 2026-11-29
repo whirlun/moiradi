@@ -240,6 +240,7 @@ export async function createServer(options: CreateServerOptions = {}) {
     const authService = new AuthService({
       store: authStore,
       sessionSecret,
+      applyHook: (name, initialValue, context) => kernel.applyHook(name, initialValue, context),
     });
     registerAuthMiddlewareAndRoutes(app, authService, {
       isProduction: env.NODE_ENV === 'production',
