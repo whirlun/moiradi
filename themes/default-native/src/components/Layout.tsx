@@ -95,6 +95,15 @@ export function DefaultLayout({
               >
                 Feed
               </a>
+              <a
+                href="/tags"
+                onClick={handleLink('/tags')}
+                className={`btn btn-ghost btn-sm font-medium ${
+                  activeRoute === 'tag' ? 'btn-active' : ''
+                }`}
+              >
+                Tags
+              </a>
             </nav>
           </div>
 
@@ -199,6 +208,15 @@ export function DefaultLayout({
                         Bookmarks
                       </a>
                     </li>
+                    {(auth.roleSlugs.includes('admin') ||
+                      auth.roleSlugs.includes('super_moderator') ||
+                      auth.roleSlugs.includes('moderator')) && (
+                      <li>
+                        <a href="/mod" onClick={handleLink('/mod')}>
+                          Mod Queue
+                        </a>
+                      </li>
+                    )}
                     {auth.roleSlugs.includes('admin') && (
                       <li>
                         <a href="/admin" onClick={handleLink('/admin')}>

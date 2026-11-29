@@ -1,11 +1,12 @@
 import type { ComposerPageProps } from '@moiradi/theme-sdk';
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Composer } from '../components/Composer.js';
 
 export function ComposerPage({
   forumId,
   forum,
   parentForum,
+  availableTags = [],
   canCreateThread,
   submitting,
   error,
@@ -17,6 +18,13 @@ export function ComposerPage({
   onDeleteAttachment,
   renderSlot,
 }: ComposerPageProps<ReactNode>) {
+  const [selectedTagIds, setSelectedTagIds] = useState<readonly number[]>([]);
+
+  const toggleTag = (tagId: number) => {
+    setSelectedTagIds((prev) =>
+      prev.includes(tagId) ? prev.filter((id) => id !== tagId) : [...prev, tagId],
+    );
+  };
   const handleLink = (path: string) => (e: React.MouseEvent<HTMLAnchorElement>) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
@@ -64,24 +72,49 @@ export function ComposerPage({
           </div>
         </div>
       ) : (
-        <Composer
-          mode="thread"
-          submitting={submitting}
-          error={error}
-          onSubmit={(input) =>
-            onSubmit({
-              subject: input.subject ?? '',
-              contentRaw: input.contentRaw,
-              contentFormat: input.contentFormat,
-            })
-          }
-          onPreview={onPreview}
-          onConvertBbcode={onConvertBbcode}
-          onUploadAttachment={onUploadAttachment}
-          {...(onDeleteAttachment ? { onDeleteAttachment } : {})}
-          onCancel={() => onNavigate(`/f/${forumId}`)}
-          renderSlot={renderSlot}
-        />
+        <div className="space-y-4">
+          {availableTags.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-medium text-base-content/65">Tags:</span>
+              {availableTags.map((tag) => {
+                const active = selectedTagIds.includes(tag.id);
+                return (
+                  <button
+                    key={tag.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => toggleTag(tag.id)}
+                    className={`badge badge-sm cursor-pointer transition-colors ${
+                      active ? 'badge-primary' : 'badge-outline hover:badge-primary'
+                    }`}
+                  >
+                    #{tag.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <Composer
+            mode="thread"
+            submitting={submitting}
+            error={error}
+            onSubmit={(input) =>
+              onSubmit({
+                subject: input.subject ?? '',
+                contentRaw: input.contentRaw,
+                contentFormat: input.contentFormat,
+                ...(selectedTagIds.length > 0 ? { tagIds: selectedTagIds } : {}),
+              })
+            }
+            onPreview={onPreview}
+            onConvertBbcode={onConvertBbcode}
+            onUploadAttachment={onUploadAttachment}
+            {...(onDeleteAttachment ? { onDeleteAttachment } : {})}
+            onCancel={() => onNavigate(`/f/${forumId}`)}
+            renderSlot={renderSlot}
+          />
+        </div>
       )}
     </div>
   );

@@ -1,0 +1,194 @@
+import type { TagPageProps } from '@moiradi/theme-sdk';
+import { Pagination } from '../components/Pagination.js';
+import { TimeLabel } from '../components/TimeLabel.js';
+
+export function TagPage({
+  slug,
+  tag,
+  allTags = [],
+  threads,
+  pagination,
+  loading,
+  error,
+  onPageChange,
+  onNavigate,
+}: TagPageProps) {
+  const handleLink = (path: string) => (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    onNavigate(path);
+  };
+
+  if (!slug) {
+    return (
+      <div className="space-y-5">
+        <div className="breadcrumbs text-xs text-base-content/65 py-0">
+          <ul>
+            <li>
+              <a href="/" onClick={handleLink('/')}>
+                Boards
+              </a>
+            </li>
+            <li className="text-base-content/90 font-medium">Tags</li>
+          </ul>
+        </div>
+
+        <header className="flex items-center justify-between gap-3">
+          <h1 className="text-xl font-bold tracking-tight">Tags</h1>
+          <span className="text-xs text-base-content/60">{allTags.length} tags</span>
+        </header>
+
+        {error && (
+          <div role="alert" className="alert alert-error alert-soft text-sm">
+            <span>{error}</span>
+          </div>
+        )}
+
+        {loading && allTags.length === 0 ? (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+            {[1, 2, 3, 4].map((n) => (
+              <div key={n} className="card bg-base-100 border border-base-300 p-4">
+                <div className="skeleton h-5 w-24" />
+              </div>
+            ))}
+          </div>
+        ) : allTags.length === 0 ? (
+          <div className="card bg-base-100 border border-base-300 p-10 text-center text-sm text-base-content/60">
+            No tags have been created yet.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+            {allTags.map((item) => {
+              const target = `/tags/${encodeURIComponent(item.slug ?? String(item.id))}`;
+              return (
+                <a
+                  key={item.id}
+                  href={target}
+                  onClick={handleLink(target)}
+                  className="card bg-base-100 border border-base-300 hover:border-primary/50 hover:bg-base-200/40 transition-colors p-4 flex flex-row items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      aria-hidden="true"
+                      className="w-2.5 h-2.5 rounded-full shrink-0 bg-primary"
+                      style={item.color ? { backgroundColor: item.color } : undefined}
+                    />
+                    <span className="font-semibold text-sm truncate">#{item.name}</span>
+                  </div>
+                  <span className="text-xs text-base-content/50 font-mono shrink-0">
+                    /{item.slug ?? item.id}
+                  </span>
+                </a>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="breadcrumbs text-xs text-base-content/65 py-0">
+        <ul>
+          <li>
+            <a href="/" onClick={handleLink('/')}>
+              Boards
+            </a>
+          </li>
+          <li>
+            <a href="/tags" onClick={handleLink('/tags')}>
+              Tags
+            </a>
+          </li>
+          <li className="text-base-content/90 font-medium">#{tag?.name ?? slug}</li>
+        </ul>
+      </div>
+
+      <header className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <span
+            className="badge badge-outline badge-md font-semibold"
+            style={tag?.color ? { borderColor: tag.color, color: tag.color } : undefined}
+          >
+            #{tag?.name ?? slug}
+          </span>
+          <span className="text-xs text-base-content/60">{pagination.total} topics</span>
+        </div>
+      </header>
+
+      {error && (
+        <div role="alert" className="alert alert-error alert-soft text-sm">
+          <span>{error}</span>
+        </div>
+      )}
+
+      {loading && threads.length === 0 ? (
+        <div className="space-y-2.5">
+          {[1, 2, 3].map((n) => (
+            <div key={n} className="card bg-base-100 border border-base-300 p-4">
+              <div className="skeleton h-4 w-2/3" />
+            </div>
+          ))}
+        </div>
+      ) : threads.length === 0 ? (
+        <div className="card bg-base-100 border border-base-300 p-10 text-center space-y-2">
+          <p className="text-sm text-base-content/70">No topics found with this tag.</p>
+          <div>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate('/')}>
+              Back to Boards
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="card bg-base-100 border border-base-300 divide-y divide-base-200">
+          {threads.map((t) => {
+            const authorName =
+              t.author?.displayName ??
+              t.author?.username ??
+              (t.authorId !== null ? `Member #${t.authorId}` : 'Guest');
+            return (
+              <div
+                key={t.id}
+                className="px-4 py-3.5 flex items-center justify-between gap-4 hover:bg-base-200/40 transition-colors"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {t.pinScope !== 'none' && (
+                      <span className="badge badge-primary badge-soft badge-xs">Pinned</span>
+                    )}
+                    {t.isFeatured && (
+                      <span className="badge badge-warning badge-soft badge-xs">Featured</span>
+                    )}
+                    <a
+                      href={`/t/${t.id}`}
+                      onClick={handleLink(`/t/${t.id}`)}
+                      className="text-sm font-semibold text-base-content hover:text-primary truncate"
+                    >
+                      {t.subject}
+                    </a>
+                  </div>
+                  <div className="text-xs text-base-content/60">
+                    {authorName} · <TimeLabel iso={t.lastPostAt} />
+                  </div>
+                </div>
+                <div className="flex items-center gap-5 shrink-0 text-xs text-base-content/60 tabular-nums">
+                  <div className="text-right">
+                    <div className="font-semibold text-base-content">{t.repliesCount}</div>
+                    <div>Replies</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="font-semibold text-base-content">{t.viewsCount}</div>
+                    <div>Views</div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <Pagination pagination={pagination} onPageChange={onPageChange} />
+    </div>
+  );
+}

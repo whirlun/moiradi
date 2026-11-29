@@ -10,6 +10,7 @@ import { GuidePage } from './pages/GuidePage.js';
 import { HomePage } from './pages/HomePage.js';
 import { LoginPage } from './pages/LoginPage.js';
 import { MessagesPage } from './pages/MessagesPage.js';
+import { ModQueuePage } from './pages/ModQueuePage.js';
 import { NotFoundPage } from './pages/NotFoundPage.js';
 import { NotificationsPage } from './pages/NotificationsPage.js';
 import { PasswordResetPage } from './pages/PasswordResetPage.js';
@@ -17,6 +18,7 @@ import { ProfilePage } from './pages/ProfilePage.js';
 import { RegisterPage } from './pages/RegisterPage.js';
 import { SearchPage } from './pages/SearchPage.js';
 import { SettingsPage } from './pages/SettingsPage.js';
+import { TagPage } from './pages/TagPage.js';
 import { ThreadPage } from './pages/ThreadPage.js';
 import { VerifyEmailPage } from './pages/VerifyEmailPage.js';
 
@@ -32,6 +34,7 @@ export { GuidePage } from './pages/GuidePage.js';
 export { HomePage } from './pages/HomePage.js';
 export { LoginPage } from './pages/LoginPage.js';
 export { MessagesPage } from './pages/MessagesPage.js';
+export { ModQueuePage } from './pages/ModQueuePage.js';
 export { NotFoundPage } from './pages/NotFoundPage.js';
 export { NotificationsPage } from './pages/NotificationsPage.js';
 export { PasswordResetPage } from './pages/PasswordResetPage.js';
@@ -39,6 +42,7 @@ export { ProfilePage } from './pages/ProfilePage.js';
 export { RegisterPage } from './pages/RegisterPage.js';
 export { SearchPage } from './pages/SearchPage.js';
 export { SettingsPage } from './pages/SettingsPage.js';
+export { TagPage } from './pages/TagPage.js';
 export { ThreadPage } from './pages/ThreadPage.js';
 export { VerifyEmailPage } from './pages/VerifyEmailPage.js';
 
@@ -74,6 +78,8 @@ export const defaultNativeTheme = defineTheme({
     guide: GuidePage,
     bookmarks: BookmarksPage,
     profile: ProfilePage,
+    tag: TagPage,
+    mod: ModQueuePage,
     notFound: NotFoundPage,
   },
   components: {

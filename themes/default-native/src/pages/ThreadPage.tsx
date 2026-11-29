@@ -26,7 +26,9 @@ export function ThreadPage({
   onToggleReaction,
   onEditPost,
   onDeletePost,
+  onReportPost,
   onModerateThread,
+  onApproveThread,
   onDeleteThread,
   onSubmitReply,
   onPreviewContent,
@@ -39,6 +41,9 @@ export function ThreadPage({
   const [editingPostId, setEditingPostId] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState('');
   const [editSaving, setEditSaving] = useState(false);
+  const [reportingPostId, setReportingPostId] = useState<number | null>(null);
+  const [reportReason, setReportReason] = useState('');
+  const [reportSubmitting, setReportSubmitting] = useState(false);
   const [confirmDeleteThread, setConfirmDeleteThread] = useState(false);
   const [deletingThread, setDeletingThread] = useState(false);
   const [quoteSeed, setQuoteSeed] = useState<{ readonly key: number; readonly text: string }>({
@@ -99,6 +104,24 @@ export function ThreadPage({
         </div>
       )}
 
+      {thread && thread.status === 'pending_review' && (
+        <div className="alert alert-warning alert-soft border border-warning/30 py-3 px-4 flex flex-wrap items-center justify-between gap-3 text-sm">
+          <span>
+            <strong>Pending moderator review</strong> — this topic is hidden from public board lists
+            until approved.
+          </span>
+          {isModerator && onApproveThread && (
+            <button
+              type="button"
+              onClick={() => void onApproveThread()}
+              className="btn btn-success btn-xs shrink-0"
+            >
+              Approve &amp; Publish
+            </button>
+          )}
+        </div>
+      )}
+
       {thread && (
         <header className="space-y-2.5">
           <h1 className="text-2xl font-bold tracking-tight text-base-content leading-snug">
@@ -107,6 +130,9 @@ export function ThreadPage({
 
           <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-base-content/65">
             <div className="flex flex-wrap items-center gap-2">
+              {thread.status === 'pending_review' && (
+                <span className="badge badge-warning badge-xs font-medium">Pending review</span>
+              )}
               {thread.pinScope !== 'none' && (
                 <span className="badge badge-primary badge-soft badge-xs font-medium">Pinned</span>
               )}
@@ -118,11 +144,22 @@ export function ThreadPage({
               {thread.isLocked && (
                 <span className="badge badge-ghost badge-xs font-medium">Locked</span>
               )}
-              {tags.map((tag) => (
-                <span key={tag.id} className="badge badge-outline badge-xs">
-                  {tag.name}
-                </span>
-              ))}
+              {tags.map((tag) =>
+                tag.slug ? (
+                  <a
+                    key={tag.id}
+                    href={`/tags/${encodeURIComponent(tag.slug)}`}
+                    onClick={handleLink(`/tags/${encodeURIComponent(tag.slug)}`)}
+                    className="badge badge-outline badge-xs hover:badge-primary transition-colors"
+                  >
+                    #{tag.name}
+                  </a>
+                ) : (
+                  <span key={tag.id} className="badge badge-outline badge-xs">
+                    #{tag.name}
+                  </span>
+                ),
+              )}
               <span>{thread.repliesCount} replies</span>
               <span>·</span>
               <span>{thread.viewsCount} views</span>
@@ -416,6 +453,19 @@ export function ThreadPage({
                       </button>
                     )}
 
+                    {canInteract && onReportPost && reportingPostId !== post.id && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReportingPostId(post.id);
+                          setReportReason('');
+                        }}
+                        className="btn btn-ghost btn-xs text-base-content/60"
+                      >
+                        Report
+                      </button>
+                    )}
+
                     {canModify && onDeletePost && !post.isFirst && (
                       <button
                         type="button"
@@ -428,6 +478,51 @@ export function ThreadPage({
                   </div>
                   <div>{renderSlot('thread.below_post')}</div>
                 </div>
+
+                {reportingPostId === post.id && onReportPost && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (reportReason.trim().length < 3) return;
+                      setReportSubmitting(true);
+                      try {
+                        await onReportPost(post.id, reportReason.trim());
+                        setReportingPostId(null);
+                        setReportReason('');
+                      } finally {
+                        setReportSubmitting(false);
+                      }
+                    }}
+                    className="px-5 py-3 border-t border-base-200 bg-base-200/40 flex flex-wrap items-center gap-2"
+                  >
+                    <input
+                      type="text"
+                      required
+                      minLength={3}
+                      maxLength={1000}
+                      disabled={reportSubmitting}
+                      value={reportReason}
+                      onChange={(e) => setReportReason(e.target.value)}
+                      placeholder="Reason for reporting this post…"
+                      className="input input-bordered input-xs flex-1 min-w-52"
+                    />
+                    <button
+                      type="submit"
+                      disabled={reportSubmitting || reportReason.trim().length < 3}
+                      className="btn btn-warning btn-xs"
+                    >
+                      {reportSubmitting ? 'Sending…' : 'Submit report'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={reportSubmitting}
+                      onClick={() => setReportingPostId(null)}
+                      className="btn btn-ghost btn-xs"
+                    >
+                      Cancel
+                    </button>
+                  </form>
+                )}
               </article>
             );
           })}

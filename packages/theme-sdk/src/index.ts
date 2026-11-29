@@ -47,6 +47,9 @@ export type ThemeRouteName =
   | 'thread'
   | 'composer'
   | 'login'
+  | 'register'
+  | 'password_reset'
+  | 'verify_email'
   | 'notifications'
   | 'messages'
   | 'settings'
@@ -54,7 +57,9 @@ export type ThemeRouteName =
   | 'admin'
   | 'guide'
   | 'bookmarks'
-  | 'profile';
+  | 'profile'
+  | 'tag'
+  | 'mod';
 
 export interface ThemePackAssetManifest {
   readonly themeId: string;
@@ -100,6 +105,7 @@ export interface ThemeThreadSummary {
   readonly authorId: number | null;
   readonly author?: ThemeAuthorSummary | null;
   readonly subject: string;
+  readonly status?: 'published' | 'pending_review' | 'draft' | 'hidden' | 'deleted';
   readonly pinScope: 'none' | 'forum' | 'category' | 'global';
   readonly isFeatured: boolean;
   readonly isLocked: boolean;
@@ -161,6 +167,8 @@ export interface ThemePagesMap {
   readonly guide?: unknown;
   readonly bookmarks?: unknown;
   readonly profile?: unknown;
+  readonly tag?: unknown;
+  readonly mod?: unknown;
   readonly notFound?: unknown;
   readonly [key: string]: unknown;
 }
@@ -179,8 +187,46 @@ export interface ThemePagination {
 
 export interface ThemeThreadTag {
   readonly id: number;
+  readonly slug?: string;
   readonly name: string;
   readonly color: string;
+}
+
+export interface ThemeAnnouncementItem {
+  readonly id: number;
+  readonly title: string;
+  readonly content: string;
+  readonly scopeForumIds: readonly number[];
+  readonly startsAt: string;
+  readonly endsAt: string | null;
+  readonly createdAt: string;
+}
+
+export interface ThemeReportItem {
+  readonly id: number;
+  readonly reporterId: number;
+  readonly reporterName?: string | null;
+  readonly targetType: 'thread' | 'post' | 'user';
+  readonly targetId: number;
+  readonly threadId?: number | null;
+  readonly targetTitle?: string | null;
+  readonly targetExcerpt?: string | null;
+  readonly reason: string;
+  readonly status: 'open' | 'resolved' | 'dismissed';
+  readonly resolvedBy: number | null;
+  readonly resolutionNote: string;
+  readonly createdAt: string;
+  readonly resolvedAt: string | null;
+}
+
+export interface ThemeContentFilterItem {
+  readonly id: number;
+  readonly pattern: string;
+  readonly matchType: 'literal' | 'regex';
+  readonly action: 'replace' | 'moderate' | 'block';
+  readonly replacement: string;
+  readonly isEnabled: boolean;
+  readonly createdAt: string;
 }
 
 export interface ThemePostEntry {
@@ -207,6 +253,7 @@ export interface ThemeLayoutProps<TNode = unknown> {
 
 export interface HomePageProps<TNode = unknown> {
   readonly forums: readonly ThemeForumNode[];
+  readonly announcements?: readonly ThemeAnnouncementItem[];
   readonly loading: boolean;
   readonly error: string | null;
   readonly onNavigate: (path: string) => void;
@@ -218,6 +265,7 @@ export interface ForumPageProps<TNode = unknown> {
   readonly forumId: number;
   readonly forum: ThemeForumNode | null;
   readonly parentForum: ThemeForumNode | null;
+  readonly announcements?: readonly ThemeAnnouncementItem[];
   readonly threads: readonly ThemeThreadSummary[];
   readonly pagination: ThemePagination;
   readonly loading: boolean;
@@ -264,6 +312,7 @@ export interface ComposerPageProps<TNode = unknown> {
   readonly forumId: number;
   readonly forum: ThemeForumNode | null;
   readonly parentForum: ThemeForumNode | null;
+  readonly availableTags?: readonly ThemeThreadTag[];
   readonly canCreateThread: boolean;
   readonly submitting: boolean;
   readonly error: string | null;
@@ -272,6 +321,7 @@ export interface ComposerPageProps<TNode = unknown> {
     readonly subject: string;
     readonly contentRaw: string;
     readonly contentFormat: ContentFormat;
+    readonly tagIds?: readonly number[];
   }) => Promise<void> | void;
   readonly onPreview: (contentRaw: string, format: ContentFormat) => Promise<string>;
   readonly onConvertBbcode: (contentRaw: string) => Promise<string>;
@@ -305,11 +355,13 @@ export interface ThreadPageProps<TNode = unknown> {
   readonly onToggleReaction: (postId: number, reaction: string) => void;
   readonly onEditPost?: (postId: number, contentRaw: string) => Promise<void> | void;
   readonly onDeletePost?: (postId: number) => Promise<void> | void;
+  readonly onReportPost?: (postId: number, reason: string) => Promise<void> | void;
   readonly onModerateThread?: (input: {
     readonly pinScope?: 'none' | 'forum' | 'category' | 'global';
     readonly isFeatured?: boolean;
     readonly isLocked?: boolean;
   }) => Promise<void> | void;
+  readonly onApproveThread?: () => Promise<void> | void;
   readonly onDeleteThread?: () => Promise<void> | void;
   readonly onSubmitReply?: (input: {
     readonly contentRaw: string;
@@ -670,6 +722,55 @@ export interface ProfilePageProps {
   readonly onToggleBlock: () => Promise<void> | void;
   readonly onStartDm: (targetUserId: number) => Promise<void> | void;
   readonly onPageChange: (page: number) => void;
+  readonly onNavigate: (path: string) => void;
+}
+
+export interface TagPageProps {
+  readonly slug: string;
+  readonly tag: ThemeThreadTag | null;
+  readonly allTags?: readonly ThemeThreadTag[];
+  readonly threads: readonly ThemeThreadSummary[];
+  readonly pagination: ThemePagination;
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly onPageChange: (page: number) => void;
+  readonly onNavigate: (path: string) => void;
+}
+
+export interface ModQueuePageProps {
+  readonly isModerator: boolean;
+  readonly tab: 'reports' | 'pending' | 'recycle' | 'manage';
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly reports: readonly ThemeReportItem[];
+  readonly reportFilter: 'open' | 'resolved' | 'dismissed';
+  readonly pendingThreads: readonly ThemeThreadSummary[];
+  readonly deletedThreads: readonly ThemeThreadSummary[];
+  readonly announcements: readonly ThemeAnnouncementItem[];
+  readonly filters: readonly ThemeContentFilterItem[];
+  readonly onTabChange: (tab: 'reports' | 'pending' | 'recycle' | 'manage') => void;
+  readonly onReportFilterChange: (status: 'open' | 'resolved' | 'dismissed') => void;
+  readonly onResolveReport: (
+    reportId: number,
+    status: 'resolved' | 'dismissed',
+    resolutionNote: string,
+  ) => Promise<void> | void;
+  readonly onApproveThread: (threadId: number) => Promise<void> | void;
+  readonly onRejectThread?: (threadId: number) => Promise<void> | void;
+  readonly onRestoreThread: (threadId: number) => Promise<void> | void;
+  readonly onCreateAnnouncement: (input: {
+    readonly title: string;
+    readonly content: string;
+  }) => Promise<void> | void;
+  readonly onDeleteAnnouncement: (id: number) => Promise<void> | void;
+  readonly onCreateFilter: (input: {
+    readonly pattern: string;
+    readonly matchType: 'literal' | 'regex';
+    readonly action: 'replace' | 'moderate' | 'block';
+    readonly replacement: string;
+  }) => Promise<void> | void;
+  readonly onToggleFilter: (id: number, isEnabled: boolean) => Promise<void> | void;
+  readonly onDeleteFilter: (id: number) => Promise<void> | void;
   readonly onNavigate: (path: string) => void;
 }
 

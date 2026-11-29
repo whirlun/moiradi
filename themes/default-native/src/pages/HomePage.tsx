@@ -68,6 +68,7 @@ function BoardRow({
 
 export function HomePage({
   forums,
+  announcements = [],
   loading,
   error,
   onNavigate,
@@ -80,6 +81,23 @@ export function HomePage({
   return (
     <div className="space-y-6">
       {renderSlot('forum.top')}
+
+      {announcements.length > 0 && (
+        <div className="space-y-2">
+          {announcements.map((a) => (
+            <div
+              key={a.id}
+              className="alert alert-info alert-soft border border-info/20 py-2.5 px-4 text-sm flex items-start gap-2"
+            >
+              <span className="badge badge-info badge-xs mt-0.5 shrink-0">Notice</span>
+              <div className="min-w-0">
+                <span className="font-semibold">{a.title}</span>
+                {a.content && <span className="text-base-content/80"> — {a.content}</span>}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-bold tracking-tight">Boards</h1>

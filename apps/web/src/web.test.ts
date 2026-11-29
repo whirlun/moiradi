@@ -39,6 +39,13 @@ describe('@moiradi/web router & typed API client', () => {
       name: 'settings',
       section: 'notifications',
     });
+    expect(parseAppRoute('/tags')).toEqual({ name: 'tag', slug: '', page: 1 });
+    expect(parseAppRoute('/tags/release?page=2')).toEqual({
+      name: 'tag',
+      slug: 'release',
+      page: 2,
+    });
+    expect(parseAppRoute('/mod?tab=recycle')).toEqual({ name: 'mod', tab: 'recycle' });
     expect(parseAppRoute('/unknown/path')).toEqual({ name: 'not_found', path: '/unknown/path' });
   });
 

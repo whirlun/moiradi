@@ -22,6 +22,8 @@ export type AppRoute =
   | { readonly name: 'guide'; readonly tab: 'latest' | 'hot' | 'featured'; readonly page: number }
   | { readonly name: 'bookmarks'; readonly page: number }
   | { readonly name: 'profile'; readonly username: string; readonly page: number }
+  | { readonly name: 'tag'; readonly slug: string; readonly page: number }
+  | { readonly name: 'mod'; readonly tab: 'reports' | 'pending' | 'recycle' | 'manage' }
   | { readonly name: 'not_found'; readonly path: string };
 
 function parseSafePositiveId(raw: string | undefined): number | null {
@@ -37,7 +39,8 @@ function parsePositiveInt(raw: string | null | undefined, fallback: number): num
 }
 
 export function parseAppRoute(rawUrl: string): AppRoute {
-  const [pathnameRaw = '/', queryRaw = ''] = rawUrl.split('?');
+  const [withoutHash = '/'] = rawUrl.split('#');
+  const [pathnameRaw = '/', queryRaw = ''] = withoutHash.split('?');
   const pathname = pathnameRaw.replace(/\/+$/, '') || '/';
   const params = new URLSearchParams(queryRaw);
   const page = parsePositiveInt(params.get('page'), 1);
@@ -88,6 +91,28 @@ export function parseAppRoute(rawUrl: string): AppRoute {
   }
   if (pathname === '/bookmarks') {
     return { name: 'bookmarks', page };
+  }
+  if (pathname === '/mod') {
+    const rawTab = params.get('tab');
+    const tab =
+      rawTab === 'pending' || rawTab === 'recycle' || rawTab === 'manage' ? rawTab : 'reports';
+    return { name: 'mod', tab };
+  }
+
+  if (pathname === '/tags') {
+    return { name: 'tag', slug: '', page: 1 };
+  }
+
+  const tagMatch = /^\/tags\/([^/]+)$/.exec(pathname);
+  if (tagMatch?.[1]) {
+    try {
+      const slug = decodeURIComponent(tagMatch[1]).trim().toLowerCase();
+      if (slug) {
+        return { name: 'tag', slug, page };
+      }
+    } catch {
+      return { name: 'not_found', path: pathname };
+    }
   }
 
   const profileMatch = /^\/u\/([^/]+)$/.exec(pathname);

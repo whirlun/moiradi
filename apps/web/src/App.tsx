@@ -9,6 +9,7 @@ import type {
   HomePageProps,
   LoginPageProps,
   MessagesPageProps,
+  ModQueuePageProps,
   NotFoundPageProps,
   NotificationsPageProps,
   PasswordResetPageProps,
@@ -16,14 +17,17 @@ import type {
   RegisterPageProps,
   SearchPageProps,
   SettingsPageProps,
+  TagPageProps,
   ThemeAdminAuditItem,
   ThemeAdminCheckpoint,
   ThemeAdminPluginItem,
   ThemeAdminSettingItem,
   ThemeAdminThemeItem,
+  ThemeAnnouncementItem,
   ThemeAppearancePreferences,
   ThemeBootstrapData,
   ThemeCatalogEntry,
+  ThemeContentFilterItem,
   ThemeCreditBalance,
   ThemeCreditLedgerEntry,
   ThemeDefinition,
@@ -35,6 +39,7 @@ import type {
   ThemeNotificationPrefs,
   ThemePostEntry,
   ThemePublicProfile,
+  ThemeReportItem,
   ThemeSearchHit,
   ThemeSlotName,
   ThemeThreadSummary,
@@ -229,6 +234,24 @@ function AppShell({
       readonly isBlocked: boolean;
     }>
   >({ data: null, loading: false, error: null });
+
+  // Unit 4.4 state: announcements, tags, tag archive, mod queue
+  const [announcements, setAnnouncements] = useState<readonly ThemeAnnouncementItem[]>([]);
+  const [composerTags, setComposerTags] = useState<readonly ThemeThreadTag[]>([]);
+  const [tagState, setTagState] = useState<
+    RouteQueryState<{
+      readonly tag: ThemeThreadTag;
+      readonly threads: PaginatedResponse<ThemeThreadSummary>;
+    }>
+  >({ data: null, loading: false, error: null });
+  const [modLoading, setModLoading] = useState(false);
+  const [modError, setModError] = useState<string | null>(null);
+  const [modReportFilter, setModReportFilter] = useState<'open' | 'resolved' | 'dismissed'>('open');
+  const [modReports, setModReports] = useState<readonly ThemeReportItem[]>([]);
+  const [modPendingThreads, setModPendingThreads] = useState<readonly ThemeThreadSummary[]>([]);
+  const [modDeletedThreads, setModDeletedThreads] = useState<readonly ThemeThreadSummary[]>([]);
+  const [modAnnouncements, setModAnnouncements] = useState<readonly ThemeAnnouncementItem[]>([]);
+  const [modFilters, setModFilters] = useState<readonly ThemeContentFilterItem[]>([]);
 
   // Load active theme pack dynamically unless overridden or in safe mode
   useEffect(() => {
@@ -649,6 +672,135 @@ function AppShell({
     };
   }, [route, auth?.authenticated, loadBookmarks]);
 
+  // Fetch active announcements on / (home)
+  useEffect(() => {
+    if (route.name !== 'home') return;
+    let cancelled = false;
+    void store.api
+      .listActiveAnnouncements()
+      .then((res) => {
+        if (!cancelled) setAnnouncements(res.items);
+      })
+      .catch(() => {
+        if (!cancelled) setAnnouncements([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [route.name, store]);
+
+  // Fetch available tags on /f/:forumId/new
+  useEffect(() => {
+    if (route.name !== 'composer') return;
+    let cancelled = false;
+    void store.api
+      .listTags(route.forumId)
+      .then((res) => {
+        if (!cancelled) setComposerTags(res.items);
+      })
+      .catch(() => {
+        if (!cancelled) setComposerTags([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [route, store]);
+
+  // Fetch /tags or /tags/:slug
+  useEffect(() => {
+    if (route.name !== 'tag') return;
+    let cancelled = false;
+    if (!route.slug) {
+      setTagState({ data: null, loading: true, error: null });
+      void store.api
+        .listTags()
+        .then((res) => {
+          if (!cancelled) {
+            setComposerTags(res.items);
+            setTagState({ data: null, loading: false, error: null });
+          }
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setTagState({
+              data: null,
+              loading: false,
+              error: err instanceof Error ? err.message : 'Failed to load tags.',
+            });
+          }
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setTagState((prev) => ({ data: prev.data, loading: true, error: null }));
+    void store.api
+      .listThreadsByTagSlug(route.slug, route.page, 20)
+      .then((data) => {
+        if (!cancelled) setTagState({ data, loading: false, error: null });
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setTagState({
+            data: null,
+            loading: false,
+            error: err instanceof Error ? err.message : 'Tag not found.',
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [route, store]);
+
+  // Fetch /mod queue data
+  const isModRouteAllowed = Boolean(
+    auth?.authenticated &&
+      (auth.roleSlugs.includes('admin') ||
+        auth.roleSlugs.includes('super_moderator') ||
+        auth.roleSlugs.includes('moderator')),
+  );
+  useEffect(() => {
+    if (route.name !== 'mod' || !isModRouteAllowed) return;
+    let cancelled = false;
+    setModLoading(true);
+    setModError(null);
+    const load = async () => {
+      try {
+        if (route.tab === 'reports') {
+          const res = await store.api.modListReports(modReportFilter, 1);
+          if (!cancelled) setModReports(res.items);
+        } else if (route.tab === 'pending') {
+          const res = await store.api.modListQueue('pending', 1);
+          if (!cancelled) setModPendingThreads(res.items);
+        } else if (route.tab === 'recycle') {
+          const res = await store.api.modListQueue('recycle', 1);
+          if (!cancelled) setModDeletedThreads(res.items);
+        } else if (route.tab === 'manage') {
+          const [annRes, filRes] = await Promise.all([
+            store.api.modListAnnouncements(),
+            store.api.modListFilters(),
+          ]);
+          if (!cancelled) {
+            setModAnnouncements(annRes.items);
+            setModFilters(filRes.items);
+          }
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setModError(err instanceof Error ? err.message : 'Failed to load moderation data.');
+        }
+      } finally {
+        if (!cancelled) setModLoading(false);
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [route, isModRouteAllowed, modReportFilter, store]);
+
   // Fetch /u/:username
   const loadProfile = useCallback(
     async (username: string, page: number, isCancelled?: () => boolean) => {
@@ -811,6 +963,7 @@ function AppShell({
         readonly subject: string;
         readonly contentRaw: string;
         readonly contentFormat: ContentFormat;
+        readonly tagIds?: readonly number[];
       },
     ) => {
       setComposerSubmitting(true);
@@ -818,7 +971,14 @@ function AppShell({
       try {
         const res = await store.api.createThread(forumId, input);
         store.queries.invalidatePrefix(`forum:${forumId}:`);
-        store.pushToast('success', 'Topic published.');
+        store.queries.invalidatePrefix('guide:');
+        void loadForums(true);
+        store.pushToast(
+          res.thread.status === 'pending_review' ? 'info' : 'success',
+          res.thread.status === 'pending_review'
+            ? 'Topic submitted and awaiting moderator review.'
+            : 'Topic published.',
+        );
         store.navigate(`/t/${res.thread.id}`);
       } catch (err) {
         setComposerError(err instanceof Error ? err.message : 'Unable to publish topic.');
@@ -826,7 +986,7 @@ function AppShell({
         setComposerSubmitting(false);
       }
     },
-    [store],
+    [store, loadForums],
   );
 
   const handleSubmitReply = useCallback(
@@ -1026,6 +1186,14 @@ function AppShell({
     activeTheme.pages?.profile,
     defaultNativeTheme.pages?.profile,
   );
+  const TagComponent = resolveComponent<TagPageProps>(
+    activeTheme.pages?.tag,
+    defaultNativeTheme.pages?.tag,
+  );
+  const ModQueueComponent = resolveComponent<ModQueuePageProps>(
+    activeTheme.pages?.mod,
+    defaultNativeTheme.pages?.mod,
+  );
   const NotFoundComponent = resolveComponent<NotFoundPageProps>(
     activeTheme.pages?.notFound,
     defaultNativeTheme.pages?.notFound,
@@ -1043,6 +1211,7 @@ function AppShell({
     pageNode = (
       <HomeComponent
         forums={forums}
+        announcements={announcements}
         loading={forumsLoading}
         error={forumsError}
         onNavigate={handleNavigate}
@@ -1121,6 +1290,14 @@ function AppShell({
             store.pushToast('error', err instanceof Error ? err.message : 'Unable to delete post.');
           }
         }}
+        onReportPost={async (postId, reason) => {
+          try {
+            await store.api.createReport({ targetType: 'post', targetId: postId, reason });
+            store.pushToast('success', 'Report submitted to moderators.');
+          } catch (err) {
+            store.pushToast('error', err instanceof Error ? err.message : 'Unable to send report.');
+          }
+        }}
         onModerateThread={async (modInput) => {
           try {
             await store.api.moderateThread(route.threadId, modInput);
@@ -1131,6 +1308,22 @@ function AppShell({
             store.pushToast('success', 'Topic updated.');
           } catch (err) {
             store.pushToast('error', err instanceof Error ? err.message : 'Moderation failed.');
+          }
+        }}
+        onApproveThread={async () => {
+          try {
+            await store.api.modApproveThread(route.threadId);
+            store.queries.invalidatePrefix(`thread:${route.threadId}:`);
+            store.queries.invalidatePrefix('forum:');
+            store.queries.invalidatePrefix('guide:');
+            void loadForums(true);
+            await loadThreadDetail(route.threadId, route.page, true, undefined, false);
+            store.pushToast('success', 'Topic approved and published.');
+          } catch (err) {
+            store.pushToast(
+              'error',
+              err instanceof Error ? err.message : 'Unable to approve topic.',
+            );
           }
         }}
         onDeleteThread={async () => {
@@ -1165,6 +1358,7 @@ function AppShell({
         forumId={route.forumId}
         forum={forum}
         parentForum={parentForum}
+        availableTags={composerTags}
         canCreateThread={Boolean(auth?.authenticated)}
         submitting={composerSubmitting}
         error={composerError}
@@ -1572,6 +1766,133 @@ function AppShell({
         }}
         onStartDm={(uid) => void handleStartDirectDm(uid)}
         onPageChange={(p) => handleNavigate(`/u/${encodeURIComponent(route.username)}?page=${p}`)}
+        onNavigate={handleNavigate}
+      />
+    );
+  } else if (route.name === 'tag') {
+    const data = tagState.data;
+    pageNode = (
+      <TagComponent
+        slug={route.slug}
+        tag={data?.tag ?? null}
+        allTags={composerTags}
+        threads={data?.threads.items ?? []}
+        pagination={{
+          page: data?.threads.page ?? route.page,
+          pageSize: data?.threads.pageSize ?? 20,
+          total: data?.threads.total ?? 0,
+        }}
+        loading={tagState.loading}
+        error={tagState.error}
+        onPageChange={(p) => handleNavigate(`/tags/${encodeURIComponent(route.slug)}?page=${p}`)}
+        onNavigate={handleNavigate}
+      />
+    );
+  } else if (route.name === 'mod') {
+    pageNode = (
+      <ModQueueComponent
+        isModerator={isModeratorUser}
+        tab={route.tab}
+        loading={modLoading}
+        error={modError}
+        reports={modReports}
+        reportFilter={modReportFilter}
+        pendingThreads={modPendingThreads}
+        deletedThreads={modDeletedThreads}
+        announcements={modAnnouncements}
+        filters={modFilters}
+        onTabChange={(nextTab) => handleNavigate(`/mod?tab=${nextTab}`)}
+        onReportFilterChange={(nextStatus) => setModReportFilter(nextStatus)}
+        onResolveReport={async (reportId, status, resolutionNote) => {
+          try {
+            await store.api.modResolveReport(reportId, { status, resolutionNote });
+            setModReports((prev) => prev.filter((r) => r.id !== reportId));
+            store.pushToast('success', `Report ${status}.`);
+          } catch (err) {
+            setModError(err instanceof Error ? err.message : 'Unable to update report.');
+          }
+        }}
+        onApproveThread={async (threadId) => {
+          try {
+            await store.api.modApproveThread(threadId);
+            setModPendingThreads((prev) => prev.filter((t) => t.id !== threadId));
+            store.queries.invalidatePrefix(`thread:${threadId}:`);
+            store.queries.invalidatePrefix('forum:');
+            store.queries.invalidatePrefix('guide:');
+            void loadForums(true);
+            store.pushToast('success', 'Topic approved and published.');
+          } catch (err) {
+            setModError(err instanceof Error ? err.message : 'Unable to approve topic.');
+          }
+        }}
+        onRejectThread={async (threadId) => {
+          try {
+            await store.api.deleteThread(threadId);
+            setModPendingThreads((prev) => prev.filter((t) => t.id !== threadId));
+            store.queries.invalidatePrefix(`thread:${threadId}:`);
+            store.pushToast('info', 'Topic rejected and moved to recycle bin.');
+          } catch (err) {
+            setModError(err instanceof Error ? err.message : 'Unable to reject topic.');
+          }
+        }}
+        onRestoreThread={async (threadId) => {
+          try {
+            await store.api.modRestoreThread(threadId);
+            setModDeletedThreads((prev) => prev.filter((t) => t.id !== threadId));
+            store.queries.invalidatePrefix('forum:');
+            store.queries.invalidatePrefix('guide:');
+            void loadForums(true);
+            store.pushToast('success', 'Topic restored.');
+          } catch (err) {
+            setModError(err instanceof Error ? err.message : 'Unable to restore topic.');
+          }
+        }}
+        onCreateAnnouncement={async (input) => {
+          try {
+            const res = await store.api.modCreateAnnouncement(input);
+            setModAnnouncements((prev) => [res.announcement, ...prev]);
+            setAnnouncements((prev) => [res.announcement, ...prev]);
+            store.pushToast('success', 'Announcement published.');
+          } catch (err) {
+            setModError(err instanceof Error ? err.message : 'Unable to publish announcement.');
+          }
+        }}
+        onDeleteAnnouncement={async (id) => {
+          try {
+            await store.api.modDeleteAnnouncement(id);
+            setModAnnouncements((prev) => prev.filter((a) => a.id !== id));
+            setAnnouncements((prev) => prev.filter((a) => a.id !== id));
+            store.pushToast('info', 'Announcement deleted.');
+          } catch (err) {
+            setModError(err instanceof Error ? err.message : 'Unable to delete announcement.');
+          }
+        }}
+        onCreateFilter={async (input) => {
+          try {
+            const res = await store.api.modCreateFilter(input);
+            setModFilters((prev) => [res.filter, ...prev]);
+            store.pushToast('success', 'Content filter added.');
+          } catch (err) {
+            setModError(err instanceof Error ? err.message : 'Unable to add content filter.');
+          }
+        }}
+        onToggleFilter={async (id, isEnabled) => {
+          try {
+            const res = await store.api.modUpdateFilter(id, { isEnabled });
+            setModFilters((prev) => prev.map((f) => (f.id === id ? res.filter : f)));
+          } catch (err) {
+            setModError(err instanceof Error ? err.message : 'Unable to update filter.');
+          }
+        }}
+        onDeleteFilter={async (id) => {
+          try {
+            await store.api.modDeleteFilter(id);
+            setModFilters((prev) => prev.filter((f) => f.id !== id));
+            store.pushToast('info', 'Content filter deleted.');
+          } catch (err) {
+            setModError(err instanceof Error ? err.message : 'Unable to delete filter.');
+          }
+        }}
         onNavigate={handleNavigate}
       />
     );

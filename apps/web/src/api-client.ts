@@ -5,16 +5,20 @@ import type {
   ThemeAdminPluginItem,
   ThemeAdminSettingItem,
   ThemeAdminThemeItem,
+  ThemeAnnouncementItem,
   ThemeAuthView,
   ThemeCatalogEntry,
+  ThemeContentFilterItem,
   ThemeCreditBalance,
   ThemeCreditLedgerEntry,
   ThemeForumNode,
   ThemeNotificationPrefs,
   ThemePublicProfile,
   ThemeRenderedPost,
+  ThemeReportItem,
   ThemeSearchHit,
   ThemeThreadSummary,
+  ThemeThreadTag,
   ThemeUserSession,
 } from '@moiradi/theme-sdk';
 
@@ -205,6 +209,7 @@ export class MoiradiApiClient {
       readonly subject: string;
       readonly contentRaw: string;
       readonly contentFormat?: ContentFormat;
+      readonly tagIds?: readonly number[];
     },
   ): Promise<{ readonly thread: ThemeThreadSummary; readonly post: { readonly id: number } }> {
     return this.request('POST', `/forums/${forumId}/threads`, input);
@@ -566,5 +571,109 @@ export class MoiradiApiClient {
     readonly newPassword: string;
   }): Promise<{ readonly ok: boolean }> {
     return this.request('POST', '/auth/password-reset/confirm', input);
+  }
+
+  async listActiveAnnouncements(
+    forumId?: number,
+  ): Promise<{ readonly items: readonly ThemeAnnouncementItem[] }> {
+    const qs = forumId !== undefined ? `?forumId=${forumId}` : '';
+    return this.request('GET', `/announcements${qs}`);
+  }
+
+  async listTags(forumId?: number): Promise<{ readonly items: readonly ThemeThreadTag[] }> {
+    const qs = forumId !== undefined ? `?forumId=${forumId}` : '';
+    return this.request('GET', `/tags${qs}`);
+  }
+
+  async listThreadsByTagSlug(
+    slug: string,
+    page = 1,
+    pageSize = 20,
+  ): Promise<{
+    readonly tag: ThemeThreadTag;
+    readonly threads: PaginatedResponse<ThemeThreadSummary>;
+  }> {
+    return this.request(
+      'GET',
+      `/tags/${encodeURIComponent(slug)}/threads?page=${page}&pageSize=${pageSize}`,
+    );
+  }
+
+  async createReport(input: {
+    readonly targetType: 'thread' | 'post' | 'user';
+    readonly targetId: number;
+    readonly reason: string;
+  }): Promise<{ readonly report: ThemeReportItem }> {
+    return this.request('POST', '/reports', input);
+  }
+
+  async modListReports(
+    status?: 'open' | 'resolved' | 'dismissed',
+    page = 1,
+  ): Promise<PaginatedResponse<ThemeReportItem>> {
+    const qs = status ? `&status=${status}` : '';
+    return this.request('GET', `/mod/reports?page=${page}${qs}`);
+  }
+
+  async modResolveReport(
+    reportId: number,
+    input: { readonly status: 'resolved' | 'dismissed'; readonly resolutionNote: string },
+  ): Promise<{ readonly report: ThemeReportItem }> {
+    return this.request('PATCH', `/mod/reports/${reportId}`, input);
+  }
+
+  async modListQueue(
+    tab: 'pending' | 'recycle',
+    page = 1,
+  ): Promise<PaginatedResponse<ThemeThreadSummary>> {
+    return this.request('GET', `/mod/queue?tab=${tab}&page=${page}`);
+  }
+
+  async modApproveThread(threadId: number): Promise<{ readonly thread: ThemeThreadSummary }> {
+    return this.request('POST', `/mod/threads/${threadId}/approve`, {});
+  }
+
+  async modRestoreThread(threadId: number): Promise<{ readonly thread: ThemeThreadSummary }> {
+    return this.request('POST', `/mod/threads/${threadId}/restore`, {});
+  }
+
+  async modListAnnouncements(): Promise<{ readonly items: readonly ThemeAnnouncementItem[] }> {
+    return this.request('GET', '/mod/announcements');
+  }
+
+  async modCreateAnnouncement(input: {
+    readonly title: string;
+    readonly content: string;
+    readonly scopeForumIds?: readonly number[];
+  }): Promise<{ readonly announcement: ThemeAnnouncementItem }> {
+    return this.request('POST', '/mod/announcements', input);
+  }
+
+  async modDeleteAnnouncement(id: number): Promise<{ readonly ok: boolean }> {
+    return this.request('DELETE', `/mod/announcements/${id}`);
+  }
+
+  async modListFilters(): Promise<{ readonly items: readonly ThemeContentFilterItem[] }> {
+    return this.request('GET', '/mod/filters');
+  }
+
+  async modCreateFilter(input: {
+    readonly pattern: string;
+    readonly matchType: 'literal' | 'regex';
+    readonly action: 'replace' | 'moderate' | 'block';
+    readonly replacement: string;
+  }): Promise<{ readonly filter: ThemeContentFilterItem }> {
+    return this.request('POST', '/mod/filters', input);
+  }
+
+  async modUpdateFilter(
+    id: number,
+    patch: { readonly isEnabled?: boolean },
+  ): Promise<{ readonly filter: ThemeContentFilterItem }> {
+    return this.request('PATCH', `/mod/filters/${id}`, patch);
+  }
+
+  async modDeleteFilter(id: number): Promise<{ readonly ok: boolean }> {
+    return this.request('DELETE', `/mod/filters/${id}`);
   }
 }
