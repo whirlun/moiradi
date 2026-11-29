@@ -1,4 +1,4 @@
-import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { UserStatus } from '@moiradi/shared';
 import {
   type LegacySecquesInput,
@@ -11,6 +11,61 @@ import {
 
 const FORMHASH_WINDOW_SEC = 1800; // 30-minute rolling CSRF window
 const DEFAULT_SESSION_TTL_SEC = 60 * 60 * 24 * 30; // 30 days
+const EMAIL_VERIFY_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000; // 1 hour
+const USERNAME_RE = /^[a-zA-Z0-9_-]{3,32}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export const AUTH_HOOKS = {
+  VERIFY_CAPTCHA: 'auth.verifyCaptcha',
+} as const;
+
+export interface CaptchaVerifyState {
+  readonly passed: boolean;
+  readonly reason?: string;
+}
+
+export interface CaptchaVerifyContext {
+  readonly action: 'register' | 'password_reset' | 'login';
+  readonly token?: string;
+  readonly ip: string;
+}
+
+export type VerificationTokenType =
+  | 'email_verify'
+  | 'password_reset'
+  | 'magic_login'
+  | 'email_change'
+  | 'invite';
+
+export interface VerificationTokenRecord {
+  readonly id: number;
+  readonly userId: number | null;
+  readonly type: VerificationTokenType;
+  readonly identifier: string;
+  readonly tokenHash: string;
+  readonly expiresAt: Date;
+  readonly consumedAt: Date | null;
+  readonly createdAt: Date;
+}
+
+export interface CreateUserInput {
+  readonly username: string;
+  readonly displayName: string;
+  readonly email: string;
+  readonly passwordHash: string;
+  readonly status: UserStatus;
+  readonly now: Date;
+}
+
+export interface CreateVerificationTokenInput {
+  readonly userId: number | null;
+  readonly type: VerificationTokenType;
+  readonly identifier: string;
+  readonly tokenHash: string;
+  readonly expiresAt: Date;
+  readonly createdAt: Date;
+}
 
 export interface AuthUserSummary {
   readonly id: number;
@@ -44,6 +99,14 @@ export interface AuthStore {
   findSessionByTokenHash(tokenHash: string): Promise<AuthSessionRecord | null>;
   revokeSessionByTokenHash(tokenHash: string, revokedAt: Date): Promise<void>;
   revokeAllSessionsForUser(userId: number, revokedAt: Date): Promise<void>;
+  createUser?(input: CreateUserInput): Promise<AuthUserSummary>;
+  createVerificationToken?(input: CreateVerificationTokenInput): Promise<VerificationTokenRecord>;
+  consumeVerificationToken?(
+    type: VerificationTokenType,
+    tokenHash: string,
+    now: Date,
+  ): Promise<VerificationTokenRecord | null>;
+  markEmailVerified?(userId: number, verifiedAt: Date): Promise<void>;
 }
 
 export interface RequestAuthContext {
@@ -80,12 +143,52 @@ export type LoginResult =
       readonly requiresSecques: boolean;
     };
 
+export type AuthHookApplier = <TValue>(
+  hookName: string,
+  initialValue: TValue,
+  context: Record<string, unknown>,
+) => Promise<TValue>;
+
 export interface AuthServiceOptions {
   readonly store: AuthStore;
   readonly sessionSecret: string;
   readonly sessionTtlSec?: number;
+  readonly applyHook?: AuthHookApplier;
+  readonly requireEmailVerification?: boolean;
   readonly now?: () => Date;
 }
+
+export interface RegisterInput {
+  readonly username: string;
+  readonly email: string;
+  readonly password: string;
+  readonly displayName?: string;
+  readonly captchaToken?: string;
+  readonly ip: string;
+  readonly userAgent: string;
+}
+
+export type RegisterResult =
+  | {
+      readonly ok: true;
+      readonly user: AuthUserSummary;
+      readonly rawToken: string | null;
+      readonly session: AuthSessionRecord | null;
+      readonly verificationToken: string | null;
+      readonly requiresEmailVerification: boolean;
+    }
+  | {
+      readonly ok: false;
+      readonly code:
+        | 'REGISTRATION_UNAVAILABLE'
+        | 'CAPTCHA_FAILED'
+        | 'INVALID_USERNAME'
+        | 'INVALID_EMAIL'
+        | 'WEAK_PASSWORD'
+        | 'USERNAME_TAKEN'
+        | 'EMAIL_TAKEN';
+      readonly message: string;
+    };
 
 const CSRF_HEX_LEN = 32; // 128-bit CSRF token
 
@@ -140,6 +243,8 @@ export class AuthService {
   private readonly store: AuthStore;
   private readonly sessionSecret: string;
   private readonly sessionTtlSec: number;
+  private readonly applyHook: AuthHookApplier | undefined;
+  private readonly requireEmailVerification: boolean;
   private readonly now: () => Date;
 
   constructor(options: AuthServiceOptions) {
@@ -149,7 +254,20 @@ export class AuthService {
     this.store = options.store;
     this.sessionSecret = options.sessionSecret;
     this.sessionTtlSec = options.sessionTtlSec ?? DEFAULT_SESSION_TTL_SEC;
+    this.applyHook = options.applyHook;
+    this.requireEmailVerification = options.requireEmailVerification ?? false;
     this.now = options.now ?? (() => new Date());
+  }
+
+  private async verifyCaptcha(ctx: CaptchaVerifyContext): Promise<CaptchaVerifyState> {
+    if (!this.applyHook) {
+      return { passed: true };
+    }
+    return this.applyHook<CaptchaVerifyState>(
+      AUTH_HOOKS.VERIFY_CAPTCHA,
+      { passed: true },
+      ctx as unknown as Record<string, unknown>,
+    );
   }
 
   public async loginWithPassword(input: LoginInput): Promise<LoginResult> {
@@ -290,6 +408,241 @@ export class AuthService {
     }
     const nextHash = await hashPassword(newPassword);
     await this.store.upgradeCredential(userId, nextHash);
+    return { ok: true };
+  }
+
+  public async registerWithPassword(input: RegisterInput): Promise<RegisterResult> {
+    if (!this.store.createUser) {
+      return {
+        ok: false,
+        code: 'REGISTRATION_UNAVAILABLE',
+        message: 'Registration is not enabled on this server.',
+      };
+    }
+
+    const captcha = await this.verifyCaptcha({
+      action: 'register',
+      ...(input.captchaToken !== undefined ? { token: input.captchaToken } : {}),
+      ip: input.ip,
+    });
+    if (!captcha.passed) {
+      return {
+        ok: false,
+        code: 'CAPTCHA_FAILED',
+        message: captcha.reason ?? 'Anti-bot verification failed.',
+      };
+    }
+
+    const username = input.username.trim();
+    const email = input.email.trim().toLowerCase();
+    const displayName = input.displayName?.trim() || username;
+
+    if (!USERNAME_RE.test(username)) {
+      return {
+        ok: false,
+        code: 'INVALID_USERNAME',
+        message:
+          'Username must be 3–32 characters using letters, numbers, underscores, or hyphens.',
+      };
+    }
+    if (!EMAIL_RE.test(email)) {
+      return {
+        ok: false,
+        code: 'INVALID_EMAIL',
+        message: 'Please provide a valid email address.',
+      };
+    }
+    if (input.password.length < 8) {
+      return {
+        ok: false,
+        code: 'WEAK_PASSWORD',
+        message: 'Password must be at least 8 characters.',
+      };
+    }
+
+    const existingByUsername = await this.store.findUserForLogin(username);
+    if (existingByUsername) {
+      return {
+        ok: false,
+        code: 'USERNAME_TAKEN',
+        message: 'That username is already registered.',
+      };
+    }
+    const existingByEmail = await this.store.findUserForLogin(email);
+    if (existingByEmail) {
+      return {
+        ok: false,
+        code: 'EMAIL_TAKEN',
+        message: 'That email address is already registered.',
+      };
+    }
+
+    const now = this.now();
+    const passwordHash = await hashPassword(input.password);
+    const status: UserStatus = this.requireEmailVerification ? 'pending' : 'active';
+    const user = await this.store.createUser({
+      username,
+      displayName,
+      email,
+      passwordHash,
+      status,
+      now,
+    });
+
+    let verificationToken: string | null = null;
+    if (this.store.createVerificationToken) {
+      verificationToken = randomBytes(32).toString('hex');
+      await this.store.createVerificationToken({
+        userId: user.id,
+        type: 'email_verify',
+        identifier: email,
+        tokenHash: hashSessionToken(verificationToken),
+        expiresAt: new Date(now.getTime() + EMAIL_VERIFY_TTL_MS),
+        createdAt: now,
+      });
+    }
+
+    if (this.requireEmailVerification) {
+      return {
+        ok: true,
+        user,
+        rawToken: null,
+        session: null,
+        verificationToken,
+        requiresEmailVerification: true,
+      };
+    }
+
+    const { rawToken, tokenHash } = generateSessionToken();
+    const session: AuthSessionRecord = {
+      id: randomUUID(),
+      userId: user.id,
+      tokenHash,
+      ip: input.ip,
+      userAgent: input.userAgent.slice(0, 512),
+      deviceLabel: '',
+      expiresAt: new Date(now.getTime() + this.sessionTtlSec * 1000),
+      lastActiveAt: now,
+      revokedAt: null,
+    };
+    await this.store.createSession(session);
+
+    return {
+      ok: true,
+      user,
+      rawToken,
+      session,
+      verificationToken,
+      requiresEmailVerification: false,
+    };
+  }
+
+  public async verifyEmailToken(
+    rawToken: string,
+  ): Promise<
+    { readonly ok: true } | { readonly ok: false; readonly code: 'INVALID_OR_EXPIRED_TOKEN' }
+  > {
+    if (!rawToken.trim() || !this.store.consumeVerificationToken || !this.store.markEmailVerified) {
+      return { ok: false, code: 'INVALID_OR_EXPIRED_TOKEN' };
+    }
+    const now = this.now();
+    const consumed = await this.store.consumeVerificationToken(
+      'email_verify',
+      hashSessionToken(rawToken.trim()),
+      now,
+    );
+    if (!consumed || consumed.userId === null) {
+      return { ok: false, code: 'INVALID_OR_EXPIRED_TOKEN' };
+    }
+    await this.store.markEmailVerified(consumed.userId, now);
+    return { ok: true };
+  }
+
+  public async requestPasswordReset(input: {
+    readonly identifier: string;
+    readonly ip: string;
+    readonly captchaToken?: string;
+  }): Promise<
+    | { readonly ok: true; readonly resetToken: string | null }
+    | { readonly ok: false; readonly code: 'CAPTCHA_FAILED'; readonly message: string }
+  > {
+    const captcha = await this.verifyCaptcha({
+      action: 'password_reset',
+      ...(input.captchaToken !== undefined ? { token: input.captchaToken } : {}),
+      ip: input.ip,
+    });
+    if (!captcha.passed) {
+      return {
+        ok: false,
+        code: 'CAPTCHA_FAILED',
+        message: captcha.reason ?? 'Anti-bot verification failed.',
+      };
+    }
+
+    if (!this.store.createVerificationToken) {
+      return { ok: true, resetToken: null };
+    }
+
+    const found = await this.store.findUserForLogin(input.identifier.trim());
+    if (!found || found.user.status === 'deleted' || found.user.status === 'banned') {
+      // Anti-enumeration: always succeed even when account is not found
+      return { ok: true, resetToken: null };
+    }
+
+    const now = this.now();
+    const resetToken = randomBytes(32).toString('hex');
+    await this.store.createVerificationToken({
+      userId: found.user.id,
+      type: 'password_reset',
+      identifier: found.user.email ?? found.user.username,
+      tokenHash: hashSessionToken(resetToken),
+      expiresAt: new Date(now.getTime() + PASSWORD_RESET_TTL_MS),
+      createdAt: now,
+    });
+    return { ok: true, resetToken };
+  }
+
+  public async confirmPasswordReset(input: {
+    readonly token: string;
+    readonly newPassword: string;
+  }): Promise<
+    | { readonly ok: true }
+    | {
+        readonly ok: false;
+        readonly code: 'WEAK_PASSWORD' | 'INVALID_OR_EXPIRED_TOKEN';
+        readonly message: string;
+      }
+  > {
+    if (input.newPassword.length < 8) {
+      return {
+        ok: false,
+        code: 'WEAK_PASSWORD',
+        message: 'New password must be at least 8 characters.',
+      };
+    }
+    if (!input.token.trim() || !this.store.consumeVerificationToken) {
+      return {
+        ok: false,
+        code: 'INVALID_OR_EXPIRED_TOKEN',
+        message: 'Reset link is invalid or has expired.',
+      };
+    }
+    const now = this.now();
+    const consumed = await this.store.consumeVerificationToken(
+      'password_reset',
+      hashSessionToken(input.token.trim()),
+      now,
+    );
+    if (!consumed || consumed.userId === null) {
+      return {
+        ok: false,
+        code: 'INVALID_OR_EXPIRED_TOKEN',
+        message: 'Reset link is invalid or has expired.',
+      };
+    }
+    const nextHash = await hashPassword(input.newPassword);
+    await this.store.upgradeCredential(consumed.userId, nextHash);
+    await this.store.revokeAllSessionsForUser(consumed.userId, now);
     return { ok: true };
   }
 }

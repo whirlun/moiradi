@@ -1,9 +1,14 @@
+import { definePlugin } from '@moiradi/plugin-sdk';
 import { describe, expect, it } from 'vitest';
+import { MoiradiKernel } from '../kernel.js';
 import {
+  AUTH_HOOKS,
   AuthService,
   type AuthSessionRecord,
   type AuthStore,
   type AuthUserSummary,
+  type CaptchaVerifyState,
+  type VerificationTokenRecord,
   computeCsrfToken,
   verifyCsrfToken,
 } from './auth-service.js';
@@ -17,6 +22,7 @@ import {
 function createInMemoryAuthStore(
   initialUsers: ReadonlyArray<{ readonly user: AuthUserSummary; credential: StoredCredential }>,
 ): AuthStore & {
+  readonly users: Map<number, AuthUserSummary>;
   readonly sessions: Map<string, AuthSessionRecord>;
   readonly creds: Map<number, StoredCredential>;
 } {
@@ -30,6 +36,7 @@ function createInMemoryAuthStore(
   }
 
   return {
+    users: usersById,
     sessions,
     creds,
     async findUserForLogin(identifier) {
@@ -234,5 +241,142 @@ describe('AuthService & 128-bit CSRF', () => {
     await service.revokeAllSessions(8);
     expect((await service.resolveSession(s1.rawToken, '127.0.0.1')).userId).toBeNull();
     expect((await service.resolveSession(s2.rawToken, '127.0.0.1')).userId).toBeNull();
+  });
+
+  it('supports registration, email verification, password reset, and pluggable auth.verifyCaptcha hook', async () => {
+    const store = createInMemoryAuthStore([]);
+    const tokens: VerificationTokenRecord[] = [];
+    let nextId = 100;
+    let nextTokId = 1;
+
+    const fullStore: AuthStore = {
+      ...store,
+      async createUser(input) {
+        const user: AuthUserSummary = {
+          id: nextId++,
+          username: input.username,
+          displayName: input.displayName,
+          email: input.email,
+          status: input.status,
+          primaryRoleId: 2,
+          roleSlugs: ['member'],
+        };
+        store.users.set(user.id, user);
+        store.creds.set(user.id, {
+          passwordHash: input.passwordHash,
+          legacyUcHash: null,
+          legacyUcSalt: null,
+        });
+        return user;
+      },
+      async createVerificationToken(input) {
+        const rec: VerificationTokenRecord = {
+          id: nextTokId++,
+          ...input,
+          consumedAt: null,
+        };
+        tokens.push(rec);
+        return rec;
+      },
+      async consumeVerificationToken(type, tokenHash, now) {
+        const idx = tokens.findIndex(
+          (t) =>
+            t.type === type &&
+            t.tokenHash === tokenHash &&
+            t.consumedAt === null &&
+            t.expiresAt.getTime() > now.getTime(),
+        );
+        const found = tokens[idx];
+        if (!found) return null;
+        const consumed: VerificationTokenRecord = { ...found, consumedAt: now };
+        tokens[idx] = consumed;
+        return consumed;
+      },
+      async markEmailVerified(userId) {
+        const u = store.users.get(userId);
+        if (u) store.users.set(userId, { ...u, status: 'active' });
+      },
+    };
+
+    const kernel = new MoiradiKernel();
+    kernel.registerPlugin(
+      definePlugin({
+        manifest: { id: 'test-captcha', name: 'Test Captcha', version: '0.1.0', ring: 2 },
+        register(ctx) {
+          ctx.hooks.register<CaptchaVerifyState, Record<string, unknown>>(
+            AUTH_HOOKS.VERIFY_CAPTCHA,
+            (state, hookCtx) => {
+              const { token } = hookCtx ?? {};
+              if (token !== 'good-captcha') {
+                return { passed: false, reason: 'Captcha token rejected' };
+              }
+              return state;
+            },
+          );
+        },
+      }),
+    );
+    await kernel.start();
+
+    const service = new AuthService({
+      store: fullStore,
+      sessionSecret: secret,
+      applyHook: (name, init, ctx) => kernel.applyHook(name, init, ctx),
+    });
+
+    // Captcha hook blocks registration when token is invalid
+    const blocked = await service.registerWithPassword({
+      username: 'dave',
+      email: 'dave@example.com',
+      password: 'password123',
+      captchaToken: 'bad',
+      ip: '127.0.0.1',
+      userAgent: 'vitest',
+    });
+    expect(blocked).toMatchObject({ ok: false, code: 'CAPTCHA_FAILED' });
+
+    // Valid captcha succeeds and issues verification token
+    const reg = await service.registerWithPassword({
+      username: 'dave',
+      email: 'dave@example.com',
+      password: 'password123',
+      captchaToken: 'good-captcha',
+      ip: '127.0.0.1',
+      userAgent: 'vitest',
+    });
+    expect(reg.ok).toBe(true);
+    if (!reg.ok || !reg.verificationToken || !reg.rawToken) return;
+
+    // Email verification token is single-use
+    expect(await service.verifyEmailToken(reg.verificationToken)).toEqual({ ok: true });
+    expect(await service.verifyEmailToken(reg.verificationToken)).toEqual({
+      ok: false,
+      code: 'INVALID_OR_EXPIRED_TOKEN',
+    });
+
+    // Password reset revokes existing sessions and updates password
+    const resetReq = await service.requestPasswordReset({
+      identifier: 'dave@example.com',
+      captchaToken: 'good-captcha',
+      ip: '127.0.0.1',
+    });
+    expect(resetReq.ok).toBe(true);
+    if (!resetReq.ok || !resetReq.resetToken) return;
+
+    const confirm = await service.confirmPasswordReset({
+      token: resetReq.resetToken,
+      newPassword: 'newpassword456',
+    });
+    expect(confirm).toEqual({ ok: true });
+    expect((await service.resolveSession(reg.rawToken, '127.0.0.1')).userId).toBeNull();
+
+    // New password logs in cleanly
+    const relogin = await service.loginWithPassword({
+      identifier: 'dave',
+      password: 'newpassword456',
+      ip: '127.0.0.1',
+      userAgent: 'vitest',
+    });
+    expect(relogin.ok).toBe(true);
   });
 });
