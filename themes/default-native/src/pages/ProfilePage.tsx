@@ -110,11 +110,11 @@ export function ProfilePage({
           <div className="flex items-center gap-2 shrink-0">
             {isSelf ? (
               <a
-                href="/settings/appearance"
-                onClick={handleLink('/settings/appearance')}
+                href="/settings/profile"
+                onClick={handleLink('/settings/profile')}
                 className="btn btn-ghost btn-sm border border-base-300"
               >
-                Settings
+                Edit profile
               </a>
             ) : canInteract ? (
               <>

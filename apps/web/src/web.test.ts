@@ -15,6 +15,15 @@ describe('@moiradi/web router & typed API client', () => {
     expect(parseAppRoute('/f/12/new')).toEqual({ name: 'composer', forumId: 12 });
     expect(parseAppRoute('/t/99?page=2')).toEqual({ name: 'thread', threadId: 99, page: 2 });
     expect(parseAppRoute('/login')).toEqual({ name: 'login' });
+    expect(parseAppRoute('/register')).toEqual({ name: 'register' });
+    expect(parseAppRoute('/password-reset?token=abc')).toEqual({
+      name: 'password_reset',
+      token: 'abc',
+    });
+    expect(parseAppRoute('/verify-email?token=xyz')).toEqual({
+      name: 'verify_email',
+      token: 'xyz',
+    });
     expect(parseAppRoute('/notifications')).toEqual({ name: 'notifications' });
     expect(parseAppRoute('/messages')).toEqual({ name: 'messages', conversationId: null });
     expect(parseAppRoute('/messages/7')).toEqual({ name: 'messages', conversationId: 7 });

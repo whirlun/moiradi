@@ -11,6 +11,9 @@ export type AppRoute =
   | { readonly name: 'composer'; readonly forumId: number }
   | { readonly name: 'thread'; readonly threadId: number; readonly page: number }
   | { readonly name: 'login' }
+  | { readonly name: 'register' }
+  | { readonly name: 'password_reset'; readonly token: string }
+  | { readonly name: 'verify_email'; readonly token: string }
   | { readonly name: 'notifications' }
   | { readonly name: 'messages'; readonly conversationId: number | null }
   | { readonly name: 'settings'; readonly section: SettingsRouteSection }
@@ -44,6 +47,15 @@ export function parseAppRoute(rawUrl: string): AppRoute {
   }
   if (pathname === '/login') {
     return { name: 'login' };
+  }
+  if (pathname === '/register') {
+    return { name: 'register' };
+  }
+  if (pathname === '/password-reset') {
+    return { name: 'password_reset', token: params.get('token') ?? '' };
+  }
+  if (pathname === '/verify-email') {
+    return { name: 'verify_email', token: params.get('token') ?? '' };
   }
   if (pathname === '/notifications') {
     return { name: 'notifications' };

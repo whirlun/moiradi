@@ -535,4 +535,36 @@ export class MoiradiApiClient {
   ): Promise<PaginatedResponse<ThemeCreditLedgerEntry>> {
     return this.request('GET', `/credits/ledger?page=${page}&pageSize=${pageSize}`);
   }
+
+  async register(input: {
+    readonly username: string;
+    readonly email: string;
+    readonly password: string;
+    readonly displayName?: string;
+    readonly captchaToken?: string;
+  }): Promise<{
+    readonly ok: boolean;
+    readonly requiresEmailVerification: boolean;
+    readonly devVerificationToken?: string;
+  }> {
+    return this.request('POST', '/auth/register', input);
+  }
+
+  async verifyEmail(token: string): Promise<{ readonly ok: boolean }> {
+    return this.request('POST', '/auth/verify-email', { token });
+  }
+
+  async requestPasswordReset(input: {
+    readonly identifier: string;
+    readonly captchaToken?: string;
+  }): Promise<{ readonly ok: boolean; readonly devResetToken?: string }> {
+    return this.request('POST', '/auth/password-reset/request', input);
+  }
+
+  async confirmPasswordReset(input: {
+    readonly token: string;
+    readonly newPassword: string;
+  }): Promise<{ readonly ok: boolean }> {
+    return this.request('POST', '/auth/password-reset/confirm', input);
+  }
 }

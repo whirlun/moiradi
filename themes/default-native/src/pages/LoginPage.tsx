@@ -131,6 +131,31 @@ export function LoginPage({
           >
             {submitting ? 'Signing in…' : 'Sign in'}
           </button>
+
+          <div className="flex items-center justify-between text-xs text-base-content/65 pt-1">
+            <a
+              href="/register"
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                onNavigate('/register');
+              }}
+              className="link link-primary font-medium"
+            >
+              Create an account
+            </a>
+            <a
+              href="/password-reset"
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                onNavigate('/password-reset');
+              }}
+              className="link link-hover"
+            >
+              Forgot password?
+            </a>
+          </div>
         </form>
       </div>
     </div>

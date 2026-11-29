@@ -12,10 +12,13 @@ import { LoginPage } from './pages/LoginPage.js';
 import { MessagesPage } from './pages/MessagesPage.js';
 import { NotFoundPage } from './pages/NotFoundPage.js';
 import { NotificationsPage } from './pages/NotificationsPage.js';
+import { PasswordResetPage } from './pages/PasswordResetPage.js';
 import { ProfilePage } from './pages/ProfilePage.js';
+import { RegisterPage } from './pages/RegisterPage.js';
 import { SearchPage } from './pages/SearchPage.js';
 import { SettingsPage } from './pages/SettingsPage.js';
 import { ThreadPage } from './pages/ThreadPage.js';
+import { VerifyEmailPage } from './pages/VerifyEmailPage.js';
 
 export { Composer } from './components/Composer.js';
 export { DefaultLayout } from './components/Layout.js';
@@ -31,10 +34,13 @@ export { LoginPage } from './pages/LoginPage.js';
 export { MessagesPage } from './pages/MessagesPage.js';
 export { NotFoundPage } from './pages/NotFoundPage.js';
 export { NotificationsPage } from './pages/NotificationsPage.js';
+export { PasswordResetPage } from './pages/PasswordResetPage.js';
 export { ProfilePage } from './pages/ProfilePage.js';
+export { RegisterPage } from './pages/RegisterPage.js';
 export { SearchPage } from './pages/SearchPage.js';
 export { SettingsPage } from './pages/SettingsPage.js';
 export { ThreadPage } from './pages/ThreadPage.js';
+export { VerifyEmailPage } from './pages/VerifyEmailPage.js';
 
 export const defaultNativeTheme = defineTheme({
   manifest: {
@@ -57,6 +63,9 @@ export const defaultNativeTheme = defineTheme({
     thread: ThreadPage,
     composer: ComposerPage,
     login: LoginPage,
+    register: RegisterPage,
+    passwordReset: PasswordResetPage,
+    verifyEmail: VerifyEmailPage,
     notifications: NotificationsPage,
     messages: MessagesPage,
     settings: SettingsPage,

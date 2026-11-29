@@ -11,7 +11,9 @@ import type {
   MessagesPageProps,
   NotFoundPageProps,
   NotificationsPageProps,
+  PasswordResetPageProps,
   ProfilePageProps,
+  RegisterPageProps,
   SearchPageProps,
   SettingsPageProps,
   ThemeAdminAuditItem,
@@ -40,6 +42,7 @@ import type {
   ThemeUploadedAttachment,
   ThemeUserSession,
   ThreadPageProps,
+  VerifyEmailPageProps,
 } from '@moiradi/theme-sdk';
 import {
   type ComponentType,
@@ -150,10 +153,21 @@ function AppShell({
   const [replySubmitting, setReplySubmitting] = useState(false);
   const [replyError, setReplyError] = useState<string | null>(null);
 
-  // Login state
+  // Login, Registration & Password Reset state
   const [loginSubmitting, setLoginSubmitting] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [requiresSecques, setRequiresSecques] = useState(false);
+  const [registerSubmitting, setRegisterSubmitting] = useState(false);
+  const [registerError, setRegisterError] = useState<string | null>(null);
+  const [registerNotice, setRegisterNotice] = useState<string | null>(null);
+  const [resetSubmitting, setResetSubmitting] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [resetRequestSent, setResetRequestSent] = useState(false);
+  const [devResetToken, setDevResetToken] = useState<string | null>(null);
+  const [resetCompleted, setResetCompleted] = useState(false);
+  const [verifySubmitting, setVerifySubmitting] = useState(false);
+  const [verifyCompleted, setVerifyCompleted] = useState(false);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
 
   // Notifications state
   const [notifUnreadOnly, setNotifUnreadOnly] = useState(false);
@@ -968,6 +982,18 @@ function AppShell({
     activeTheme.pages?.login,
     defaultNativeTheme.pages?.login,
   );
+  const RegisterComponent = resolveComponent<RegisterPageProps>(
+    activeTheme.pages?.register,
+    defaultNativeTheme.pages?.register,
+  );
+  const PasswordResetComponent = resolveComponent<PasswordResetPageProps>(
+    activeTheme.pages?.passwordReset,
+    defaultNativeTheme.pages?.passwordReset,
+  );
+  const VerifyEmailComponent = resolveComponent<VerifyEmailPageProps>(
+    activeTheme.pages?.verifyEmail,
+    defaultNativeTheme.pages?.verifyEmail,
+  );
   const NotificationsComponent = resolveComponent<NotificationsPageProps>(
     activeTheme.pages?.notifications,
     defaultNativeTheme.pages?.notifications,
@@ -1160,6 +1186,102 @@ function AppShell({
         error={loginError}
         requiresSecques={requiresSecques}
         onSubmit={(input) => void handleLogin(input)}
+        onNavigate={handleNavigate}
+      />
+    );
+  } else if (route.name === 'register') {
+    pageNode = (
+      <RegisterComponent
+        siteName={siteName}
+        authenticated={Boolean(auth?.authenticated)}
+        submitting={registerSubmitting}
+        error={registerError}
+        verificationNotice={registerNotice}
+        onSubmit={async (input) => {
+          setRegisterSubmitting(true);
+          setRegisterError(null);
+          try {
+            const res = await store.api.register(input);
+            if (res.requiresEmailVerification) {
+              setRegisterNotice(
+                res.devVerificationToken
+                  ? `Account created! Dev verification token: ${res.devVerificationToken}`
+                  : 'Account created! Please check your email to verify your address.',
+              );
+            } else {
+              await store.hydrateSession();
+              store.pushToast('success', 'Welcome! Your account is ready.');
+              handleNavigate('/');
+            }
+          } catch (err) {
+            setRegisterError(err instanceof Error ? err.message : 'Unable to register.');
+          } finally {
+            setRegisterSubmitting(false);
+          }
+        }}
+        onNavigate={handleNavigate}
+      />
+    );
+  } else if (route.name === 'password_reset') {
+    pageNode = (
+      <PasswordResetComponent
+        siteName={siteName}
+        initialToken={route.token}
+        submitting={resetSubmitting}
+        error={resetError}
+        requestSent={resetRequestSent}
+        devResetToken={devResetToken}
+        resetCompleted={resetCompleted}
+        onRequestReset={async (input) => {
+          setResetSubmitting(true);
+          setResetError(null);
+          try {
+            const res = await store.api.requestPasswordReset(input);
+            setResetRequestSent(true);
+            setDevResetToken(res.devResetToken ?? null);
+          } catch (err) {
+            setResetError(err instanceof Error ? err.message : 'Unable to request reset.');
+          } finally {
+            setResetSubmitting(false);
+          }
+        }}
+        onConfirmReset={async (input) => {
+          setResetSubmitting(true);
+          setResetError(null);
+          try {
+            await store.api.confirmPasswordReset(input);
+            setResetCompleted(true);
+            store.pushToast('success', 'Password updated. Please sign in.');
+          } catch (err) {
+            setResetError(err instanceof Error ? err.message : 'Unable to reset password.');
+          } finally {
+            setResetSubmitting(false);
+          }
+        }}
+        onNavigate={handleNavigate}
+      />
+    );
+  } else if (route.name === 'verify_email') {
+    pageNode = (
+      <VerifyEmailComponent
+        siteName={siteName}
+        initialToken={route.token}
+        submitting={verifySubmitting}
+        verified={verifyCompleted}
+        error={verifyError}
+        onVerify={async (token) => {
+          setVerifySubmitting(true);
+          setVerifyError(null);
+          try {
+            await store.api.verifyEmail(token);
+            setVerifyCompleted(true);
+            store.pushToast('success', 'Email verified.');
+          } catch (err) {
+            setVerifyError(err instanceof Error ? err.message : 'Verification failed.');
+          } finally {
+            setVerifySubmitting(false);
+          }
+        }}
         onNavigate={handleNavigate}
       />
     );

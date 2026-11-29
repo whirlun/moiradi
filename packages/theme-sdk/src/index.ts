@@ -150,6 +150,9 @@ export interface ThemePagesMap {
   readonly thread?: unknown;
   readonly composer?: unknown;
   readonly login?: unknown;
+  readonly register?: unknown;
+  readonly passwordReset?: unknown;
+  readonly verifyEmail?: unknown;
   readonly notifications?: unknown;
   readonly messages?: unknown;
   readonly settings?: unknown;
@@ -380,6 +383,51 @@ export interface LoginPageProps {
     readonly password: string;
     readonly secques?: { readonly questionId: number; readonly answer: string };
   }) => Promise<void> | void;
+  readonly onNavigate: (path: string) => void;
+}
+
+export interface RegisterPageProps {
+  readonly siteName: string;
+  readonly authenticated: boolean;
+  readonly submitting: boolean;
+  readonly error: string | null;
+  readonly verificationNotice: string | null;
+  readonly onSubmit: (input: {
+    readonly username: string;
+    readonly email: string;
+    readonly password: string;
+    readonly displayName?: string;
+    readonly captchaToken?: string;
+  }) => Promise<void> | void;
+  readonly onNavigate: (path: string) => void;
+}
+
+export interface PasswordResetPageProps {
+  readonly siteName: string;
+  readonly initialToken?: string;
+  readonly submitting: boolean;
+  readonly error: string | null;
+  readonly requestSent: boolean;
+  readonly devResetToken?: string | null;
+  readonly resetCompleted: boolean;
+  readonly onRequestReset: (input: {
+    readonly identifier: string;
+    readonly captchaToken?: string;
+  }) => Promise<void> | void;
+  readonly onConfirmReset: (input: {
+    readonly token: string;
+    readonly newPassword: string;
+  }) => Promise<void> | void;
+  readonly onNavigate: (path: string) => void;
+}
+
+export interface VerifyEmailPageProps {
+  readonly siteName: string;
+  readonly initialToken?: string;
+  readonly submitting: boolean;
+  readonly verified: boolean;
+  readonly error: string | null;
+  readonly onVerify: (token: string) => Promise<void> | void;
   readonly onNavigate: (path: string) => void;
 }
 
