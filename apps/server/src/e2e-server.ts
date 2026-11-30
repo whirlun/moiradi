@@ -34,6 +34,7 @@ import {
   type UserBalanceRecord,
   type UserNotificationPrefs,
   type UserProfileStore,
+  buildAdminDashboardStats,
 } from '@moiradi/db';
 import {
   type AuthSessionRecord,
@@ -619,31 +620,131 @@ async function main() {
       return rec;
     },
     async listAuditLogs(input) {
+      const filtered = auditLogs.filter((l) => {
+        if (input.action && !l.action.includes(input.action)) return false;
+        if (input.targetType && l.targetType !== input.targetType) return false;
+        return true;
+      });
+      const start = (input.page - 1) * input.pageSize;
       return {
-        items: auditLogs,
-        total: auditLogs.length,
+        items: filtered.slice(start, start + input.pageSize),
+        total: filtered.length,
         page: input.page,
         pageSize: input.pageSize,
       };
     },
     async listUsers(input) {
+      const q = input.query?.toLowerCase();
+      const all = [...registeredUsers.values()]
+        .map((e) => ({
+          id: e.user.id,
+          username: e.user.username,
+          email: e.user.email,
+          status: e.user.status,
+          roleSlugs: e.user.roleSlugs,
+          createdAt: now,
+        }))
+        .filter((u) => {
+          if (input.status && u.status !== input.status) return false;
+          if (
+            q &&
+            !u.username.toLowerCase().includes(q) &&
+            !(u.email ?? '').toLowerCase().includes(q)
+          ) {
+            return false;
+          }
+          return true;
+        });
+      const start = (input.page - 1) * input.pageSize;
       return {
-        items: [
-          {
-            id: aliceUser.id,
-            username: aliceUser.username,
-            email: aliceUser.email,
-            status: 'active',
-            createdAt: now,
-          },
-        ],
-        total: 1,
+        items: all.slice(start, start + input.pageSize),
+        total: all.length,
         page: input.page,
         pageSize: input.pageSize,
       };
     },
-    async updateUserStatus() {
+    async updateUserStatus(userId, status) {
+      const entry = registeredUsers.get(userId);
+      if (!entry) return false;
+      entry.user = { ...entry.user, status };
       return true;
+    },
+    async setUserRole(userId, roleSlug) {
+      const entry = registeredUsers.get(userId);
+      if (!entry) return false;
+      const roleSlugs = roleSlug === 'member' ? ['member'] : [roleSlug, 'member'];
+      entry.user = { ...entry.user, roleSlugs };
+      return true;
+    },
+    async createForum(input) {
+      const nextForumId = Math.max(0, ...forums.keys()) + 1;
+      const rec: ForumRecord = {
+        id: nextForumId,
+        parentId: input.parentId,
+        isCategory: input.isCategory,
+        name: input.name,
+        slug: input.slug,
+        description: input.description,
+        rules: null,
+        iconUrl: null,
+        displayOrder: input.displayOrder,
+        visibility: input.visibility,
+        themeOverrideId: null,
+        threadsCount: 0,
+        postsCount: 0,
+        todayPostsCount: 0,
+        lastPostId: null,
+        createdAt: input.now,
+        updatedAt: input.now,
+      };
+      forums.set(rec.id, rec);
+      return rec;
+    },
+    async updateForum(forumId, input) {
+      const cur = forums.get(forumId);
+      if (!cur) return null;
+      const updated: ForumRecord = {
+        ...cur,
+        parentId: input.parentId !== undefined ? input.parentId : cur.parentId,
+        isCategory: input.isCategory !== undefined ? input.isCategory : cur.isCategory,
+        name: input.name !== undefined ? input.name : cur.name,
+        slug: input.slug !== undefined ? input.slug : cur.slug,
+        description: input.description !== undefined ? input.description : cur.description,
+        visibility: input.visibility !== undefined ? input.visibility : cur.visibility,
+        displayOrder: input.displayOrder !== undefined ? input.displayOrder : cur.displayOrder,
+        updatedAt: input.now,
+      };
+      forums.set(forumId, updated);
+      return updated;
+    },
+    async getDashboardStats(days, nowDate) {
+      const usersAll = [...registeredUsers.values()].map((entry) => entry.user);
+      const threadsAll = [...threads.values()];
+      const postsAll = [...posts.values()];
+      let admins = 0;
+      let moderators = 0;
+      let active = 0;
+      let suspended = 0;
+      let banned = 0;
+      for (const u of usersAll) {
+        if (u.status === 'active') active += 1;
+        else if (u.status === 'suspended') suspended += 1;
+        else if (u.status === 'banned') banned += 1;
+        const roles = u.roleSlugs ?? [];
+        if (roles.includes('admin')) admins += 1;
+        if (roles.includes('moderator') || roles.includes('super_moderator')) moderators += 1;
+      }
+      return buildAdminDashboardStats({
+        days,
+        now: nowDate,
+        userCreatedDates: usersAll.map(() => now),
+        topicCreatedDates: threadsAll.map((t) => t.createdAt),
+        postCreatedDates: postsAll.map((p) => p.createdAt),
+        totalUsers: usersAll.length,
+        totalTopics: threadsAll.length,
+        totalPosts: postsAll.length,
+        memberBreakdown: { admins, moderators, active, suspended, banned },
+      });
     },
   };
 
@@ -1367,6 +1468,21 @@ async function main() {
       announcementsList.unshift(rec);
       return rec;
     },
+    async updateAnnouncement(id, patch) {
+      const idx = announcementsList.findIndex((a) => a.id === id);
+      const cur = announcementsList[idx];
+      if (!cur) return null;
+      const updated: AnnouncementRecord = {
+        ...cur,
+        title: patch.title !== undefined ? patch.title : cur.title,
+        content: patch.content !== undefined ? patch.content : cur.content,
+        scopeForumIds:
+          patch.scopeForumIds !== undefined ? [...patch.scopeForumIds] : cur.scopeForumIds,
+        displayOrder: patch.displayOrder !== undefined ? patch.displayOrder : cur.displayOrder,
+      };
+      announcementsList[idx] = updated;
+      return updated;
+    },
     async deleteAnnouncement(id) {
       const idx = announcementsList.findIndex((a) => a.id === id);
       if (idx === -1) return false;
@@ -1388,6 +1504,22 @@ async function main() {
       };
       tagsMap.set(rec.id, rec);
       return rec;
+    },
+    async updateTag(id, patch) {
+      const cur = tagsMap.get(id);
+      if (!cur) return null;
+      const updated: TagRecord = {
+        ...cur,
+        slug: patch.slug !== undefined ? patch.slug : cur.slug,
+        name: patch.name !== undefined ? patch.name : cur.name,
+        forumId: patch.forumId !== undefined ? patch.forumId : cur.forumId,
+        color: patch.color !== undefined ? patch.color : cur.color,
+      };
+      tagsMap.set(id, updated);
+      return updated;
+    },
+    async deleteTag(id) {
+      return tagsMap.delete(id);
     },
     async listThreadsByTagSlug(slug, page, pageSize) {
       const tag = [...tagsMap.values()].find((t) => t.slug === slug) ?? null;

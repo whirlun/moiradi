@@ -1,4 +1,10 @@
-import type { ModerationStore, PublicUserProfile, ThemeStore, UserProfileStore } from '@moiradi/db';
+import {
+  type ModerationStore,
+  type PublicUserProfile,
+  type ThemeStore,
+  type UserProfileStore,
+  toUtcDayKey,
+} from '@moiradi/db';
 import type { MoiradiKernel, ThemeRegistry } from '@moiradi/kernel';
 import { ADMIN_SERVICE_TOKEN, AdminError, type AdminService } from '@moiradi/plugin-admin';
 import {
@@ -154,10 +160,49 @@ const adminUserStatusBodySchema = z.object({
   reason: z.string().max(255).optional(),
 });
 
+const adminUserRoleBodySchema = z.object({
+  roleSlug: z.enum(['admin', 'moderator', 'member']),
+});
+
+const adminCreateForumBodySchema = z.object({
+  parentId: z.number().int().positive().nullable().default(null),
+  isCategory: z.boolean().default(false),
+  name: z.string().trim().min(1).max(128),
+  slug: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .regex(/^[a-z0-9-]+$/i),
+  description: z.string().max(1000).nullable().default(null),
+  visibility: z.enum(['public', 'unlisted', 'private', 'archived']).default('public'),
+  displayOrder: z.number().int().default(0),
+});
+
+const adminUpdateForumBodySchema = z.object({
+  parentId: z.number().int().positive().nullable().optional(),
+  isCategory: z.boolean().optional(),
+  name: z.string().trim().min(1).max(128).optional(),
+  slug: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .regex(/^[a-z0-9-]+$/i)
+    .optional(),
+  description: z.string().max(1000).nullable().optional(),
+  visibility: z.enum(['public', 'unlisted', 'private', 'archived']).optional(),
+  displayOrder: z.number().int().optional(),
+});
+
 const adminAuditQuerySchema = paginationQuerySchema.extend({
   action: z.string().max(128).optional(),
   actorUserId: positiveInt.optional(),
   targetType: z.string().max(64).optional(),
+});
+
+const adminStatsQuerySchema = z.object({
+  days: z.coerce.number().int().min(7).max(90).default(30),
 });
 
 const adminThemeIdParamsSchema = z.object({
@@ -266,6 +311,13 @@ const createAnnouncementBodySchema = z.object({
   displayOrder: z.number().int().default(0),
 });
 
+const updateAnnouncementBodySchema = z.object({
+  title: z.string().trim().min(1).max(255).optional(),
+  content: z.string().trim().min(1).max(5000).optional(),
+  scopeForumIds: z.array(z.number().int().positive()).optional(),
+  displayOrder: z.number().int().optional(),
+});
+
 const numericIdParamsSchema = z.object({
   id: positiveInt,
 });
@@ -280,6 +332,19 @@ const createTagBodySchema = z.object({
   name: z.string().trim().min(1).max(64),
   forumId: z.number().int().positive().nullable().default(null),
   color: z.string().max(32).default(''),
+});
+
+const updateTagBodySchema = z.object({
+  slug: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .regex(/^[a-z0-9-]+$/i)
+    .optional(),
+  name: z.string().trim().min(1).max(64).optional(),
+  forumId: z.number().int().positive().nullable().optional(),
+  color: z.string().max(32).optional(),
 });
 
 const createFilterBodySchema = z.object({
@@ -407,6 +472,51 @@ export function registerCoreApiRoutes(
   },
 ): void {
   const api = app.withTypeProvider<ZodTypeProvider>();
+
+  // Lightweight daily pageview tracker for Admin Dashboard (logged-in / anonymous / crawlers)
+  const CRAWLER_UA_RE = /bot|crawl|spider|slurp|bingpreview|lighthouse|headless/i;
+  const pageviewBuckets = new Map<
+    string,
+    { loggedIn: number; anonymous: number; crawlers: number }
+  >();
+  let totalPageviews = 0;
+
+  app.addHook('onResponse', async (request, reply) => {
+    if (request.method !== 'GET' || reply.statusCode >= 400) return;
+    const rawUrl = request.url.split('?')[0] ?? '/';
+    const isPageView =
+      (!rawUrl.startsWith('/api/') &&
+        !rawUrl.startsWith('/assets/') &&
+        !rawUrl.startsWith('/themes/') &&
+        !rawUrl.startsWith('/admin') &&
+        rawUrl !== '/favicon.ico') ||
+      rawUrl === '/api/v1/forums' ||
+      rawUrl === '/api/v1/guide' ||
+      /^\/api\/v1\/threads\/\d+$/.test(rawUrl) ||
+      /^\/api\/v1\/forums\/\d+\/threads$/.test(rawUrl) ||
+      /^\/api\/v1\/tags\/[^/]+\/threads$/.test(rawUrl);
+    if (!isPageView) return;
+
+    const key = toUtcDayKey(new Date());
+    let bucket = pageviewBuckets.get(key);
+    if (!bucket) {
+      bucket = { loggedIn: 0, anonymous: 0, crawlers: 0 };
+      pageviewBuckets.set(key, bucket);
+      if (pageviewBuckets.size > 95) {
+        const oldest = pageviewBuckets.keys().next().value;
+        if (oldest) pageviewBuckets.delete(oldest);
+      }
+    }
+    const ua = String(request.headers['user-agent'] ?? '');
+    if (CRAWLER_UA_RE.test(ua)) {
+      bucket.crawlers += 1;
+    } else if (request.auth?.userId != null) {
+      bucket.loggedIn += 1;
+    } else {
+      bucket.anonymous += 1;
+    }
+    totalPageviews += 1;
+  });
   const forumService = tryGetService<ForumService>(kernel, FORUM_SERVICE_TOKEN);
   const creditService = tryGetService<CreditService>(kernel, CREDIT_SERVICE_TOKEN);
   const attachmentService = tryGetService<AttachmentService>(kernel, ATTACHMENT_SERVICE_TOKEN);
@@ -1175,6 +1285,139 @@ export function registerCoreApiRoutes(
       },
     );
 
+    api.patch(
+      '/api/v1/admin/users/:userId/role',
+      { schema: { params: adminUserIdParamsSchema, body: adminUserRoleBodySchema } },
+      async (request, reply) => {
+        const actor = getAdminActor(request, reply);
+        if (!actor) return;
+        try {
+          return await adminService.setUserRole(
+            actor,
+            request.params.userId,
+            request.body.roleSlug,
+          );
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
+    api.post(
+      '/api/v1/admin/forums',
+      { schema: { body: adminCreateForumBodySchema } },
+      async (request, reply) => {
+        const actor = getAdminActor(request, reply);
+        if (!actor) return;
+        try {
+          const forum = await adminService.createForum(actor, {
+            parentId: request.body.parentId,
+            isCategory: request.body.isCategory,
+            name: request.body.name,
+            slug: request.body.slug.toLowerCase(),
+            description: request.body.description,
+            visibility: request.body.visibility,
+            displayOrder: request.body.displayOrder,
+          });
+          return reply.code(201).send({ forum });
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
+    api.patch(
+      '/api/v1/admin/forums/:forumId',
+      { schema: { params: forumIdParamsSchema, body: adminUpdateForumBodySchema } },
+      async (request, reply) => {
+        const actor = getAdminActor(request, reply);
+        if (!actor) return;
+        try {
+          const b = request.body;
+          const forum = await adminService.updateForum(actor, request.params.forumId, {
+            ...(b.parentId !== undefined ? { parentId: b.parentId } : {}),
+            ...(b.isCategory !== undefined ? { isCategory: b.isCategory } : {}),
+            ...(b.name !== undefined ? { name: b.name } : {}),
+            ...(b.slug !== undefined ? { slug: b.slug.toLowerCase() } : {}),
+            ...(b.description !== undefined ? { description: b.description } : {}),
+            ...(b.visibility !== undefined ? { visibility: b.visibility } : {}),
+            ...(b.displayOrder !== undefined ? { displayOrder: b.displayOrder } : {}),
+          });
+          return { forum };
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
+    api.get(
+      '/api/v1/admin/stats',
+      { schema: { querystring: adminStatsQuerySchema } },
+      async (request, reply) => {
+        const actor = getAdminActor(request, reply);
+        if (!actor) return;
+        try {
+          const days = request.query.days;
+          const now = new Date();
+          const base = await adminService.getDashboardStats(actor, days);
+          const todayKey = toUtcDayKey(now);
+          const dayKeys: string[] = [];
+          for (let i = days - 1; i >= 0; i--) {
+            dayKeys.push(toUtcDayKey(new Date(now.getTime() - i * 86_400_000)));
+          }
+          let pvToday = 0;
+          let pv7d = 0;
+          let pv30d = 0;
+          for (let i = 0; i < 30; i++) {
+            const k = toUtcDayKey(new Date(now.getTime() - i * 86_400_000));
+            const b = pageviewBuckets.get(k);
+            if (!b) continue;
+            const sum = b.loggedIn + b.anonymous + b.crawlers;
+            if (k === todayKey) pvToday = sum;
+            if (i < 7) pv7d += sum;
+            pv30d += sum;
+          }
+          const pageviewsSeries = dayKeys.map((date) => {
+            const b = pageviewBuckets.get(date);
+            return {
+              date,
+              loggedIn: b?.loggedIn ?? 0,
+              anonymous: b?.anonymous ?? 0,
+              crawlers: b?.crawlers ?? 0,
+            };
+          });
+          const emptyRow = { today: 0, last7d: 0, last30d: 0, total: 0 };
+          return {
+            days,
+            pageviews: pageviewsSeries,
+            daily:
+              base?.daily ??
+              dayKeys.map((date) => ({ date, newUsers: 0, newTopics: 0, newPosts: 0 })),
+            metrics: {
+              pageviews: {
+                today: pvToday,
+                last7d: pv7d,
+                last30d: pv30d,
+                total: totalPageviews,
+              },
+              newUsers: base?.metrics.newUsers ?? emptyRow,
+              newTopics: base?.metrics.newTopics ?? emptyRow,
+              newPosts: base?.metrics.newPosts ?? emptyRow,
+            },
+            memberBreakdown: base?.memberBreakdown ?? {
+              admins: 0,
+              moderators: 0,
+              active: 0,
+              suspended: 0,
+              banned: 0,
+            },
+          };
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
     api.get(
       '/api/v1/admin/audit-logs',
       { schema: { querystring: adminAuditQuerySchema } },
@@ -1182,7 +1425,7 @@ export function registerCoreApiRoutes(
         const actor = getAdminActor(request, reply);
         if (!actor) return;
         try {
-          return await adminService.listAuditLogs(actor, {
+          const result = await adminService.listAuditLogs(actor, {
             ...(request.query.action !== undefined ? { action: request.query.action } : {}),
             ...(request.query.actorUserId !== undefined
               ? { actorUserId: request.query.actorUserId }
@@ -1193,6 +1436,34 @@ export function registerCoreApiRoutes(
             ...(request.query.page !== undefined ? { page: request.query.page } : {}),
             ...(request.query.pageSize !== undefined ? { pageSize: request.query.pageSize } : {}),
           });
+          if (!extra?.userProfileStore || result.items.length === 0) {
+            return result;
+          }
+          const userIds = new Set<number>();
+          for (const item of result.items) {
+            if (item.actorUserId !== null) userIds.add(item.actorUserId);
+            if (item.targetType === 'user') {
+              const tid = Number.parseInt(item.targetId, 10);
+              if (Number.isFinite(tid) && tid > 0) userIds.add(tid);
+            }
+          }
+          const profiles = await extra.userProfileStore.findPublicProfilesByIds([...userIds]);
+          return {
+            ...result,
+            items: result.items.map((item) => {
+              const actorProfile =
+                item.actorUserId !== null ? profiles.get(item.actorUserId) : undefined;
+              const targetUid =
+                item.targetType === 'user' ? Number.parseInt(item.targetId, 10) : Number.NaN;
+              const targetProfile =
+                Number.isFinite(targetUid) && targetUid > 0 ? profiles.get(targetUid) : undefined;
+              return {
+                ...item,
+                actorUsername: actorProfile?.username ?? null,
+                ...(targetProfile ? { targetUsername: targetProfile.username } : {}),
+              };
+            }),
+          };
         } catch (err) {
           return sendDomainError(reply, err);
         }
@@ -1792,6 +2063,32 @@ export function registerCoreApiRoutes(
       },
     );
 
+    api.patch(
+      '/api/v1/mod/announcements/:id',
+      { schema: { params: numericIdParamsSchema, body: updateAnnouncementBodySchema } },
+      async (request, reply) => {
+        if (requireMod(request, reply) === null) return;
+        if (!modStore.updateAnnouncement) {
+          return reply
+            .code(501)
+            .send({ error: 'UNSUPPORTED', message: 'Announcement editing is unavailable.' });
+        }
+        const b = request.body;
+        const announcement = await modStore.updateAnnouncement(request.params.id, {
+          ...(b.title !== undefined ? { title: b.title } : {}),
+          ...(b.content !== undefined ? { content: b.content } : {}),
+          ...(b.scopeForumIds !== undefined ? { scopeForumIds: b.scopeForumIds } : {}),
+          ...(b.displayOrder !== undefined ? { displayOrder: b.displayOrder } : {}),
+        });
+        if (!announcement) {
+          return reply
+            .code(404)
+            .send({ error: 'ANNOUNCEMENT_NOT_FOUND', message: 'Announcement not found.' });
+        }
+        return { announcement };
+      },
+    );
+
     api.delete(
       '/api/v1/mod/announcements/:id',
       { schema: { params: numericIdParamsSchema } },
@@ -1820,6 +2117,43 @@ export function registerCoreApiRoutes(
           now: new Date(),
         });
         return reply.code(201).send({ tag });
+      },
+    );
+
+    api.patch(
+      '/api/v1/mod/tags/:id',
+      { schema: { params: numericIdParamsSchema, body: updateTagBodySchema } },
+      async (request, reply) => {
+        if (requireMod(request, reply) === null) return;
+        if (!modStore.updateTag) {
+          return reply
+            .code(501)
+            .send({ error: 'UNSUPPORTED', message: 'Tag editing is unavailable.' });
+        }
+        const b = request.body;
+        const tag = await modStore.updateTag(request.params.id, {
+          ...(b.slug !== undefined ? { slug: b.slug.toLowerCase() } : {}),
+          ...(b.name !== undefined ? { name: b.name } : {}),
+          ...(b.forumId !== undefined ? { forumId: b.forumId } : {}),
+          ...(b.color !== undefined ? { color: b.color } : {}),
+        });
+        if (!tag) {
+          return reply.code(404).send({ error: 'TAG_NOT_FOUND', message: 'Tag not found.' });
+        }
+        return { tag };
+      },
+    );
+
+    api.delete(
+      '/api/v1/mod/tags/:id',
+      { schema: { params: numericIdParamsSchema } },
+      async (request, reply) => {
+        if (requireMod(request, reply) === null) return;
+        const ok = await modStore.deleteTag(request.params.id);
+        if (!ok) {
+          return reply.code(404).send({ error: 'TAG_NOT_FOUND', message: 'Tag not found.' });
+        }
+        return { ok: true };
       },
     );
 
