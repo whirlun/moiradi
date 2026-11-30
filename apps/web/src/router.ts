@@ -5,6 +5,18 @@ export type SettingsRouteSection =
   | 'credits'
   | 'notifications';
 
+export type AdminRouteSection =
+  | 'dashboard'
+  | 'boards'
+  | 'tags'
+  | 'announcements'
+  | 'moderation'
+  | 'users'
+  | 'settings'
+  | 'themes'
+  | 'plugins'
+  | 'audit';
+
 export type AppRoute =
   | { readonly name: 'home' }
   | { readonly name: 'forum'; readonly forumId: number; readonly page: number }
@@ -18,7 +30,7 @@ export type AppRoute =
   | { readonly name: 'messages'; readonly conversationId: number | null }
   | { readonly name: 'settings'; readonly section: SettingsRouteSection }
   | { readonly name: 'search'; readonly query: string; readonly page: number }
-  | { readonly name: 'admin' }
+  | { readonly name: 'admin'; readonly section: AdminRouteSection }
   | { readonly name: 'guide'; readonly tab: 'latest' | 'hot' | 'featured'; readonly page: number }
   | { readonly name: 'bookmarks'; readonly page: number }
   | { readonly name: 'profile'; readonly username: string; readonly page: number }
@@ -81,8 +93,25 @@ export function parseAppRoute(rawUrl: string): AppRoute {
   if (pathname === '/search') {
     return { name: 'search', query: params.get('q') ?? '', page };
   }
-  if (pathname === '/admin') {
-    return { name: 'admin' };
+  if (pathname === '/admin' || pathname === '/admin/dashboard') {
+    return { name: 'admin', section: 'dashboard' };
+  }
+  const adminMatch = /^\/admin\/([a-z]+)$/.exec(pathname);
+  if (adminMatch?.[1]) {
+    const s = adminMatch[1];
+    if (
+      s === 'boards' ||
+      s === 'tags' ||
+      s === 'announcements' ||
+      s === 'moderation' ||
+      s === 'users' ||
+      s === 'settings' ||
+      s === 'themes' ||
+      s === 'plugins' ||
+      s === 'audit'
+    ) {
+      return { name: 'admin', section: s };
+    }
   }
   if (pathname === '/guide') {
     const rawTab = params.get('tab');

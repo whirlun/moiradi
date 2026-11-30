@@ -20,9 +20,11 @@ import type {
   TagPageProps,
   ThemeAdminAuditItem,
   ThemeAdminCheckpoint,
+  ThemeAdminDashboardStats,
   ThemeAdminPluginItem,
   ThemeAdminSettingItem,
   ThemeAdminThemeItem,
+  ThemeAdminUserItem,
   ThemeAnnouncementItem,
   ThemeAppearancePreferences,
   ThemeBootstrapData,
@@ -218,6 +220,8 @@ function AppShell({
   const [adminPlugins, setAdminPlugins] = useState<readonly ThemeAdminPluginItem[]>([]);
   const [adminSettings, setAdminSettings] = useState<readonly ThemeAdminSettingItem[]>([]);
   const [adminAuditLogs, setAdminAuditLogs] = useState<readonly ThemeAdminAuditItem[]>([]);
+  const [adminUsers, setAdminUsers] = useState<readonly ThemeAdminUserItem[]>([]);
+  const [adminStats, setAdminStats] = useState<ThemeAdminDashboardStats | null>(null);
 
   // Guide, Bookmarks & Profile state
   const [guideState, setGuideState] = useState<
@@ -586,11 +590,38 @@ function AppShell({
       setAdminLoading(true);
       setAdminError(null);
       try {
-        const [themesRes, pluginsRes, settingsRes, auditRes] = await Promise.all([
+        const [
+          themesRes,
+          pluginsRes,
+          settingsRes,
+          auditRes,
+          usersRes,
+          tagsRes,
+          annRes,
+          reportsRes,
+          pendingRes,
+          deletedRes,
+          filtersRes,
+          statsRes,
+        ] = await Promise.all([
           store.api.adminListThemes(),
           store.api.adminListPlugins(),
           store.api.adminListSettings(),
           store.api.adminListAuditLogs(1),
+          store.api.adminListUsers({ page: 1 }),
+          store.api.listTags().catch(() => ({ items: [] })),
+          store.api.modListAnnouncements().catch(() => ({ items: [] })),
+          store.api
+            .modListReports('open', 1)
+            .catch(() => ({ items: [], total: 0, page: 1, pageSize: 20 })),
+          store.api
+            .modListQueue('pending', 1)
+            .catch(() => ({ items: [], total: 0, page: 1, pageSize: 20 })),
+          store.api
+            .modListQueue('recycle', 1)
+            .catch(() => ({ items: [], total: 0, page: 1, pageSize: 20 })),
+          store.api.modListFilters().catch(() => ({ items: [] })),
+          store.api.adminGetStats(30).catch(() => null),
         ]);
         if (isCancelled?.()) return;
         setAdminThemes(themesRes.themes);
@@ -598,6 +629,14 @@ function AppShell({
         setAdminPlugins(pluginsRes.kernel.plugins);
         setAdminSettings(settingsRes.settings);
         setAdminAuditLogs(auditRes.items);
+        setAdminUsers(usersRes.items);
+        setComposerTags(tagsRes.items);
+        setModAnnouncements(annRes.items);
+        setModReports(reportsRes.items);
+        setModPendingThreads(pendingRes.items);
+        setModDeletedThreads(deletedRes.items);
+        setModFilters(filtersRes.items);
+        if (statsRes) setAdminStats(statsRes);
       } catch (err) {
         if (!isCancelled?.()) {
           setAdminError(err instanceof Error ? err.message : 'Failed to load admin data.');
@@ -1647,13 +1686,32 @@ function AppShell({
     pageNode = (
       <AdminComponent
         isAdmin={isAdminUser}
+        currentUserId={auth?.userId ?? null}
+        section={route.section}
         loading={adminLoading}
         error={adminError}
+        forums={forums}
+        tags={composerTags}
+        announcements={modAnnouncements}
+        reports={modReports}
+        pendingThreads={modPendingThreads}
+        deletedThreads={modDeletedThreads}
+        filters={modFilters}
+        users={adminUsers}
         themes={adminThemes}
         checkpoints={adminCheckpoints}
         plugins={adminPlugins}
         settings={adminSettings}
         auditLogs={adminAuditLogs}
+        dashboardStats={adminStats}
+        onLoadDashboardStats={async (days) => {
+          try {
+            const statsRes = await store.api.adminGetStats(days);
+            setAdminStats(statsRes);
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to load statistics.');
+          }
+        }}
         onActivateTheme={async (themeId) => {
           try {
             await store.api.adminActivateTheme(themeId);
@@ -1667,27 +1725,238 @@ function AppShell({
           try {
             const res = await store.api.adminCreateThemeCheckpoint();
             await loadAdminData();
-            store.pushToast('success', `Checkpoint ${res.checkpoint.id} created.`);
+            store.pushToast('success', `Snapshot ${res.checkpoint.id} saved.`);
           } catch (err) {
-            setAdminError(err instanceof Error ? err.message : 'Unable to create checkpoint.');
+            setAdminError(err instanceof Error ? err.message : 'Unable to save snapshot.');
           }
         }}
         onRollbackCheckpoint={async (checkpointId) => {
           try {
             await store.api.adminRollbackThemeCheckpoint(checkpointId);
             await loadAdminData();
-            store.pushToast('success', `Rolled back to ${checkpointId}.`);
+            store.pushToast('info', `Restored snapshot ${checkpointId}.`);
           } catch (err) {
-            setAdminError(err instanceof Error ? err.message : 'Unable to rollback checkpoint.');
+            setAdminError(err instanceof Error ? err.message : 'Rollback failed.');
           }
         }}
         onUpdateSetting={async (key, value) => {
           try {
             await store.api.adminUpdateSetting(key, value);
             await loadAdminData();
-            store.pushToast('success', `Saved setting "${key}".`);
+            store.pushToast('success', 'Setting saved.');
           } catch (err) {
             setAdminError(err instanceof Error ? err.message : 'Unable to save setting.');
+          }
+        }}
+        onUpdateSettings={async (updates) => {
+          if (updates.length === 0) return;
+          try {
+            for (const { key, value } of updates) {
+              await store.api.adminUpdateSetting(key, value);
+            }
+            await loadAdminData();
+            store.pushToast('success', 'Settings saved.');
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to save settings.');
+          }
+        }}
+        onCreateForum={async (input) => {
+          try {
+            await store.api.adminCreateForum(input);
+            await loadForums(true);
+            await loadAdminData();
+            store.pushToast('success', `${input.isCategory ? 'Category' : 'Board'} created.`);
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to create board.');
+          }
+        }}
+        onUpdateForum={async (forumId, patch) => {
+          try {
+            await store.api.adminUpdateForum(forumId, patch);
+            await loadForums(true);
+            await loadAdminData();
+            store.pushToast('success', 'Board updated.');
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to update board.');
+          }
+        }}
+        onCreateTag={async (input) => {
+          try {
+            const res = await store.api.modCreateTag(input);
+            setComposerTags((prev) => [...prev, res.tag]);
+            store.pushToast('success', `Tag #${res.tag.name} created.`);
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to create tag.');
+          }
+        }}
+        onUpdateTag={async (id, patch) => {
+          try {
+            const res = await store.api.modUpdateTag(id, patch);
+            setComposerTags((prev) => prev.map((t) => (t.id === id ? res.tag : t)));
+            store.pushToast('success', `Tag #${res.tag.name} updated.`);
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to update tag.');
+          }
+        }}
+        onDeleteTag={async (id) => {
+          try {
+            await store.api.modDeleteTag(id);
+            setComposerTags((prev) => prev.filter((t) => t.id !== id));
+            store.pushToast('info', 'Tag deleted.');
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to delete tag.');
+          }
+        }}
+        onCreateAnnouncement={async (input) => {
+          try {
+            const res = await store.api.modCreateAnnouncement(input);
+            setModAnnouncements((prev) => [res.announcement, ...prev]);
+            setAnnouncements((prev) => [res.announcement, ...prev]);
+            store.pushToast('success', 'Announcement published.');
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to publish announcement.');
+          }
+        }}
+        onUpdateAnnouncement={async (id, patch) => {
+          try {
+            const res = await store.api.modUpdateAnnouncement(id, patch);
+            setModAnnouncements((prev) => prev.map((a) => (a.id === id ? res.announcement : a)));
+            setAnnouncements((prev) => prev.map((a) => (a.id === id ? res.announcement : a)));
+            store.pushToast('success', 'Announcement updated.');
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to update announcement.');
+          }
+        }}
+        onDeleteAnnouncement={async (id) => {
+          try {
+            await store.api.modDeleteAnnouncement(id);
+            setModAnnouncements((prev) => prev.filter((a) => a.id !== id));
+            setAnnouncements((prev) => prev.filter((a) => a.id !== id));
+            store.pushToast('info', 'Announcement deleted.');
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to delete announcement.');
+          }
+        }}
+        onResolveReport={async (reportId, status, resolutionNote) => {
+          try {
+            await store.api.modResolveReport(reportId, { status, resolutionNote });
+            setModReports((prev) => prev.filter((r) => r.id !== reportId));
+            store.pushToast('success', `Report ${status}.`);
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to update report.');
+          }
+        }}
+        onApproveThread={async (threadId) => {
+          try {
+            await store.api.modApproveThread(threadId);
+            setModPendingThreads((prev) => prev.filter((t) => t.id !== threadId));
+            store.queries.invalidatePrefix(`thread:${threadId}:`);
+            store.queries.invalidatePrefix('forum:');
+            store.queries.invalidatePrefix('guide:');
+            void loadForums(true);
+            store.pushToast('success', 'Topic approved.');
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to approve topic.');
+          }
+        }}
+        onRejectThread={async (threadId) => {
+          try {
+            await store.api.deleteThread(threadId);
+            setModPendingThreads((prev) => prev.filter((t) => t.id !== threadId));
+            store.queries.invalidatePrefix(`thread:${threadId}:`);
+            store.pushToast('info', 'Topic moved to recycle bin.');
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to reject topic.');
+          }
+        }}
+        onRestoreThread={async (threadId) => {
+          try {
+            await store.api.modRestoreThread(threadId);
+            setModDeletedThreads((prev) => prev.filter((t) => t.id !== threadId));
+            store.queries.invalidatePrefix('forum:');
+            store.queries.invalidatePrefix('guide:');
+            void loadForums(true);
+            store.pushToast('success', 'Topic restored.');
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to restore topic.');
+          }
+        }}
+        onCreateFilter={async (input) => {
+          try {
+            const res = await store.api.modCreateFilter(input);
+            setModFilters((prev) => [res.filter, ...prev]);
+            store.pushToast('success', 'Filter rule added.');
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to add filter.');
+          }
+        }}
+        onUpdateFilter={async (id, patch) => {
+          try {
+            const res = await store.api.modUpdateFilter(id, patch);
+            setModFilters((prev) => prev.map((f) => (f.id === id ? res.filter : f)));
+            store.pushToast('success', 'Filter rule updated.');
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to update filter.');
+          }
+        }}
+        onToggleFilter={async (id, isEnabled) => {
+          try {
+            const res = await store.api.modUpdateFilter(id, { isEnabled });
+            setModFilters((prev) => prev.map((f) => (f.id === id ? res.filter : f)));
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to update filter.');
+          }
+        }}
+        onDeleteFilter={async (id) => {
+          try {
+            await store.api.modDeleteFilter(id);
+            setModFilters((prev) => prev.filter((f) => f.id !== id));
+            store.pushToast('info', 'Filter deleted.');
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to delete filter.');
+          }
+        }}
+        onSearchUsers={async (query, status) => {
+          try {
+            const res = await store.api.adminListUsers({
+              ...(query ? { q: query } : {}),
+              ...(status ? { status } : {}),
+              page: 1,
+            });
+            setAdminUsers(res.items);
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to search members.');
+          }
+        }}
+        onUpdateUserStatus={async (userId, status) => {
+          try {
+            await store.api.adminUpdateUserStatus(userId, status);
+            setAdminUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, status } : u)));
+            store.pushToast('success', `Member status set to ${status}.`);
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to update member status.');
+          }
+        }}
+        onSetUserRole={async (userId, roleSlug) => {
+          try {
+            await store.api.adminSetUserRole(userId, roleSlug);
+            const roleSlugs = roleSlug === 'member' ? ['member'] : [roleSlug, 'member'];
+            setAdminUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, roleSlugs } : u)));
+            store.pushToast('success', `Member role set to ${roleSlug}.`);
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to update member role.');
+          }
+        }}
+        onFilterAudit={async (action, targetType) => {
+          try {
+            const res = await store.api.adminListAuditLogsFiltered({
+              ...(action ? { action } : {}),
+              ...(targetType ? { targetType } : {}),
+              page: 1,
+            });
+            setAdminAuditLogs(res.items);
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to filter audit log.');
           }
         }}
         onNavigate={handleNavigate}

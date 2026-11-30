@@ -84,6 +84,8 @@ export interface ThemeForumNode {
   readonly name: string;
   readonly slug: string;
   readonly description: string | null;
+  readonly visibility?: 'public' | 'unlisted' | 'private' | 'archived';
+  readonly displayOrder?: number;
   readonly threadsCount: number;
   readonly postsCount: number;
   readonly todayPostsCount: number;
@@ -189,6 +191,7 @@ export interface ThemeThreadTag {
   readonly id: number;
   readonly slug?: string;
   readonly name: string;
+  readonly forumId?: number | null;
   readonly color: string;
 }
 
@@ -646,25 +649,188 @@ export interface ThemeAdminSettingItem {
 export interface ThemeAdminAuditItem {
   readonly id: number;
   readonly actorUserId: number | null;
+  readonly actorUsername?: string | null;
+  readonly targetUsername?: string | null;
   readonly action: string;
   readonly targetType: string;
   readonly targetId: string;
+  readonly metadataJson?: Record<string, unknown>;
   readonly createdAt: string;
+}
+
+export type AdminSection =
+  | 'dashboard'
+  | 'boards'
+  | 'tags'
+  | 'announcements'
+  | 'moderation'
+  | 'users'
+  | 'settings'
+  | 'themes'
+  | 'plugins'
+  | 'audit';
+
+export interface ThemeAdminUserItem {
+  readonly id: number;
+  readonly username: string;
+  readonly email: string | null;
+  readonly status: 'active' | 'pending' | 'suspended' | 'banned' | 'deleted';
+  readonly roleSlugs?: readonly string[];
+  readonly createdAt: string;
+}
+
+export interface ThemeAdminPageviewPoint {
+  readonly date: string;
+  readonly loggedIn: number;
+  readonly anonymous: number;
+  readonly crawlers: number;
+}
+
+export interface ThemeAdminDailyActivityPoint {
+  readonly date: string;
+  readonly newUsers: number;
+  readonly newTopics: number;
+  readonly newPosts: number;
+}
+
+export interface ThemeAdminActivityRow {
+  readonly today: number;
+  readonly last7d: number;
+  readonly last30d: number;
+  readonly total: number;
+}
+
+export interface ThemeAdminDashboardStats {
+  readonly days: number;
+  readonly pageviews: readonly ThemeAdminPageviewPoint[];
+  readonly daily: readonly ThemeAdminDailyActivityPoint[];
+  readonly metrics: {
+    readonly pageviews: ThemeAdminActivityRow;
+    readonly newUsers: ThemeAdminActivityRow;
+    readonly newTopics: ThemeAdminActivityRow;
+    readonly newPosts: ThemeAdminActivityRow;
+  };
+  readonly memberBreakdown: {
+    readonly admins: number;
+    readonly moderators: number;
+    readonly active: number;
+    readonly suspended: number;
+    readonly banned: number;
+  };
 }
 
 export interface AdminPageProps {
   readonly isAdmin: boolean;
+  readonly currentUserId?: number | null;
+  readonly section?: AdminSection;
   readonly loading: boolean;
   readonly error: string | null;
+  readonly forums?: readonly ThemeForumNode[];
+  readonly tags?: readonly ThemeThreadTag[];
+  readonly announcements?: readonly ThemeAnnouncementItem[];
+  readonly reports?: readonly ThemeReportItem[];
+  readonly pendingThreads?: readonly ThemeThreadSummary[];
+  readonly deletedThreads?: readonly ThemeThreadSummary[];
+  readonly filters?: readonly ThemeContentFilterItem[];
+  readonly users?: readonly ThemeAdminUserItem[];
   readonly themes: readonly ThemeAdminThemeItem[];
   readonly checkpoints: readonly ThemeAdminCheckpoint[];
   readonly plugins: readonly ThemeAdminPluginItem[];
   readonly settings: readonly ThemeAdminSettingItem[];
   readonly auditLogs: readonly ThemeAdminAuditItem[];
+  readonly dashboardStats?: ThemeAdminDashboardStats | null;
+  readonly onLoadDashboardStats?: (days: number) => Promise<void> | void;
   readonly onActivateTheme: (themeId: string) => Promise<void> | void;
   readonly onCreateCheckpoint: () => Promise<void> | void;
   readonly onRollbackCheckpoint: (checkpointId: string) => Promise<void> | void;
   readonly onUpdateSetting: (key: string, value: unknown) => Promise<void> | void;
+  readonly onUpdateSettings?: (
+    updates: readonly { readonly key: string; readonly value: unknown }[],
+  ) => Promise<void> | void;
+  readonly onCreateForum?: (input: {
+    readonly parentId: number | null;
+    readonly isCategory: boolean;
+    readonly name: string;
+    readonly slug: string;
+    readonly description: string | null;
+    readonly visibility: 'public' | 'unlisted' | 'private' | 'archived';
+  }) => Promise<void> | void;
+  readonly onUpdateForum?: (
+    forumId: number,
+    patch: {
+      readonly parentId?: number | null;
+      readonly isCategory?: boolean;
+      readonly name?: string;
+      readonly slug?: string;
+      readonly description?: string | null;
+      readonly visibility?: 'public' | 'unlisted' | 'private' | 'archived';
+      readonly displayOrder?: number;
+    },
+  ) => Promise<void> | void;
+  readonly onCreateTag?: (input: {
+    readonly name: string;
+    readonly slug: string;
+    readonly forumId: number | null;
+    readonly color: string;
+  }) => Promise<void> | void;
+  readonly onUpdateTag?: (
+    id: number,
+    patch: {
+      readonly name?: string;
+      readonly slug?: string;
+      readonly forumId?: number | null;
+      readonly color?: string;
+    },
+  ) => Promise<void> | void;
+  readonly onDeleteTag?: (id: number) => Promise<void> | void;
+  readonly onCreateAnnouncement?: (input: {
+    readonly title: string;
+    readonly content: string;
+  }) => Promise<void> | void;
+  readonly onUpdateAnnouncement?: (
+    id: number,
+    patch: {
+      readonly title?: string;
+      readonly content?: string;
+    },
+  ) => Promise<void> | void;
+  readonly onDeleteAnnouncement?: (id: number) => Promise<void> | void;
+  readonly onResolveReport?: (
+    reportId: number,
+    status: 'resolved' | 'dismissed',
+    resolutionNote: string,
+  ) => Promise<void> | void;
+  readonly onApproveThread?: (threadId: number) => Promise<void> | void;
+  readonly onRejectThread?: (threadId: number) => Promise<void> | void;
+  readonly onRestoreThread?: (threadId: number) => Promise<void> | void;
+  readonly onCreateFilter?: (input: {
+    readonly pattern: string;
+    readonly matchType: 'literal' | 'regex';
+    readonly action: 'replace' | 'moderate' | 'block';
+    readonly replacement: string;
+  }) => Promise<void> | void;
+  readonly onUpdateFilter?: (
+    id: number,
+    patch: {
+      readonly pattern?: string;
+      readonly matchType?: 'literal' | 'regex';
+      readonly action?: 'replace' | 'moderate' | 'block';
+      readonly replacement?: string;
+      readonly isEnabled?: boolean;
+    },
+  ) => Promise<void> | void;
+  readonly onToggleFilter?: (id: number, isEnabled: boolean) => Promise<void> | void;
+  readonly onDeleteFilter?: (id: number) => Promise<void> | void;
+  readonly onSearchUsers?: (query: string, status?: string) => Promise<void> | void;
+  readonly onUpdateUserStatus?: (
+    userId: number,
+    status: 'active' | 'suspended' | 'banned',
+  ) => Promise<void> | void;
+  readonly onSetUserRole?: (
+    userId: number,
+    roleSlug: 'admin' | 'moderator' | 'member',
+  ) => Promise<void> | void;
+  readonly onFilterAudit?: (action: string, targetType: string) => Promise<void> | void;
   readonly onNavigate: (path: string) => void;
 }
 

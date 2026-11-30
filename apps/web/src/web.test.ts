@@ -46,6 +46,9 @@ describe('@moiradi/web router & typed API client', () => {
       page: 2,
     });
     expect(parseAppRoute('/mod?tab=recycle')).toEqual({ name: 'mod', tab: 'recycle' });
+    expect(parseAppRoute('/admin')).toEqual({ name: 'admin', section: 'dashboard' });
+    expect(parseAppRoute('/admin/boards')).toEqual({ name: 'admin', section: 'boards' });
+    expect(parseAppRoute('/admin/tags')).toEqual({ name: 'admin', section: 'tags' });
     expect(parseAppRoute('/unknown/path')).toEqual({ name: 'not_found', path: '/unknown/path' });
   });
 

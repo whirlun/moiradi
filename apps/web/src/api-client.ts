@@ -2,9 +2,11 @@ import type { ContentFormat, RenderMode } from '@moiradi/shared';
 import type {
   ThemeAdminAuditItem,
   ThemeAdminCheckpoint,
+  ThemeAdminDashboardStats,
   ThemeAdminPluginItem,
   ThemeAdminSettingItem,
   ThemeAdminThemeItem,
+  ThemeAdminUserItem,
   ThemeAnnouncementItem,
   ThemeAuthView,
   ThemeCatalogEntry,
@@ -649,6 +651,18 @@ export class MoiradiApiClient {
     return this.request('POST', '/mod/announcements', input);
   }
 
+  async modUpdateAnnouncement(
+    id: number,
+    patch: {
+      readonly title?: string;
+      readonly content?: string;
+      readonly scopeForumIds?: readonly number[];
+      readonly displayOrder?: number;
+    },
+  ): Promise<{ readonly announcement: ThemeAnnouncementItem }> {
+    return this.request('PATCH', `/mod/announcements/${id}`, patch);
+  }
+
   async modDeleteAnnouncement(id: number): Promise<{ readonly ok: boolean }> {
     return this.request('DELETE', `/mod/announcements/${id}`);
   }
@@ -668,12 +682,113 @@ export class MoiradiApiClient {
 
   async modUpdateFilter(
     id: number,
-    patch: { readonly isEnabled?: boolean },
+    patch: {
+      readonly pattern?: string;
+      readonly matchType?: 'literal' | 'regex';
+      readonly action?: 'replace' | 'moderate' | 'block';
+      readonly replacement?: string;
+      readonly isEnabled?: boolean;
+    },
   ): Promise<{ readonly filter: ThemeContentFilterItem }> {
     return this.request('PATCH', `/mod/filters/${id}`, patch);
   }
 
   async modDeleteFilter(id: number): Promise<{ readonly ok: boolean }> {
     return this.request('DELETE', `/mod/filters/${id}`);
+  }
+
+  async modCreateTag(input: {
+    readonly name: string;
+    readonly slug: string;
+    readonly forumId: number | null;
+    readonly color: string;
+  }): Promise<{ readonly tag: ThemeThreadTag }> {
+    return this.request('POST', '/mod/tags', input);
+  }
+
+  async modUpdateTag(
+    id: number,
+    patch: {
+      readonly name?: string;
+      readonly slug?: string;
+      readonly forumId?: number | null;
+      readonly color?: string;
+    },
+  ): Promise<{ readonly tag: ThemeThreadTag }> {
+    return this.request('PATCH', `/mod/tags/${id}`, patch);
+  }
+
+  async modDeleteTag(id: number): Promise<{ readonly ok: boolean }> {
+    return this.request('DELETE', `/mod/tags/${id}`);
+  }
+
+  async adminListUsers(params?: {
+    readonly q?: string;
+    readonly status?: string;
+    readonly page?: number;
+  }): Promise<PaginatedResponse<ThemeAdminUserItem>> {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.status) qs.set('status', params.status);
+    if (params?.page) qs.set('page', String(params.page));
+    const qstr = qs.toString();
+    return this.request('GET', `/admin/users${qstr ? `?${qstr}` : ''}`);
+  }
+
+  async adminUpdateUserStatus(
+    userId: number,
+    status: 'active' | 'suspended' | 'banned',
+  ): Promise<{ readonly ok: boolean }> {
+    return this.request('PATCH', `/admin/users/${userId}/status`, { status });
+  }
+
+  async adminSetUserRole(
+    userId: number,
+    roleSlug: 'admin' | 'moderator' | 'member',
+  ): Promise<{ readonly ok: boolean }> {
+    return this.request('PATCH', `/admin/users/${userId}/role`, { roleSlug });
+  }
+
+  async adminCreateForum(input: {
+    readonly parentId: number | null;
+    readonly isCategory: boolean;
+    readonly name: string;
+    readonly slug: string;
+    readonly description: string | null;
+    readonly visibility: 'public' | 'unlisted' | 'private' | 'archived';
+  }): Promise<{ readonly forum: ThemeForumNode }> {
+    return this.request('POST', '/admin/forums', input);
+  }
+
+  async adminUpdateForum(
+    forumId: number,
+    patch: {
+      readonly parentId?: number | null;
+      readonly isCategory?: boolean;
+      readonly name?: string;
+      readonly slug?: string;
+      readonly description?: string | null;
+      readonly visibility?: 'public' | 'unlisted' | 'private' | 'archived';
+      readonly displayOrder?: number;
+    },
+  ): Promise<{ readonly forum: ThemeForumNode }> {
+    return this.request('PATCH', `/admin/forums/${forumId}`, patch);
+  }
+
+  async adminGetStats(days = 30): Promise<ThemeAdminDashboardStats> {
+    return this.request('GET', `/admin/stats?days=${days}`);
+  }
+
+  async adminListAuditLogsFiltered(params: {
+    readonly action?: string;
+    readonly targetType?: string;
+    readonly page?: number;
+  }): Promise<PaginatedResponse<ThemeAdminAuditItem>> {
+    const qs = new URLSearchParams();
+    if (params.action) qs.set('action', params.action);
+    if (params.targetType) qs.set('targetType', params.targetType);
+    if (params.page) qs.set('page', String(params.page));
+    const qstr = qs.toString();
+    return this.request('GET', `/admin/audit-logs${qstr ? `?${qstr}` : ''}`);
   }
 }
