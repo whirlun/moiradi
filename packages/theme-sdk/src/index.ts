@@ -668,7 +668,8 @@ export type AdminSection =
   | 'settings'
   | 'themes'
   | 'plugins'
-  | 'audit';
+  | 'audit'
+  | 'diagnostics';
 
 export interface ThemeAdminUserItem {
   readonly id: number;
@@ -719,6 +720,50 @@ export interface ThemeAdminDashboardStats {
   };
 }
 
+export interface ThemeAdminFeatureReadiness {
+  readonly id: string;
+  readonly label: string;
+  readonly ready: boolean;
+  readonly pluginId: string;
+  readonly reason: string | null;
+}
+
+export interface ThemeAdminPluginDiagnostic {
+  readonly id: string;
+  readonly name: string;
+  readonly version: string;
+  readonly ring: number;
+  readonly state: string;
+  readonly bootDurationMs: number | null;
+  readonly providedServices: readonly string[];
+  readonly warnings: readonly string[];
+  readonly errors: readonly string[];
+}
+
+export interface ThemeAdminDiagnostics {
+  readonly status: 'healthy' | 'degraded';
+  readonly themesCount: number;
+  readonly features: readonly ThemeAdminFeatureReadiness[];
+  readonly kernel: {
+    readonly startedAt: string | null;
+    readonly uptimeSeconds: number;
+    readonly plugins: readonly ThemeAdminPluginDiagnostic[];
+    readonly services: readonly { readonly token: string; readonly ownerPluginId: string }[];
+    readonly hooks: readonly {
+      readonly hookName: string;
+      readonly owners: readonly { readonly pluginId: string; readonly priority: number }[];
+    }[];
+    readonly events: readonly {
+      readonly eventName: string;
+      readonly listenerPluginIds: readonly string[];
+    }[];
+    readonly slots: readonly {
+      readonly slotName: string;
+      readonly owners: readonly { readonly pluginId: string }[];
+    }[];
+  };
+}
+
 export interface AdminPageProps {
   readonly isAdmin: boolean;
   readonly currentUserId?: number | null;
@@ -739,7 +784,9 @@ export interface AdminPageProps {
   readonly settings: readonly ThemeAdminSettingItem[];
   readonly auditLogs: readonly ThemeAdminAuditItem[];
   readonly dashboardStats?: ThemeAdminDashboardStats | null;
+  readonly diagnostics?: ThemeAdminDiagnostics | null;
   readonly onLoadDashboardStats?: (days: number) => Promise<void> | void;
+  readonly onRefreshDiagnostics?: () => Promise<void> | void;
   readonly onActivateTheme: (themeId: string) => Promise<void> | void;
   readonly onCreateCheckpoint: () => Promise<void> | void;
   readonly onRollbackCheckpoint: (checkpointId: string) => Promise<void> | void;

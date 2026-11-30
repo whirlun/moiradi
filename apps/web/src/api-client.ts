@@ -3,6 +3,7 @@ import type {
   ThemeAdminAuditItem,
   ThemeAdminCheckpoint,
   ThemeAdminDashboardStats,
+  ThemeAdminDiagnostics,
   ThemeAdminPluginItem,
   ThemeAdminSettingItem,
   ThemeAdminThemeItem,
@@ -777,6 +778,10 @@ export class MoiradiApiClient {
 
   async adminGetStats(days = 30): Promise<ThemeAdminDashboardStats> {
     return this.request('GET', `/admin/stats?days=${days}`);
+  }
+
+  async adminGetDiagnostics(): Promise<ThemeAdminDiagnostics> {
+    return this.request('GET', '/admin/diagnostics');
   }
 
   async adminListAuditLogsFiltered(params: {

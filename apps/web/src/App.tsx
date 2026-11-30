@@ -21,6 +21,7 @@ import type {
   ThemeAdminAuditItem,
   ThemeAdminCheckpoint,
   ThemeAdminDashboardStats,
+  ThemeAdminDiagnostics,
   ThemeAdminPluginItem,
   ThemeAdminSettingItem,
   ThemeAdminThemeItem,
@@ -222,6 +223,7 @@ function AppShell({
   const [adminAuditLogs, setAdminAuditLogs] = useState<readonly ThemeAdminAuditItem[]>([]);
   const [adminUsers, setAdminUsers] = useState<readonly ThemeAdminUserItem[]>([]);
   const [adminStats, setAdminStats] = useState<ThemeAdminDashboardStats | null>(null);
+  const [adminDiagnostics, setAdminDiagnostics] = useState<ThemeAdminDiagnostics | null>(null);
 
   // Guide, Bookmarks & Profile state
   const [guideState, setGuideState] = useState<
@@ -603,6 +605,7 @@ function AppShell({
           deletedRes,
           filtersRes,
           statsRes,
+          diagRes,
         ] = await Promise.all([
           store.api.adminListThemes(),
           store.api.adminListPlugins(),
@@ -622,6 +625,7 @@ function AppShell({
             .catch(() => ({ items: [], total: 0, page: 1, pageSize: 20 })),
           store.api.modListFilters().catch(() => ({ items: [] })),
           store.api.adminGetStats(30).catch(() => null),
+          store.api.adminGetDiagnostics().catch(() => null),
         ]);
         if (isCancelled?.()) return;
         setAdminThemes(themesRes.themes);
@@ -637,6 +641,7 @@ function AppShell({
         setModDeletedThreads(deletedRes.items);
         setModFilters(filtersRes.items);
         if (statsRes) setAdminStats(statsRes);
+        if (diagRes) setAdminDiagnostics(diagRes);
       } catch (err) {
         if (!isCancelled?.()) {
           setAdminError(err instanceof Error ? err.message : 'Failed to load admin data.');
@@ -1704,12 +1709,22 @@ function AppShell({
         settings={adminSettings}
         auditLogs={adminAuditLogs}
         dashboardStats={adminStats}
+        diagnostics={adminDiagnostics}
         onLoadDashboardStats={async (days) => {
           try {
             const statsRes = await store.api.adminGetStats(days);
             setAdminStats(statsRes);
           } catch (err) {
             setAdminError(err instanceof Error ? err.message : 'Unable to load statistics.');
+          }
+        }}
+        onRefreshDiagnostics={async () => {
+          try {
+            const diagRes = await store.api.adminGetDiagnostics();
+            setAdminDiagnostics(diagRes);
+            store.pushToast('success', 'System health refreshed.');
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : 'Unable to refresh system health.');
           }
         }}
         onActivateTheme={async (themeId) => {

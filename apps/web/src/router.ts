@@ -15,7 +15,8 @@ export type AdminRouteSection =
   | 'settings'
   | 'themes'
   | 'plugins'
-  | 'audit';
+  | 'audit'
+  | 'diagnostics';
 
 export type AppRoute =
   | { readonly name: 'home' }
@@ -108,7 +109,8 @@ export function parseAppRoute(rawUrl: string): AppRoute {
       s === 'settings' ||
       s === 'themes' ||
       s === 'plugins' ||
-      s === 'audit'
+      s === 'audit' ||
+      s === 'diagnostics'
     ) {
       return { name: 'admin', section: s };
     }

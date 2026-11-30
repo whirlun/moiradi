@@ -32,6 +32,7 @@ const ADMIN_NAV_GROUPS: readonly NavGroup[] = [
       { id: 'themes', label: 'Themes' },
       { id: 'plugins', label: 'Plugins' },
       { id: 'audit', label: 'Audit Log' },
+      { id: 'diagnostics', label: 'System Health' },
     ],
   },
 ];
@@ -370,7 +371,9 @@ export function AdminPage({
   settings,
   auditLogs,
   dashboardStats = null,
+  diagnostics = null,
   onLoadDashboardStats,
+  onRefreshDiagnostics,
   onActivateTheme,
   onCreateCheckpoint,
   onRollbackCheckpoint,
@@ -2561,6 +2564,191 @@ export function AdminPage({
                 </table>
               )}
             </div>
+          </div>
+        )}
+
+        {/* 11. SYSTEM HEALTH / DIAGNOSTICS */}
+        {section === 'diagnostics' && (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h1 className="text-xl font-bold tracking-tight">System Health</h1>
+              {onRefreshDiagnostics && (
+                <button
+                  type="button"
+                  onClick={() => void onRefreshDiagnostics()}
+                  className="btn btn-ghost btn-sm border border-base-300"
+                >
+                  Refresh
+                </button>
+              )}
+            </div>
+
+            {!diagnostics ? (
+              <div className="card bg-base-100 border border-base-300 p-6 text-sm text-base-content/60">
+                Loading system health…
+              </div>
+            ) : (
+              <>
+                <div
+                  className={`alert ${
+                    diagnostics.status === 'healthy' ? 'alert-success' : 'alert-warning'
+                  } alert-soft`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3 w-full">
+                    <div>
+                      <div className="font-semibold text-sm">
+                        {diagnostics.status === 'healthy'
+                          ? 'All systems operational'
+                          : 'Some features are unavailable or reported notices'}
+                      </div>
+                      <div className="text-xs opacity-80">
+                        Uptime: {Math.floor(diagnostics.kernel.uptimeSeconds / 60)}m{' '}
+                        {diagnostics.kernel.uptimeSeconds % 60}s · {diagnostics.themesCount} theme
+                        {diagnostics.themesCount === 1 ? '' : 's'} installed
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Feature Readiness */}
+                <div className="card bg-base-100 border border-base-300 p-5 space-y-3">
+                  <h2 className="text-sm font-semibold">Feature Readiness</h2>
+                  <div className="overflow-x-auto">
+                    <table className="table table-sm">
+                      <thead>
+                        <tr>
+                          <th>Feature</th>
+                          <th>Status</th>
+                          <th>Details</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {diagnostics.features.map((f) => (
+                          <tr key={f.id}>
+                            <td className="font-medium text-sm">{f.label}</td>
+                            <td>
+                              <span
+                                className={`badge badge-xs ${
+                                  f.ready ? 'badge-success badge-soft' : 'badge-warning badge-soft'
+                                }`}
+                              >
+                                {f.ready ? 'Ready' : 'Unavailable'}
+                              </span>
+                            </td>
+                            <td className="text-xs text-base-content/70">
+                              {f.reason ?? 'Running normally'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Plugins & Startup */}
+                <div className="card bg-base-100 border border-base-300 p-5 space-y-3">
+                  <h2 className="text-sm font-semibold">Plugins &amp; Startup</h2>
+                  <div className="overflow-x-auto">
+                    <table className="table table-sm">
+                      <thead>
+                        <tr>
+                          <th>Plugin</th>
+                          <th>Type</th>
+                          <th>State</th>
+                          <th className="text-right">Boot</th>
+                          <th>Notices</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {diagnostics.kernel.plugins.map((p) => (
+                          <tr key={p.id}>
+                            <td className="font-medium text-xs">{formatPluginDisplayName(p.id)}</td>
+                            <td>
+                              <span className="badge badge-ghost badge-xs">
+                                {p.ring <= 1 ? 'Built-in' : 'Extension'}
+                              </span>
+                            </td>
+                            <td>
+                              <span
+                                className={`badge badge-xs capitalize ${
+                                  p.state === 'active'
+                                    ? 'badge-success badge-soft'
+                                    : 'badge-warning badge-soft'
+                                }`}
+                              >
+                                {p.state}
+                              </span>
+                            </td>
+                            <td className="text-right font-mono text-xs text-base-content/65">
+                              {p.bootDurationMs !== null
+                                ? `${p.bootDurationMs.toFixed(1)} ms`
+                                : '—'}
+                            </td>
+                            <td className="text-xs">
+                              {p.errors.length > 0 ? (
+                                <span className="text-error">{p.errors.join('; ')}</span>
+                              ) : p.warnings.length > 0 ? (
+                                <span className="text-warning">{p.warnings.join('; ')}</span>
+                              ) : (
+                                <span className="text-base-content/50">None</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Technical Details (collapsible for developers) */}
+                <details className="card bg-base-100 border border-base-300 p-4">
+                  <summary className="cursor-pointer text-xs font-medium text-base-content/70">
+                    Technical Details ({diagnostics.kernel.services.length} services ·{' '}
+                    {diagnostics.kernel.hooks.length} hooks · {diagnostics.kernel.events.length}{' '}
+                    events · {diagnostics.kernel.slots.length} UI slots)
+                  </summary>
+                  <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                    <div className="space-y-1.5">
+                      <div className="font-semibold text-base-content/80">Registered Services</div>
+                      {diagnostics.kernel.services.length === 0 ? (
+                        <p className="text-base-content/50">None</p>
+                      ) : (
+                        <ul className="space-y-1 font-mono text-[11px]">
+                          {diagnostics.kernel.services.map((s) => (
+                            <li key={s.token} className="flex justify-between gap-2">
+                              <span>{s.token}</span>
+                              <span className="text-base-content/55">{s.ownerPluginId}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                    <div className="space-y-1.5">
+                      <div className="font-semibold text-base-content/80">
+                        Hooks, Events &amp; Slots
+                      </div>
+                      <ul className="space-y-1 font-mono text-[11px]">
+                        {diagnostics.kernel.hooks.map((h) => (
+                          <li key={`h:${h.hookName}`}>
+                            hook:{h.hookName} ({h.owners.length})
+                          </li>
+                        ))}
+                        {diagnostics.kernel.events.map((ev) => (
+                          <li key={`e:${ev.eventName}`}>
+                            event:{ev.eventName} ({ev.listenerPluginIds.length})
+                          </li>
+                        ))}
+                        {diagnostics.kernel.slots.map((sl) => (
+                          <li key={`s:${sl.slotName}`}>
+                            slot:{sl.slotName} ({sl.owners.length})
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                </details>
+              </>
+            )}
           </div>
         )}
       </div>
