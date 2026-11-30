@@ -85,6 +85,15 @@ export interface ModerationStore {
     readonly endsAt: Date | null;
     readonly now: Date;
   }): Promise<AnnouncementRecord>;
+  updateAnnouncement?(
+    id: number,
+    patch: {
+      readonly title?: string;
+      readonly content?: string;
+      readonly scopeForumIds?: readonly number[];
+      readonly displayOrder?: number;
+    },
+  ): Promise<AnnouncementRecord | null>;
   deleteAnnouncement(id: number): Promise<boolean>;
 
   // Tags
@@ -96,6 +105,16 @@ export interface ModerationStore {
     readonly color: string;
     readonly now: Date;
   }): Promise<TagRecord>;
+  updateTag?(
+    id: number,
+    patch: {
+      readonly slug?: string;
+      readonly name?: string;
+      readonly forumId?: number | null;
+      readonly color?: string;
+    },
+  ): Promise<TagRecord | null>;
+  deleteTag(id: number): Promise<boolean>;
   listThreadsByTagSlug(
     slug: string,
     page: number,

@@ -1,4 +1,13 @@
-import type { AdminStore, AdminUserSummary, AuditLogRecord, SiteSettingRecord } from '@moiradi/db';
+import type {
+  AdminDashboardStats,
+  AdminStore,
+  AdminUserSummary,
+  AuditLogRecord,
+  CreateForumInput,
+  ForumRecord,
+  SiteSettingRecord,
+  UpdateForumInput,
+} from '@moiradi/db';
 import { type PluginContext, definePlugin } from '@moiradi/plugin-sdk';
 import { MoiradiError, type UserStatus } from '@moiradi/shared';
 
@@ -41,6 +50,17 @@ export interface AdminService {
     status: UserStatus,
     reason?: string,
   ): Promise<{ readonly ok: boolean }>;
+  setUserRole(
+    actor: AdminActor,
+    targetUserId: number,
+    roleSlug: 'admin' | 'moderator' | 'member',
+  ): Promise<{ readonly ok: boolean }>;
+  createForum(actor: AdminActor, input: Omit<CreateForumInput, 'now'>): Promise<ForumRecord>;
+  updateForum(
+    actor: AdminActor,
+    forumId: number,
+    input: Omit<UpdateForumInput, 'now'>,
+  ): Promise<ForumRecord>;
   listAuditLogs(
     actor: AdminActor,
     query?: {
@@ -56,6 +76,7 @@ export interface AdminService {
     readonly page: number;
     readonly pageSize: number;
   }>;
+  getDashboardStats(actor: AdminActor, days?: number): Promise<AdminDashboardStats | null>;
   recordAudit(input: {
     readonly actorUserId: number | null;
     readonly action: string;
@@ -86,6 +107,7 @@ export function createAdminService(store: AdminStore, ctx: PluginContext): Admin
         throw new AdminError('INVALID_SETTING_KEY', 'Invalid setting key.', 400);
       }
       const now = new Date();
+      const previous = await store.getSetting(cleanKey);
       const record = await store.upsertSetting(cleanKey, valueJson, now);
       await store.appendAuditLog({
         actorUserId: actor.userId,
@@ -93,7 +115,11 @@ export function createAdminService(store: AdminStore, ctx: PluginContext): Admin
         targetType: 'setting',
         targetId: cleanKey,
         ...(actor.ip !== undefined ? { ip: actor.ip } : {}),
-        metadataJson: { key: cleanKey },
+        metadataJson: {
+          key: cleanKey,
+          ...(previous !== null ? { previousValue: previous.valueJson } : {}),
+          value: valueJson,
+        },
         createdAt: now,
       });
       await ctx.events.emit('admin.setting.updated', {
@@ -150,6 +176,84 @@ export function createAdminService(store: AdminStore, ctx: PluginContext): Admin
       return { ok: true };
     },
 
+    async setUserRole(actor, targetUserId, roleSlug) {
+      assertAdmin(actor);
+      if (actor.userId === targetUserId && roleSlug !== 'admin') {
+        throw new AdminError(
+          'CANNOT_DEMOTE_SELF',
+          'You cannot remove your own administrator role.',
+          400,
+        );
+      }
+      if (!store.setUserRole) {
+        throw new AdminError('UNSUPPORTED', 'Role management is unavailable.', 501);
+      }
+      const now = new Date();
+      const updated = await store.setUserRole(targetUserId, roleSlug, now);
+      if (!updated) {
+        throw new AdminError('ROLE_UPDATE_FAILED', 'Unable to update member role.', 404);
+      }
+      await store.appendAuditLog({
+        actorUserId: actor.userId,
+        action: 'user.role_change',
+        targetType: 'user',
+        targetId: String(targetUserId),
+        ...(actor.ip !== undefined ? { ip: actor.ip } : {}),
+        metadataJson: { roleSlug },
+        createdAt: now,
+      });
+      return { ok: true };
+    },
+
+    async createForum(actor, input) {
+      assertAdmin(actor);
+      if (!store.createForum) {
+        throw new AdminError('UNSUPPORTED', 'Board management is unavailable.', 501);
+      }
+      const now = new Date();
+      const created = await store.createForum({ ...input, now });
+      await store.appendAuditLog({
+        actorUserId: actor.userId,
+        action: 'board.create',
+        targetType: 'board',
+        targetId: String(created.id),
+        ...(actor.ip !== undefined ? { ip: actor.ip } : {}),
+        metadataJson: { name: created.name, isCategory: created.isCategory },
+        createdAt: now,
+      });
+      return created;
+    },
+
+    async updateForum(actor, forumId, input) {
+      assertAdmin(actor);
+      if (!store.updateForum) {
+        throw new AdminError('UNSUPPORTED', 'Board management is unavailable.', 501);
+      }
+      if (input.parentId !== undefined && input.parentId === forumId) {
+        throw new AdminError('INVALID_PARENT', 'A board cannot be its own parent.', 400);
+      }
+      const now = new Date();
+      const updated = await store.updateForum(forumId, { ...input, now });
+      if (!updated) {
+        throw new AdminError('BOARD_NOT_FOUND', `Board #${forumId} not found.`, 404);
+      }
+      await store.appendAuditLog({
+        actorUserId: actor.userId,
+        action: 'board.update',
+        targetType: 'board',
+        targetId: String(forumId),
+        ...(actor.ip !== undefined ? { ip: actor.ip } : {}),
+        metadataJson: {
+          name: updated.name,
+          slug: updated.slug,
+          visibility: updated.visibility,
+          parentId: updated.parentId,
+        },
+        createdAt: now,
+      });
+      return updated;
+    },
+
     async listAuditLogs(actor, query = {}) {
       assertAdmin(actor);
       const page = Math.max(1, Math.trunc(query.page ?? 1));
@@ -161,6 +265,12 @@ export function createAdminService(store: AdminStore, ctx: PluginContext): Admin
         page,
         pageSize,
       });
+    },
+
+    async getDashboardStats(actor, days = 30) {
+      assertAdmin(actor);
+      if (!store.getDashboardStats) return null;
+      return store.getDashboardStats(days, new Date());
     },
 
     async recordAudit(input) {

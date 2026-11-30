@@ -225,6 +225,34 @@ export function createMysqlModerationStore(db: MysqlMoiradiDb): ModerationStore 
       return rec;
     },
 
+    async updateAnnouncement(id, patch) {
+      const rows = await db
+        .select()
+        .from(mrAnnouncements)
+        .where(eq(mrAnnouncements.id, id))
+        .limit(1);
+      const cur = rows[0];
+      if (!cur) return null;
+      const next: AnnouncementRecord = {
+        ...cur,
+        title: patch.title !== undefined ? patch.title : cur.title,
+        content: patch.content !== undefined ? patch.content : cur.content,
+        scopeForumIds:
+          patch.scopeForumIds !== undefined ? [...patch.scopeForumIds] : cur.scopeForumIds,
+        displayOrder: patch.displayOrder !== undefined ? patch.displayOrder : cur.displayOrder,
+      };
+      await db
+        .update(mrAnnouncements)
+        .set({
+          title: next.title,
+          content: next.content,
+          scopeForumIds: [...next.scopeForumIds],
+          displayOrder: next.displayOrder,
+        })
+        .where(eq(mrAnnouncements.id, id));
+      return next;
+    },
+
     async deleteAnnouncement(id) {
       const rows = await db
         .select({ id: mrAnnouncements.id })
@@ -270,6 +298,40 @@ export function createMysqlModerationStore(db: MysqlMoiradiDb): ModerationStore 
         forumId: input.forumId,
         color: input.color,
       };
+    },
+
+    async updateTag(id, patch) {
+      const rows = await db.select().from(mrTags).where(eq(mrTags.id, id)).limit(1);
+      const cur = rows[0];
+      if (!cur) return null;
+      const next = {
+        id: cur.id,
+        slug: patch.slug !== undefined ? patch.slug : cur.slug,
+        name: patch.name !== undefined ? patch.name : cur.name,
+        forumId: patch.forumId !== undefined ? patch.forumId : cur.forumId,
+        color: patch.color !== undefined ? patch.color : cur.color,
+      };
+      await db
+        .update(mrTags)
+        .set({
+          slug: next.slug,
+          name: next.name,
+          forumId: next.forumId,
+          color: next.color,
+        })
+        .where(eq(mrTags.id, id));
+      return next;
+    },
+
+    async deleteTag(id) {
+      const rows = await db
+        .select({ id: mrTags.id })
+        .from(mrTags)
+        .where(eq(mrTags.id, id))
+        .limit(1);
+      if (rows.length === 0) return false;
+      await db.delete(mrTags).where(eq(mrTags.id, id));
+      return true;
     },
 
     async listThreadsByTagSlug(slug, page, pageSize) {

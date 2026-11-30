@@ -236,6 +236,28 @@ export function createPostgresModerationStore(db: PostgresMoiradiDb): Moderation
       return row;
     },
 
+    async updateAnnouncement(id, patch) {
+      const existingRows = await db
+        .select()
+        .from(pgMrAnnouncements)
+        .where(eq(pgMrAnnouncements.id, id))
+        .limit(1);
+      const cur = existingRows[0];
+      if (!cur) return null;
+      const rows = await db
+        .update(pgMrAnnouncements)
+        .set({
+          title: patch.title !== undefined ? patch.title : cur.title,
+          content: patch.content !== undefined ? patch.content : cur.content,
+          scopeForumIds:
+            patch.scopeForumIds !== undefined ? [...patch.scopeForumIds] : cur.scopeForumIds,
+          displayOrder: patch.displayOrder !== undefined ? patch.displayOrder : cur.displayOrder,
+        })
+        .where(eq(pgMrAnnouncements.id, id))
+        .returning();
+      return rows[0] ?? null;
+    },
+
     async deleteAnnouncement(id) {
       const rows = await db
         .delete(pgMrAnnouncements)
@@ -286,6 +308,40 @@ export function createPostgresModerationStore(db: PostgresMoiradiDb): Moderation
         forumId: row.forumId,
         color: row.color,
       };
+    },
+
+    async updateTag(id, patch) {
+      const existingRows = await db.select().from(pgMrTags).where(eq(pgMrTags.id, id)).limit(1);
+      const cur = existingRows[0];
+      if (!cur) return null;
+      const rows = await db
+        .update(pgMrTags)
+        .set({
+          slug: patch.slug !== undefined ? patch.slug : cur.slug,
+          name: patch.name !== undefined ? patch.name : cur.name,
+          forumId: patch.forumId !== undefined ? patch.forumId : cur.forumId,
+          color: patch.color !== undefined ? patch.color : cur.color,
+        })
+        .where(eq(pgMrTags.id, id))
+        .returning();
+      const row = rows[0];
+      return row
+        ? {
+            id: row.id,
+            slug: row.slug,
+            name: row.name,
+            forumId: row.forumId,
+            color: row.color,
+          }
+        : null;
+    },
+
+    async deleteTag(id) {
+      const rows = await db
+        .delete(pgMrTags)
+        .where(eq(pgMrTags.id, id))
+        .returning({ id: pgMrTags.id });
+      return rows.length > 0;
     },
 
     async listThreadsByTagSlug(slug, page, pageSize) {
