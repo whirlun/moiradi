@@ -127,6 +127,39 @@ describe('MoiradiKernel', () => {
     expect(kernel.getPluginState('checkin')).toBe('active');
     expect(kernel.getPluginState('bad-new-plugin')).toBe('rolled_back');
   });
+
+  it('captures boot timings, service ownership, hooks, and warnings in getDiagnostics()', async () => {
+    const kernel = new MoiradiKernel({
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+
+    kernel.registerPlugin(
+      definePlugin({
+        manifest: { id: '@moiradi/plugin-demo', name: 'Demo', version: '1.0.0', ring: 1 },
+        boot(ctx) {
+          ctx.services.provide('demo.service', { ok: true });
+          ctx.hooks.register('demo.hook', (v) => v, 50);
+          ctx.logger.warn('Optional store missing; running in degraded mode');
+        },
+      }),
+    );
+
+    await kernel.start();
+    const diag = kernel.getDiagnostics();
+
+    expect(diag.startedAt).toBeTruthy();
+    expect(diag.plugins).toHaveLength(1);
+    expect(diag.plugins[0]?.id).toBe('@moiradi/plugin-demo');
+    expect(diag.plugins[0]?.bootDurationMs).toBeGreaterThanOrEqual(0);
+    expect(diag.plugins[0]?.providedServices).toEqual(['demo.service']);
+    expect(diag.plugins[0]?.warnings).toEqual(['Optional store missing; running in degraded mode']);
+    expect(diag.services).toEqual([
+      { token: 'demo.service', ownerPluginId: '@moiradi/plugin-demo' },
+    ]);
+    expect(diag.hooks).toEqual([
+      { hookName: 'demo.hook', owners: [{ pluginId: '@moiradi/plugin-demo', priority: 50 }] },
+    ]);
+  });
 });
 
 describe('resolveRenderEngine', () => {

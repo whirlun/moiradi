@@ -10,6 +10,7 @@ import {
 } from '@moiradi/db';
 import { EnvConfigSchema } from '@moiradi/shared';
 import { buildDiscuzImportPlan } from './discuz-importer.js';
+import { formatDoctorReport, runDoctor } from './doctor.js';
 
 export interface CliRunOptions {
   readonly argv: readonly string[];
@@ -55,6 +56,7 @@ export async function runCli(options: CliRunOptions): Promise<number> {
       'uc-prefix': { type: 'string', default: 'pre_ucenter_' },
       'source-schema': { type: 'string' },
       port: { type: 'string', default: '5174' },
+      json: { type: 'boolean', default: false },
     },
   });
 
@@ -143,15 +145,27 @@ export async function runCli(options: CliRunOptions): Promise<number> {
       });
     }
 
+    case 'doctor': {
+      const report = runDoctor({ cwd: process.cwd() });
+      if (values.json === true) {
+        log(JSON.stringify(report, null, 2));
+      } else {
+        log(formatDoctorReport(report));
+      }
+      return report.ok ? 0 : 1;
+    }
+
     default: {
       log(
         [
           'Moiradi CLI',
           '',
           'Commands:',
+          '  doctor             [--json]',
           '  compat:apply-views [--prefix pre_] [--dry-run]',
           '  compat:teardown    [--prefix pre_] [--dry-run]',
           '  db:import-discuz   [--discuz-prefix pre_] [--uc-prefix uc_] [--dry-run]',
+          '  theme dev          [theme-dir] [--port 5174]',
         ].join('\n'),
       );
       return command === undefined || command === 'help' || command === '--help' ? 0 : 1;

@@ -13,6 +13,41 @@ interface RegisteredPluginRecord {
   readonly definition: PluginDefinition;
   state: PluginLifecycleState;
   settings: Record<string, unknown>;
+  bootDurationMs: number | null;
+  readonly providedServices: string[];
+  readonly warnings: string[];
+  readonly errors: string[];
+}
+
+export interface KernelPluginDiagnostic {
+  readonly id: string;
+  readonly name: string;
+  readonly version: string;
+  readonly ring: number;
+  readonly state: PluginLifecycleState;
+  readonly bootDurationMs: number | null;
+  readonly providedServices: readonly string[];
+  readonly warnings: readonly string[];
+  readonly errors: readonly string[];
+}
+
+export interface KernelDiagnostics {
+  readonly startedAt: string | null;
+  readonly uptimeSeconds: number;
+  readonly plugins: readonly KernelPluginDiagnostic[];
+  readonly services: readonly { readonly token: string; readonly ownerPluginId: string }[];
+  readonly hooks: readonly {
+    readonly hookName: string;
+    readonly owners: readonly { readonly pluginId: string; readonly priority: number }[];
+  }[];
+  readonly events: readonly {
+    readonly eventName: string;
+    readonly listenerPluginIds: readonly string[];
+  }[];
+  readonly slots: readonly {
+    readonly slotName: string;
+    readonly owners: readonly { readonly pluginId: string }[];
+  }[];
 }
 
 interface RegisteredHook {
@@ -59,11 +94,13 @@ export class MoiradiKernel {
   private readonly logger: PluginLogger;
   private readonly plugins = new Map<string, RegisteredPluginRecord>();
   private readonly services = new Map<string, unknown>();
+  private readonly serviceOwners = new Map<string, string>();
   private readonly events = new Map<string, RegisteredEventHandler[]>();
   private readonly hooks = new Map<string, RegisteredHook[]>();
   private readonly slots = new Map<string, RegisteredSlot[]>();
   private readonly checkpoints = new Map<string, KernelCheckpoint>();
   private bootOrder: string[] = [];
+  private startedAtMs: number | null = null;
 
   constructor(options: KernelOptions = {}) {
     this.logger = options.logger ?? defaultLogger;
@@ -86,37 +123,51 @@ export class MoiradiKernel {
       definition,
       state: 'installed',
       settings: validatedSettings,
+      bootDurationMs: null,
+      providedServices: [],
+      warnings: [],
+      errors: [],
     });
   }
 
   public async start(): Promise<void> {
     this.bootOrder = this.resolveBootOrder();
+    const durations = new Map<string, number>();
 
     for (const pluginId of this.bootOrder) {
       const record = this.getPluginRecordOrThrow(pluginId);
       const ctx = this.createPluginContext(record);
       record.state = 'staged';
+      const t0 = performance.now();
       if (record.definition.register) {
         await record.definition.register(ctx);
       }
+      durations.set(pluginId, (durations.get(pluginId) ?? 0) + (performance.now() - t0));
     }
 
     for (const pluginId of this.bootOrder) {
       const record = this.getPluginRecordOrThrow(pluginId);
       const ctx = this.createPluginContext(record);
+      const t0 = performance.now();
       if (record.definition.boot) {
         await record.definition.boot(ctx);
       }
+      durations.set(pluginId, (durations.get(pluginId) ?? 0) + (performance.now() - t0));
       record.state = 'active';
     }
 
     for (const pluginId of this.bootOrder) {
       const record = this.getPluginRecordOrThrow(pluginId);
       const ctx = this.createPluginContext(record);
+      const t0 = performance.now();
       if (record.definition.ready) {
         await record.definition.ready(ctx);
       }
+      const total = (durations.get(pluginId) ?? 0) + (performance.now() - t0);
+      record.bootDurationMs = Math.round(total * 100) / 100;
     }
+
+    this.startedAtMs = Date.now();
   }
 
   public async shutdown(): Promise<void> {
@@ -274,6 +325,53 @@ export class MoiradiKernel {
     };
   }
 
+  public getDiagnostics(): KernelDiagnostics {
+    const plugins: KernelPluginDiagnostic[] = [...this.plugins.values()].map((record) => ({
+      id: record.definition.manifest.id,
+      name: record.definition.manifest.name,
+      version: record.definition.manifest.version,
+      ring: record.definition.manifest.ring ?? 2,
+      state: record.state,
+      bootDurationMs: record.bootDurationMs,
+      providedServices: [...record.providedServices],
+      warnings: [...record.warnings],
+      errors: [...record.errors],
+    }));
+
+    const services = [...this.serviceOwners.entries()].map(([token, ownerPluginId]) => ({
+      token,
+      ownerPluginId,
+    }));
+
+    const hooks = [...this.hooks.entries()].map(([hookName, list]) => ({
+      hookName,
+      owners: list.map((h) => ({ pluginId: h.pluginId, priority: h.priority })),
+    }));
+
+    const events = [...this.events.entries()].map(([eventName, list]) => ({
+      eventName,
+      listenerPluginIds: list.map((e) => e.pluginId),
+    }));
+
+    const slots = [...this.slots.entries()].map(([slotName, list]) => ({
+      slotName,
+      owners: list.map((s) => ({ pluginId: s.pluginId })),
+    }));
+
+    return {
+      startedAt: this.startedAtMs !== null ? new Date(this.startedAtMs).toISOString() : null,
+      uptimeSeconds:
+        this.startedAtMs !== null
+          ? Math.max(0, Math.floor((Date.now() - this.startedAtMs) / 1000))
+          : 0,
+      plugins,
+      services,
+      hooks,
+      events,
+      slots,
+    };
+  }
+
   private getPluginRecordOrThrow(pluginId: string): RegisteredPluginRecord {
     const record = this.plugins.get(pluginId);
     if (!record) {
@@ -331,12 +429,22 @@ export class MoiradiKernel {
       pluginId,
       logger: {
         info: (msg, meta) => this.logger.info(`[${pluginId}] ${msg}`, meta),
-        warn: (msg, meta) => this.logger.warn(`[${pluginId}] ${msg}`, meta),
-        error: (msg, meta) => this.logger.error(`[${pluginId}] ${msg}`, meta),
+        warn: (msg, meta) => {
+          record.warnings.push(msg);
+          this.logger.warn(`[${pluginId}] ${msg}`, meta);
+        },
+        error: (msg, meta) => {
+          record.errors.push(msg);
+          this.logger.error(`[${pluginId}] ${msg}`, meta);
+        },
       },
       services: {
         provide: (token, service) => {
           this.services.set(token, service);
+          this.serviceOwners.set(token, pluginId);
+          if (!record.providedServices.includes(token)) {
+            record.providedServices.push(token);
+          }
         },
         get: <TService>(token: string): TService => this.getService<TService>(token),
         has: (token) => this.services.has(token),

@@ -2216,4 +2216,144 @@ export function registerCoreApiRoutes(
       },
     );
   }
+
+  // ---------- Diagnostics & Plugin Readiness (Unit 4.6) ----------
+  api.get('/api/v1/admin/diagnostics', async (request, reply) => {
+    const userId = requireUserId(request, reply);
+    if (userId === null) return;
+    if (!request.auth?.roleSlugs.includes('admin')) {
+      return reply
+        .code(403)
+        .send({ error: 'FORBIDDEN', message: 'Administrator privileges are required.' });
+    }
+
+    const diag = kernel.getDiagnostics();
+    const features = [
+      {
+        id: 'forum',
+        label: 'Forum',
+        ready: Boolean(forumService),
+        pluginId: '@moiradi/plugin-forum',
+        reason: forumService ? null : 'Forum service is not started.',
+      },
+      {
+        id: 'search',
+        label: 'Search',
+        ready: Boolean(searchService),
+        pluginId: '@moiradi/plugin-search',
+        reason: searchService ? null : 'Search service is not configured.',
+      },
+      {
+        id: 'attachments',
+        label: 'Attachments',
+        ready: Boolean(attachmentService),
+        pluginId: '@moiradi/plugin-attachments',
+        reason: attachmentService ? null : 'Attachment storage is not configured.',
+      },
+      {
+        id: 'credits',
+        label: 'Points & Rewards',
+        ready: Boolean(creditService),
+        pluginId: '@moiradi/plugin-credits',
+        reason: creditService ? null : 'Points & rewards plugin is disabled or unconfigured.',
+      },
+      {
+        id: 'notifications',
+        label: 'Notifications',
+        ready: Boolean(notificationService),
+        pluginId: '@moiradi/plugin-notifications',
+        reason: notificationService ? null : 'Notifications service is not started.',
+      },
+      {
+        id: 'dm',
+        label: 'Direct Messages',
+        ready: Boolean(dmService),
+        pluginId: '@moiradi/plugin-dm',
+        reason: dmService ? null : 'Direct Messages is disabled or unconfigured.',
+      },
+      {
+        id: 'moderation',
+        label: 'Moderation & Tags',
+        ready: Boolean(extra?.moderationStore),
+        pluginId: '@moiradi/plugin-forum',
+        reason: extra?.moderationStore ? null : 'Moderation store is not configured.',
+      },
+      {
+        id: 'admin',
+        label: 'Admin Panel',
+        ready: Boolean(adminService),
+        pluginId: '@moiradi/plugin-admin',
+        reason: adminService ? null : 'Admin service is not started.',
+      },
+    ];
+
+    const hasWarningsOrErrors = diag.plugins.some(
+      (p) => p.warnings.length > 0 || p.errors.length > 0 || p.state !== 'active',
+    );
+    const allReady = features.every((f) => f.ready);
+
+    return {
+      status: allReady && !hasWarningsOrErrors ? 'healthy' : 'degraded',
+      kernel: diag,
+      features,
+      themesCount: extra?.themeRegistry?.list().length ?? 0,
+    };
+  });
+
+  // Structured 503 FEATURE_UNAVAILABLE fallbacks for unbooted optional subsystems
+  const registerUnavailableFallback = (
+    prefix: string,
+    feature: string,
+    pluginId: string,
+    label: string,
+  ): void => {
+    const handler = async (_request: FastifyRequest, reply: FastifyReply) =>
+      reply.code(503).send({
+        error: 'FEATURE_UNAVAILABLE',
+        feature,
+        pluginId,
+        message: `${label} is currently unavailable or not enabled on this server.`,
+      });
+    app.all(prefix, handler);
+    app.all(`${prefix}/*`, handler);
+  };
+
+  if (!searchService) {
+    registerUnavailableFallback('/api/v1/search', 'search', '@moiradi/plugin-search', 'Search');
+  }
+  if (!creditService) {
+    registerUnavailableFallback(
+      '/api/v1/credits',
+      'credits',
+      '@moiradi/plugin-credits',
+      'Points & Rewards',
+    );
+  }
+  if (!attachmentService) {
+    registerUnavailableFallback(
+      '/api/v1/attachments',
+      'attachments',
+      '@moiradi/plugin-attachments',
+      'Attachments',
+    );
+  }
+  if (!notificationService) {
+    registerUnavailableFallback(
+      '/api/v1/notifications',
+      'notifications',
+      '@moiradi/plugin-notifications',
+      'Notifications',
+    );
+  }
+  if (!dmService) {
+    registerUnavailableFallback('/api/v1/dm', 'dm', '@moiradi/plugin-dm', 'Direct Messages');
+  }
+  if (!extra?.moderationStore) {
+    registerUnavailableFallback(
+      '/api/v1/mod',
+      'moderation',
+      '@moiradi/plugin-forum',
+      'Moderation & Tags',
+    );
+  }
 }
