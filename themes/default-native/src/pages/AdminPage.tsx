@@ -87,7 +87,17 @@ const SETTING_LABELS: Record<string, string> = {
   'auth.requireEmailVerification': 'Email Verification',
   'credits.enabled': 'Points & Rewards',
   'dm.enabled': 'Direct Messages',
+  'analytics.trackPageviews': 'Track Pageviews',
+  'analytics.excludeCrawlers': 'Exclude Crawlers',
+  'analytics.retentionDays': 'Analytics Retention (days)',
 };
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
 
 const AUDIT_ACTION_LABELS: Record<string, string> = {
   'setting.update': 'Updated setting',
@@ -465,6 +475,9 @@ export function AdminPage({
     readonly requireEmailVerification?: boolean;
     readonly creditsEnabled?: boolean;
     readonly dmEnabled?: boolean;
+    readonly trackPageviews?: boolean;
+    readonly excludeCrawlers?: boolean;
+    readonly retentionDays?: number;
   }>({});
 
   // Audit filter state
@@ -524,6 +537,18 @@ export function AdminPage({
     typeof settingsMap.get('dm.enabled') === 'boolean'
       ? (settingsMap.get('dm.enabled') as boolean)
       : true;
+  const savedTrackPageviews =
+    typeof settingsMap.get('analytics.trackPageviews') === 'boolean'
+      ? (settingsMap.get('analytics.trackPageviews') as boolean)
+      : true;
+  const savedExcludeCrawlers =
+    typeof settingsMap.get('analytics.excludeCrawlers') === 'boolean'
+      ? (settingsMap.get('analytics.excludeCrawlers') as boolean)
+      : false;
+  const savedRetentionDays =
+    typeof settingsMap.get('analytics.retentionDays') === 'number'
+      ? (settingsMap.get('analytics.retentionDays') as number)
+      : 90;
 
   const siteNameVal = settingsDraft.siteName ?? savedSiteName;
   const siteDescVal = settingsDraft.siteDescription ?? savedSiteDesc;
@@ -533,6 +558,9 @@ export function AdminPage({
   const requireVerifyVal = settingsDraft.requireEmailVerification ?? savedRequireVerify;
   const creditsEnabledVal = settingsDraft.creditsEnabled ?? savedCreditsEnabled;
   const dmEnabledVal = settingsDraft.dmEnabled ?? savedDmEnabled;
+  const trackPageviewsVal = settingsDraft.trackPageviews ?? savedTrackPageviews;
+  const excludeCrawlersVal = settingsDraft.excludeCrawlers ?? savedExcludeCrawlers;
+  const retentionDaysVal = settingsDraft.retentionDays ?? savedRetentionDays;
 
   const changedSettings: { readonly key: string; readonly value: unknown }[] = [];
   if (siteNameVal !== savedSiteName) {
@@ -558,6 +586,15 @@ export function AdminPage({
   }
   if (dmEnabledVal !== savedDmEnabled) {
     changedSettings.push({ key: 'dm.enabled', value: dmEnabledVal });
+  }
+  if (trackPageviewsVal !== savedTrackPageviews) {
+    changedSettings.push({ key: 'analytics.trackPageviews', value: trackPageviewsVal });
+  }
+  if (excludeCrawlersVal !== savedExcludeCrawlers) {
+    changedSettings.push({ key: 'analytics.excludeCrawlers', value: excludeCrawlersVal });
+  }
+  if (retentionDaysVal !== savedRetentionDays) {
+    changedSettings.push({ key: 'analytics.retentionDays', value: retentionDaysVal });
   }
 
   const handleLink = (path: string) => (e: React.MouseEvent<HTMLAnchorElement>) => {
@@ -642,22 +679,38 @@ export function AdminPage({
           <div className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h1 className="text-xl font-bold tracking-tight">Dashboard</h1>
-              <div className="join">
-                {([7, 30] as const).map((days) => (
-                  <button
-                    key={days}
-                    type="button"
-                    onClick={() => {
-                      setStatsRangeDays(days);
-                      void onLoadDashboardStats?.(days);
-                    }}
-                    className={`join-item btn btn-xs ${
-                      statsRangeDays === days ? 'btn-primary' : 'btn-ghost border border-base-300'
-                    }`}
-                  >
-                    Last {days} days
-                  </button>
-                ))}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="join">
+                  {([7, 30] as const).map((days) => (
+                    <button
+                      key={days}
+                      type="button"
+                      onClick={() => {
+                        setStatsRangeDays(days);
+                        void onLoadDashboardStats?.(days);
+                      }}
+                      className={`join-item btn btn-xs ${
+                        statsRangeDays === days ? 'btn-primary' : 'btn-ghost border border-base-300'
+                      }`}
+                    >
+                      Last {days} days
+                    </button>
+                  ))}
+                </div>
+                <a
+                  href={`/api/v1/admin/stats/export?days=${statsRangeDays}&format=csv`}
+                  download
+                  className="btn btn-ghost btn-xs border border-base-300"
+                >
+                  Export CSV
+                </a>
+                <a
+                  href={`/api/v1/admin/stats/export?days=${statsRangeDays}&format=json`}
+                  download
+                  className="btn btn-ghost btn-xs border border-base-300"
+                >
+                  JSON
+                </a>
               </div>
             </div>
 
@@ -713,88 +766,129 @@ export function AdminPage({
               />
             </div>
 
-            {/* Activity Metrics & Member Breakdown */}
+            {/* Activity Metrics, Top Searches & Member Breakdown */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
-              <div className="card bg-base-100 border border-base-300 p-5 space-y-3">
-                <h2 className="text-sm font-semibold">Activity Metrics</h2>
-                <div className="overflow-x-auto">
-                  <table className="table table-sm">
-                    <thead>
-                      <tr>
-                        <th>Metric</th>
-                        <th className="text-right">Today</th>
-                        <th className="text-right">7 days</th>
-                        <th className="text-right">30 days</th>
-                        <th className="text-right">Total</th>
-                      </tr>
-                    </thead>
-                    <tbody className="tabular-nums">
-                      <tr>
-                        <td>Pageviews</td>
-                        <td className="text-right">
-                          {(dashboardStats?.metrics.pageviews.today ?? 0).toLocaleString()}
-                        </td>
-                        <td className="text-right">
-                          {(dashboardStats?.metrics.pageviews.last7d ?? 0).toLocaleString()}
-                        </td>
-                        <td className="text-right">
-                          {(dashboardStats?.metrics.pageviews.last30d ?? 0).toLocaleString()}
-                        </td>
-                        <td className="text-right font-medium">
-                          {(dashboardStats?.metrics.pageviews.total ?? 0).toLocaleString()}
-                        </td>
-                      </tr>
-                      <tr>
-                        <td>New members</td>
-                        <td className="text-right">
-                          {(dashboardStats?.metrics.newUsers.today ?? 0).toLocaleString()}
-                        </td>
-                        <td className="text-right">
-                          {(dashboardStats?.metrics.newUsers.last7d ?? 0).toLocaleString()}
-                        </td>
-                        <td className="text-right">
-                          {(dashboardStats?.metrics.newUsers.last30d ?? 0).toLocaleString()}
-                        </td>
-                        <td className="text-right font-medium">
-                          {(
-                            dashboardStats?.metrics.newUsers.total ?? users.length
-                          ).toLocaleString()}
-                        </td>
-                      </tr>
-                      <tr>
-                        <td>New topics</td>
-                        <td className="text-right">
-                          {(dashboardStats?.metrics.newTopics.today ?? 0).toLocaleString()}
-                        </td>
-                        <td className="text-right">
-                          {(dashboardStats?.metrics.newTopics.last7d ?? 0).toLocaleString()}
-                        </td>
-                        <td className="text-right">
-                          {(dashboardStats?.metrics.newTopics.last30d ?? 0).toLocaleString()}
-                        </td>
-                        <td className="text-right font-medium">
-                          {(
-                            dashboardStats?.metrics.newTopics.total ?? totalTopics
-                          ).toLocaleString()}
-                        </td>
-                      </tr>
-                      <tr>
-                        <td>New posts</td>
-                        <td className="text-right">
-                          {(dashboardStats?.metrics.newPosts.today ?? 0).toLocaleString()}
-                        </td>
-                        <td className="text-right">
-                          {(dashboardStats?.metrics.newPosts.last7d ?? 0).toLocaleString()}
-                        </td>
-                        <td className="text-right">
-                          {(dashboardStats?.metrics.newPosts.last30d ?? 0).toLocaleString()}
-                        </td>
-                        <td className="text-right font-medium">
-                          {(dashboardStats?.metrics.newPosts.total ?? totalPosts).toLocaleString()}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
+              <div className="space-y-4">
+                <div className="card bg-base-100 border border-base-300 p-5 space-y-3">
+                  <h2 className="text-sm font-semibold">Activity Metrics</h2>
+                  <div className="overflow-x-auto">
+                    <table className="table table-sm">
+                      <thead>
+                        <tr>
+                          <th>Metric</th>
+                          <th className="text-right">Today</th>
+                          <th className="text-right">7 days</th>
+                          <th className="text-right">30 days</th>
+                          <th className="text-right">Total</th>
+                        </tr>
+                      </thead>
+                      <tbody className="tabular-nums">
+                        <tr>
+                          <td className="whitespace-nowrap">Pageviews</td>
+                          <td className="text-right">
+                            {(dashboardStats?.metrics.pageviews.today ?? 0).toLocaleString()}
+                          </td>
+                          <td className="text-right">
+                            {(dashboardStats?.metrics.pageviews.last7d ?? 0).toLocaleString()}
+                          </td>
+                          <td className="text-right">
+                            {(dashboardStats?.metrics.pageviews.last30d ?? 0).toLocaleString()}
+                          </td>
+                          <td className="text-right font-medium">
+                            {(dashboardStats?.metrics.pageviews.total ?? 0).toLocaleString()}
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="whitespace-nowrap">New members</td>
+                          <td className="text-right">
+                            {(dashboardStats?.metrics.newUsers.today ?? 0).toLocaleString()}
+                          </td>
+                          <td className="text-right">
+                            {(dashboardStats?.metrics.newUsers.last7d ?? 0).toLocaleString()}
+                          </td>
+                          <td className="text-right">
+                            {(dashboardStats?.metrics.newUsers.last30d ?? 0).toLocaleString()}
+                          </td>
+                          <td className="text-right font-medium">
+                            {(
+                              dashboardStats?.metrics.newUsers.total ?? users.length
+                            ).toLocaleString()}
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="whitespace-nowrap">New topics</td>
+                          <td className="text-right">
+                            {(dashboardStats?.metrics.newTopics.today ?? 0).toLocaleString()}
+                          </td>
+                          <td className="text-right">
+                            {(dashboardStats?.metrics.newTopics.last7d ?? 0).toLocaleString()}
+                          </td>
+                          <td className="text-right">
+                            {(dashboardStats?.metrics.newTopics.last30d ?? 0).toLocaleString()}
+                          </td>
+                          <td className="text-right font-medium">
+                            {(
+                              dashboardStats?.metrics.newTopics.total ?? totalTopics
+                            ).toLocaleString()}
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="whitespace-nowrap">New posts</td>
+                          <td className="text-right">
+                            {(dashboardStats?.metrics.newPosts.today ?? 0).toLocaleString()}
+                          </td>
+                          <td className="text-right">
+                            {(dashboardStats?.metrics.newPosts.last7d ?? 0).toLocaleString()}
+                          </td>
+                          <td className="text-right">
+                            {(dashboardStats?.metrics.newPosts.last30d ?? 0).toLocaleString()}
+                          </td>
+                          <td className="text-right font-medium">
+                            {(
+                              dashboardStats?.metrics.newPosts.total ?? totalPosts
+                            ).toLocaleString()}
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Top Searches */}
+                <div className="card bg-base-100 border border-base-300 p-5 space-y-3">
+                  <h2 className="text-sm font-semibold">
+                    Top Searches (Last {statsRangeDays} days)
+                  </h2>
+                  {(dashboardStats?.topSearches ?? []).length === 0 ? (
+                    <p className="text-xs text-base-content/60">
+                      No searches recorded in this period.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="table table-sm">
+                        <thead>
+                          <tr>
+                            <th>Term</th>
+                            <th className="text-right">Searches</th>
+                            <th className="text-right">Unique</th>
+                          </tr>
+                        </thead>
+                        <tbody className="tabular-nums">
+                          {(dashboardStats?.topSearches ?? []).map((row) => (
+                            <tr key={row.term}>
+                              <td className="font-medium text-xs">{row.term}</td>
+                              <td className="text-right text-xs">
+                                {row.searches.toLocaleString()}
+                              </td>
+                              <td className="text-right text-xs text-base-content/70">
+                                {row.uniqueUsers.toLocaleString()}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -810,42 +904,42 @@ export function AdminPage({
                       Manage
                     </a>
                   </div>
-                  <div className="grid grid-cols-5 gap-2 text-center">
-                    <div className="rounded-lg bg-base-200/60 p-2.5">
+                  <div className="grid grid-cols-5 gap-1.5 text-center">
+                    <div className="rounded-lg bg-base-200/60 py-2.5 px-1">
                       <div className="text-lg font-bold tabular-nums">
                         {dashboardStats?.memberBreakdown.admins ?? 0}
                       </div>
-                      <div className="text-[11px] text-base-content/65">Admins</div>
+                      <div className="text-[11px] text-base-content/65 truncate">Admins</div>
                     </div>
-                    <div className="rounded-lg bg-base-200/60 p-2.5">
+                    <div className="rounded-lg bg-base-200/60 py-2.5 px-1">
                       <div className="text-lg font-bold tabular-nums">
                         {dashboardStats?.memberBreakdown.moderators ?? 0}
                       </div>
-                      <div className="text-[11px] text-base-content/65">Mods</div>
+                      <div className="text-[11px] text-base-content/65 truncate">Mods</div>
                     </div>
-                    <div className="rounded-lg bg-base-200/60 p-2.5">
+                    <div className="rounded-lg bg-base-200/60 py-2.5 px-1">
                       <div className="text-lg font-bold tabular-nums text-success">
                         {dashboardStats?.memberBreakdown.active ?? users.length}
                       </div>
-                      <div className="text-[11px] text-base-content/65">Active</div>
+                      <div className="text-[11px] text-base-content/65 truncate">Active</div>
                     </div>
-                    <div className="rounded-lg bg-base-200/60 p-2.5">
+                    <div className="rounded-lg bg-base-200/60 py-2.5 px-1">
                       <div className="text-lg font-bold tabular-nums text-warning">
                         {dashboardStats?.memberBreakdown.suspended ?? 0}
                       </div>
-                      <div className="text-[11px] text-base-content/65">Suspended</div>
+                      <div className="text-[11px] text-base-content/65 truncate">Suspended</div>
                     </div>
-                    <div className="rounded-lg bg-base-200/60 p-2.5">
+                    <div className="rounded-lg bg-base-200/60 py-2.5 px-1">
                       <div className="text-lg font-bold tabular-nums text-error">
                         {dashboardStats?.memberBreakdown.banned ?? 0}
                       </div>
-                      <div className="text-[11px] text-base-content/65">Banned</div>
+                      <div className="text-[11px] text-base-content/65 truncate">Banned</div>
                     </div>
                   </div>
                 </div>
 
-                <div className="card bg-base-100 border border-base-300 p-5 flex items-center justify-between gap-4">
-                  <div>
+                <div className="card flex-row bg-base-100 border border-base-300 p-5 items-center justify-between gap-4">
+                  <div className="min-w-0">
                     <h2 className="text-sm font-semibold">Moderation Queue</h2>
                     <p className="text-xs text-base-content/65 mt-0.5">
                       {needsAttention === 0
@@ -862,6 +956,32 @@ export function AdminPage({
                   >
                     {needsAttention > 0 ? `Review (${needsAttention})` : 'Open Queue'}
                   </button>
+                </div>
+
+                {/* Community Engagement & Storage */}
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="card bg-base-100 border border-base-300 p-3.5">
+                    <div className="text-[11px] text-base-content/60">Active (DAU / MAU)</div>
+                    <div className="text-base font-bold tabular-nums mt-0.5">
+                      {dashboardStats?.communityHealth?.dau ?? 0} /{' '}
+                      {dashboardStats?.communityHealth?.mau ?? 0}
+                    </div>
+                  </div>
+                  <div className="card bg-base-100 border border-base-300 p-3.5">
+                    <div className="text-[11px] text-base-content/60">Unanswered</div>
+                    <div className="text-base font-bold tabular-nums mt-0.5">
+                      {dashboardStats?.communityHealth?.unansweredTopics ?? 0}
+                    </div>
+                  </div>
+                  <div className="card bg-base-100 border border-base-300 p-3.5">
+                    <div className="text-[11px] text-base-content/60">Uploads</div>
+                    <div className="text-base font-bold tabular-nums mt-0.5">
+                      {formatBytes(dashboardStats?.communityHealth?.uploadsBytes ?? 0)}
+                    </div>
+                    <div className="text-[10px] text-base-content/55">
+                      {dashboardStats?.communityHealth?.uploadsCount ?? 0} files
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -2321,6 +2441,52 @@ export function AdminPage({
                     }
                     className="toggle toggle-primary toggle-sm"
                   />
+                </label>
+              </div>
+            </div>
+
+            <div className="card bg-base-100 border border-base-300 p-5 space-y-3">
+              <h2 className="text-sm font-semibold">Analytics &amp; Telemetry</h2>
+              <div className="space-y-3 text-sm">
+                <label className="flex items-center justify-between gap-3 cursor-pointer">
+                  <span>Track daily pageviews</span>
+                  <input
+                    type="checkbox"
+                    checked={trackPageviewsVal}
+                    onChange={(e) =>
+                      setSettingsDraft((prev) => ({ ...prev, trackPageviews: e.target.checked }))
+                    }
+                    className="toggle toggle-primary toggle-sm"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-3 cursor-pointer">
+                  <span>Exclude crawlers from pageview totals</span>
+                  <input
+                    type="checkbox"
+                    checked={excludeCrawlersVal}
+                    onChange={(e) =>
+                      setSettingsDraft((prev) => ({ ...prev, excludeCrawlers: e.target.checked }))
+                    }
+                    className="toggle toggle-primary toggle-sm"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-3">
+                  <span>Retention period</span>
+                  <select
+                    value={String(retentionDaysVal)}
+                    onChange={(e) =>
+                      setSettingsDraft((prev) => ({
+                        ...prev,
+                        retentionDays: Number.parseInt(e.target.value, 10) || 90,
+                      }))
+                    }
+                    className="select select-bordered select-sm w-36"
+                  >
+                    <option value="30">30 days</option>
+                    <option value="90">90 days</option>
+                    <option value="180">180 days</option>
+                    <option value="365">365 days</option>
+                  </select>
                 </label>
               </div>
             </div>

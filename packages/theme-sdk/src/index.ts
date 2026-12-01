@@ -701,6 +701,20 @@ export interface ThemeAdminActivityRow {
   readonly total: number;
 }
 
+export interface ThemeAdminTopSearchItem {
+  readonly term: string;
+  readonly searches: number;
+  readonly uniqueUsers: number;
+}
+
+export interface ThemeAdminCommunityHealth {
+  readonly dau: number;
+  readonly mau: number;
+  readonly unansweredTopics: number;
+  readonly uploadsCount: number;
+  readonly uploadsBytes: number;
+}
+
 export interface ThemeAdminDashboardStats {
   readonly days: number;
   readonly pageviews: readonly ThemeAdminPageviewPoint[];
@@ -718,6 +732,8 @@ export interface ThemeAdminDashboardStats {
     readonly suspended: number;
     readonly banned: number;
   };
+  readonly topSearches?: readonly ThemeAdminTopSearchItem[];
+  readonly communityHealth?: ThemeAdminCommunityHealth;
 }
 
 export interface ThemeAdminFeatureReadiness {
