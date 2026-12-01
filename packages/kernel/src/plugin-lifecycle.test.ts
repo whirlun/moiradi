@@ -206,4 +206,75 @@ describe('Ring-2 plugin live lifecycle, teardown, scoped i18n & dynamic ESM load
     expect(SUPPORTED_LOCALES.some((l) => l.code === 'ja-JP')).toBe(false);
     expect(resolveLocale('ja-JP')).toBe('en-US');
   });
+
+  it('mounts plugin HTTP routes via ctx.routes, enforces prefix ownership, and gates on active state', async () => {
+    const kernel = new MoiradiKernel();
+    kernel.registerPlugin(
+      definePlugin({
+        manifest: {
+          id: '@moiradi/plugin-widgets',
+          name: 'Widgets',
+          version: '1.0.0',
+          ring: 2,
+        },
+        register(ctx) {
+          ctx.routes.get('/items/:id', (req) => {
+            const { id } = req.params;
+            return {
+              status: 200,
+              body: { id, locale: req.locale },
+            };
+          });
+        },
+      }),
+    );
+
+    await kernel.start();
+
+    const baseReq = {
+      query: {},
+      body: undefined,
+      headers: {},
+      auth: { userId: 7, username: 'bob', roleSlugs: ['member'] },
+      locale: 'en-US',
+    };
+
+    // Active dispatch with :param capture
+    const okRes = await kernel.dispatchPluginRoute('widgets', 'GET', '/items/42', baseReq);
+    expect(okRes).toEqual({ status: 200, body: { id: '42', locale: 'en-US' } });
+
+    // Unmatched sub-path returns null (-> 404 in Fastify)
+    const missRes = await kernel.dispatchPluginRoute('widgets', 'GET', '/unknown', baseReq);
+    expect(missRes).toBeNull();
+
+    // Disabling plugin yields 503 PLUGIN_DISABLED
+    await kernel.disablePlugin('@moiradi/plugin-widgets');
+    const disabledRes = await kernel.dispatchPluginRoute('widgets', 'GET', '/items/42', baseReq);
+    expect(disabledRes?.status).toBe(503);
+    expect((disabledRes?.body as { error?: string }).error).toBe('PLUGIN_DISABLED');
+
+    // Re-enabling restores route
+    await kernel.enablePlugin('@moiradi/plugin-widgets');
+    const restoredRes = await kernel.dispatchPluginRoute('widgets', 'GET', '/items/99', baseReq);
+    expect(restoredRes).toEqual({ status: 200, body: { id: '99', locale: 'en-US' } });
+
+    // Conflicting routePrefix from another plugin fails cleanly
+    kernel.registerPlugin(
+      definePlugin({
+        manifest: {
+          id: '@moiradi/plugin-widgets-clone',
+          name: 'Widgets Clone',
+          version: '1.0.0',
+          ring: 2,
+          routePrefix: 'widgets',
+        },
+        register(ctx) {
+          ctx.routes.get('/hijack', () => ({ body: { ok: true } }));
+        },
+      }),
+    );
+    await expect(kernel.enablePlugin('@moiradi/plugin-widgets-clone')).rejects.toThrow(
+      /already owned/i,
+    );
+  });
 });

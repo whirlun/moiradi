@@ -16,6 +16,8 @@ export interface PluginManifest {
   readonly name: string;
   readonly version: string;
   readonly ring?: PluginRing;
+  /** Optional URL prefix under `/api/v1/plugins/<routePrefix>/*` (defaults to slug derived from `id`). */
+  readonly routePrefix?: string;
   readonly requires?: Readonly<Record<string, string>>;
 }
 
@@ -77,6 +79,77 @@ export interface PluginI18nView {
   registerLocaleMessages(locale: string, entries: Readonly<Record<string, string>>): void;
 }
 
+export type PluginHttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
+export interface PluginRouteRequest {
+  readonly method: PluginHttpMethod;
+  readonly path: string;
+  readonly params: Readonly<Record<string, string>>;
+  readonly query: Readonly<Record<string, unknown>>;
+  readonly body: unknown;
+  readonly headers: Readonly<Record<string, string | undefined>>;
+  readonly auth: {
+    readonly userId: number | null;
+    readonly username: string | null;
+    readonly roleSlugs: readonly string[];
+  };
+  readonly locale: string;
+}
+
+export interface PluginRouteResponse {
+  readonly status?: number;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly body: unknown;
+}
+
+export type PluginRouteHandler = (
+  req: PluginRouteRequest,
+) => PluginRouteResponse | Promise<PluginRouteResponse>;
+
+export interface PluginRouteRegistryView {
+  get(path: string, handler: PluginRouteHandler): void;
+  post(path: string, handler: PluginRouteHandler): void;
+  put(path: string, handler: PluginRouteHandler): void;
+  patch(path: string, handler: PluginRouteHandler): void;
+  delete(path: string, handler: PluginRouteHandler): void;
+}
+
+export interface PluginStorageEntry<T = unknown> {
+  readonly key: string;
+  readonly value: T;
+  readonly updatedAt: Date;
+}
+
+export interface PluginStorageSetOptions {
+  readonly expiresAt?: Date | null;
+}
+
+export interface PluginStorageListOptions {
+  readonly prefix?: string;
+  readonly limit?: number;
+  readonly offset?: number;
+}
+
+/**
+ * Plugin-scoped persistent key-value storage backed by `mr_plugin_kv` (MySQL / PostgreSQL).
+ * Every key is automatically isolated to the calling plugin's `pluginId`.
+ */
+export interface PluginStorageView {
+  get<T = unknown>(key: string): Promise<T | null>;
+  set<T = unknown>(key: string, value: T, options?: PluginStorageSetOptions): Promise<void>;
+  /**
+   * Atomically inserts `key` only if it does not already exist (or is expired).
+   * Returns `true` if inserted, `false` if an active entry already existed.
+   */
+  setIfAbsent<T = unknown>(
+    key: string,
+    value: T,
+    options?: PluginStorageSetOptions,
+  ): Promise<boolean>;
+  delete(key: string): Promise<boolean>;
+  list<T = unknown>(options?: PluginStorageListOptions): Promise<readonly PluginStorageEntry<T>[]>;
+}
+
 export interface PluginContext<TSettings = Record<string, unknown>> {
   readonly pluginId: string;
   readonly logger: PluginLogger;
@@ -84,6 +157,8 @@ export interface PluginContext<TSettings = Record<string, unknown>> {
   readonly events: EventRegistryView;
   readonly hooks: HookRegistryView;
   readonly slots: SlotRegistryView;
+  readonly routes: PluginRouteRegistryView;
+  readonly storage: PluginStorageView;
   readonly i18n: PluginI18nView;
   readonly getSettings: () => Promise<TSettings>;
 }

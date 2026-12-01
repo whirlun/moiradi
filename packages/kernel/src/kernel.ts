@@ -4,7 +4,14 @@ import type {
   HookTransform,
   PluginContext,
   PluginDefinition,
+  PluginHttpMethod,
   PluginLogger,
+  PluginRouteHandler,
+  PluginRouteRequest,
+  PluginRouteResponse,
+  PluginStorageEntry,
+  PluginStorageListOptions,
+  PluginStorageSetOptions,
   SlotRegistration,
 } from '@moiradi/plugin-sdk';
 import {
@@ -78,6 +85,45 @@ interface RegisteredSlot {
   readonly registration: SlotRegistration;
 }
 
+interface RegisteredPluginRoute {
+  readonly pluginId: string;
+  readonly method: PluginHttpMethod;
+  readonly pattern: string;
+  readonly segments: readonly string[];
+  readonly handler: PluginRouteHandler;
+}
+
+function derivePluginRoutePrefix(pluginId: string, explicit?: string): string {
+  const raw = explicit?.trim() || pluginId.replace(/^@[^/]+\//, '').replace(/^plugin-/, '');
+  return raw.toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+}
+
+function normalizeRouteSubPath(rawPath: string): string {
+  const trimmed = rawPath.trim();
+  if (!trimmed || trimmed === '/') return '/';
+  const withLead = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  return withLead.length > 1 && withLead.endsWith('/') ? withLead.slice(0, -1) : withLead;
+}
+
+function matchRoutePattern(
+  patternSegments: readonly string[],
+  requestPath: string,
+): Record<string, string> | null {
+  const reqSegments = normalizeRouteSubPath(requestPath).split('/').filter(Boolean);
+  if (patternSegments.length !== reqSegments.length) return null;
+  const params: Record<string, string> = {};
+  for (let i = 0; i < patternSegments.length; i++) {
+    const p = patternSegments[i] ?? '';
+    const r = reqSegments[i] ?? '';
+    if (p.startsWith(':')) {
+      params[p.slice(1)] = decodeURIComponent(r);
+    } else if (p !== r) {
+      return null;
+    }
+  }
+  return params;
+}
+
 export interface KernelCheckpoint {
   readonly id: string;
   readonly reason: string;
@@ -86,8 +132,125 @@ export interface KernelCheckpoint {
   readonly pluginSettings: Readonly<Record<string, Record<string, unknown>>>;
 }
 
+export interface PluginStorageBackend {
+  get<T = unknown>(pluginId: string, key: string): Promise<T | null>;
+  set<T = unknown>(
+    pluginId: string,
+    key: string,
+    value: T,
+    options?: PluginStorageSetOptions,
+  ): Promise<void>;
+  setIfAbsent<T = unknown>(
+    pluginId: string,
+    key: string,
+    value: T,
+    options?: PluginStorageSetOptions,
+  ): Promise<boolean>;
+  delete(pluginId: string, key: string): Promise<boolean>;
+  list<T = unknown>(
+    pluginId: string,
+    options?: PluginStorageListOptions,
+  ): Promise<readonly PluginStorageEntry<T>[]>;
+}
+
+/**
+ * Fallback in-memory backend for unit tests or DB-less runs.
+ * Production servers inject `createPluginKvStore(dbHandle)` backed by `mr_plugin_kv`.
+ */
+export class InMemoryPluginStorageBackend implements PluginStorageBackend {
+  private readonly store = new Map<
+    string,
+    { value: unknown; expiresAt: Date | null; updatedAt: Date }
+  >();
+
+  private compositeKey(pluginId: string, key: string): string {
+    return `${pluginId}\0${key}`;
+  }
+
+  private isExpired(expiresAt: Date | null, now: Date): boolean {
+    return expiresAt !== null && expiresAt.getTime() <= now.getTime();
+  }
+
+  async get<T = unknown>(pluginId: string, key: string): Promise<T | null> {
+    const ck = this.compositeKey(pluginId, key);
+    const entry = this.store.get(ck);
+    if (!entry) return null;
+    if (this.isExpired(entry.expiresAt, new Date())) {
+      this.store.delete(ck);
+      return null;
+    }
+    return structuredClone(entry.value) as T;
+  }
+
+  async set<T = unknown>(
+    pluginId: string,
+    key: string,
+    value: T,
+    options?: PluginStorageSetOptions,
+  ): Promise<void> {
+    this.store.set(this.compositeKey(pluginId, key), {
+      value: structuredClone(value),
+      expiresAt: options?.expiresAt ?? null,
+      updatedAt: new Date(),
+    });
+  }
+
+  async setIfAbsent<T = unknown>(
+    pluginId: string,
+    key: string,
+    value: T,
+    options?: PluginStorageSetOptions,
+  ): Promise<boolean> {
+    const ck = this.compositeKey(pluginId, key);
+    const existing = this.store.get(ck);
+    const now = new Date();
+    if (existing && !this.isExpired(existing.expiresAt, now)) {
+      return false;
+    }
+    this.store.set(ck, {
+      value: structuredClone(value),
+      expiresAt: options?.expiresAt ?? null,
+      updatedAt: now,
+    });
+    return true;
+  }
+
+  async delete(pluginId: string, key: string): Promise<boolean> {
+    return this.store.delete(this.compositeKey(pluginId, key));
+  }
+
+  async list<T = unknown>(
+    pluginId: string,
+    options?: PluginStorageListOptions,
+  ): Promise<readonly PluginStorageEntry<T>[]> {
+    const now = new Date();
+    const nsPrefix = `${pluginId}\0`;
+    const keyPrefix = options?.prefix ?? '';
+    const items: PluginStorageEntry<T>[] = [];
+    for (const [ck, entry] of this.store.entries()) {
+      if (!ck.startsWith(nsPrefix)) continue;
+      if (this.isExpired(entry.expiresAt, now)) {
+        this.store.delete(ck);
+        continue;
+      }
+      const key = ck.slice(nsPrefix.length);
+      if (keyPrefix && !key.startsWith(keyPrefix)) continue;
+      items.push({
+        key,
+        value: structuredClone(entry.value) as T,
+        updatedAt: entry.updatedAt,
+      });
+    }
+    items.sort((a, b) => a.key.localeCompare(b.key));
+    const offset = Math.max(0, options?.offset ?? 0);
+    const limit = Math.min(1000, Math.max(1, options?.limit ?? 100));
+    return items.slice(offset, offset + limit);
+  }
+}
+
 export interface KernelOptions {
   readonly logger?: PluginLogger;
+  readonly pluginStorage?: PluginStorageBackend;
 }
 
 const defaultLogger: PluginLogger = {
@@ -104,18 +267,22 @@ const defaultLogger: PluginLogger = {
 
 export class MoiradiKernel {
   private readonly logger: PluginLogger;
+  private readonly pluginStorage: PluginStorageBackend;
   private readonly plugins = new Map<string, RegisteredPluginRecord>();
   private readonly services = new Map<string, unknown>();
   private readonly serviceOwners = new Map<string, string>();
   private readonly events = new Map<string, RegisteredEventHandler[]>();
   private readonly hooks = new Map<string, RegisteredHook[]>();
   private readonly slots = new Map<string, RegisteredSlot[]>();
+  private readonly pluginRoutes = new Map<string, RegisteredPluginRoute[]>();
+  private readonly routePrefixOwners = new Map<string, string>();
   private readonly checkpoints = new Map<string, KernelCheckpoint>();
   private bootOrder: string[] = [];
   private startedAtMs: number | null = null;
 
   constructor(options: KernelOptions = {}) {
     this.logger = options.logger ?? defaultLogger;
+    this.pluginStorage = options.pluginStorage ?? new InMemoryPluginStorageBackend();
   }
 
   public registerPlugin(
@@ -404,7 +571,77 @@ export class MoiradiKernel {
       else this.slots.set(slotName, kept);
     }
 
+    for (const [prefix, list] of this.pluginRoutes.entries()) {
+      const kept = list.filter((entry) => entry.pluginId !== pluginId);
+      if (kept.length === 0) this.pluginRoutes.delete(prefix);
+      else this.pluginRoutes.set(prefix, kept);
+    }
+
     unregisterLocaleOwner(pluginId);
+  }
+
+  /**
+   * Dispatches an incoming HTTP request under `/api/v1/plugins/<prefix>/<subPath>` to the
+   * owning plugin's registered route handler. Returns `503 PLUGIN_DISABLED` when the owning
+   * plugin is currently disabled, or `null` when no plugin route matches.
+   */
+  public async dispatchPluginRoute(
+    prefix: string,
+    method: PluginHttpMethod,
+    subPath: string,
+    req: Omit<PluginRouteRequest, 'method' | 'path' | 'params'>,
+  ): Promise<PluginRouteResponse | null> {
+    const normalizedPrefix = prefix.trim().toLowerCase();
+    const ownerPluginId = this.routePrefixOwners.get(normalizedPrefix);
+    if (!ownerPluginId) {
+      return null;
+    }
+
+    const ownerRecord = this.plugins.get(ownerPluginId);
+    if (!ownerRecord || ownerRecord.state !== 'active') {
+      return {
+        status: 503,
+        body: {
+          error: 'PLUGIN_DISABLED',
+          message: `Plugin "${ownerPluginId}" is currently disabled.`,
+        },
+      };
+    }
+
+    const routes = this.pluginRoutes.get(normalizedPrefix) ?? [];
+    const normalizedPath = normalizeRouteSubPath(subPath);
+    for (const route of routes) {
+      if (route.method !== method) continue;
+      const params = matchRoutePattern(route.segments, normalizedPath);
+      if (!params) continue;
+      try {
+        return await route.handler({
+          ...req,
+          method,
+          path: normalizedPath,
+          params,
+        });
+      } catch (err) {
+        if (err instanceof MoiradiError) {
+          return {
+            status: err.statusCode,
+            body: { error: err.code, message: err.message },
+          };
+        }
+        this.logger.error(`Plugin "${ownerPluginId}" route handler failed`, {
+          pluginId: ownerPluginId,
+          method,
+          path: normalizedPath,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return {
+          status: 500,
+          body: { error: 'PLUGIN_ROUTE_ERROR', message: 'Plugin route execution failed.' },
+        };
+      }
+    }
+
+    return null;
   }
 
   public getService<TService>(token: string): TService {
@@ -697,6 +934,27 @@ export class MoiradiKernel {
 
   private createPluginContext(record: RegisteredPluginRecord): PluginContext {
     const pluginId = record.definition.manifest.id;
+    const routePrefix = derivePluginRoutePrefix(pluginId, record.definition.manifest.routePrefix);
+    const registerRoute = (
+      method: PluginHttpMethod,
+      rawPath: string,
+      handler: PluginRouteHandler,
+    ): void => {
+      const existingOwner = this.routePrefixOwners.get(routePrefix);
+      if (existingOwner && existingOwner !== pluginId) {
+        throw new MoiradiError(
+          'PLUGIN_ROUTE_PREFIX_CONFLICT',
+          `Route prefix "${routePrefix}" is already owned by plugin "${existingOwner}".`,
+          409,
+        );
+      }
+      this.routePrefixOwners.set(routePrefix, pluginId);
+      const pattern = normalizeRouteSubPath(rawPath);
+      const segments = pattern.split('/').filter(Boolean);
+      const list = this.pluginRoutes.get(routePrefix) ?? [];
+      list.push({ pluginId, method, pattern, segments, handler });
+      this.pluginRoutes.set(routePrefix, list);
+    };
     return {
       pluginId,
       logger: {
@@ -747,6 +1005,23 @@ export class MoiradiKernel {
           list.push({ pluginId, registration });
           this.slots.set(slotName, list);
         },
+      },
+      routes: {
+        get: (path, handler) => registerRoute('GET', path, handler),
+        post: (path, handler) => registerRoute('POST', path, handler),
+        put: (path, handler) => registerRoute('PUT', path, handler),
+        patch: (path, handler) => registerRoute('PATCH', path, handler),
+        delete: (path, handler) => registerRoute('DELETE', path, handler),
+      },
+      storage: {
+        get: <T = unknown>(key: string) => this.pluginStorage.get<T>(pluginId, key),
+        set: <T = unknown>(key: string, value: T, options?: PluginStorageSetOptions) =>
+          this.pluginStorage.set(pluginId, key, value, options),
+        setIfAbsent: <T = unknown>(key: string, value: T, options?: PluginStorageSetOptions) =>
+          this.pluginStorage.setIfAbsent(pluginId, key, value, options),
+        delete: (key: string) => this.pluginStorage.delete(pluginId, key),
+        list: <T = unknown>(options?: PluginStorageListOptions) =>
+          this.pluginStorage.list<T>(pluginId, options),
       },
       i18n: {
         createTranslator: (locale, customCatalogs) => createTranslator(locale, customCatalogs),
