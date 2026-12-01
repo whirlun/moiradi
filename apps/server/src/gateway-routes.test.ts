@@ -132,4 +132,31 @@ describe('Strangler-Fig 3-Mode Gateway', () => {
       await app.close();
     }
   });
+
+  it('negotiates locale from Accept-Language header with fallback to site.locale', async () => {
+    const { app } = await createServer({ renderMode: 'all-native' });
+
+    try {
+      const zhRes = await app.inject({
+        method: 'GET',
+        url: '/',
+        headers: { 'accept-language': 'fr-FR,zh-CN;q=0.9,en-US;q=0.8' },
+      });
+      expect(zhRes.statusCode).toBe(200);
+      expect(zhRes.headers.vary).toBe('Accept-Language');
+      expect(zhRes.body).toContain('<html lang="zh-CN"');
+      expect(zhRes.body).toContain('"locale":"zh-CN"');
+
+      const fallbackRes = await app.inject({
+        method: 'GET',
+        url: '/',
+        headers: { 'accept-language': 'fr-FR,de;q=0.8' },
+      });
+      expect(fallbackRes.statusCode).toBe(200);
+      expect(fallbackRes.body).toContain('<html lang="en-US"');
+      expect(fallbackRes.body).toContain('"locale":"en-US"');
+    } finally {
+      await app.close();
+    }
+  });
 });

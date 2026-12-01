@@ -15,7 +15,7 @@ import {
   parseClassicRoute,
   replayBridgeSideEffects,
 } from '@moiradi/plugin-php-compat';
-import type { RenderMode } from '@moiradi/shared';
+import { type RenderMode, negotiateAcceptLanguage } from '@moiradi/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { parseCookieHeader } from './auth-routes.js';
 
@@ -200,17 +200,23 @@ export function registerStranglerGateway(
       typeof siteLocaleSetting?.valueJson === 'string' && siteLocaleSetting.valueJson.trim()
         ? siteLocaleSetting.valueJson.trim()
         : 'en-US';
+    const rawAcceptLanguage = request.headers['accept-language'];
+    const acceptLanguage = Array.isArray(rawAcceptLanguage)
+      ? rawAcceptLanguage.join(',')
+      : rawAcceptLanguage;
+    const effectiveLocale = negotiateAcceptLanguage(acceptLanguage, siteLocale);
 
     const html = renderNativeShellHtml({
       title: siteName,
       theme: activeTheme,
       colorScheme: appearance?.colorScheme ?? 'light',
-      locale: siteLocale,
+      locale: effectiveLocale,
       renderMode: options.renderMode,
       ...(options.vendorImportMap ? { extraImportMap: options.vendorImportMap } : {}),
       bootstrap: { initialPath: canonicalNativePath },
     });
 
+    reply.header('vary', 'Accept-Language');
     return reply.code(200).type('text/html; charset=utf-8').send(html);
   });
 }
