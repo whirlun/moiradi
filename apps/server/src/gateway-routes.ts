@@ -11,6 +11,7 @@ import {
   type PhpHostClient,
   buildContextEnvelope,
   classicToNativePath,
+  collectTsPluginHooksForClassic,
   nativeToClassicRoute,
   parseClassicRoute,
   replayBridgeSideEffects,
@@ -76,6 +77,34 @@ async function dispatchToPhpHost(
   const auth = getFallbackGuestAuth(request);
   const cookies = parseCookieHeader(request.headers.cookie);
 
+  let tsPluginHooks: Record<string, string> | undefined;
+  if (mode === 'render-template') {
+    const rawAccept = request.headers['accept-language'];
+    const acceptHeader = Array.isArray(rawAccept) ? rawAccept.join(',') : rawAccept;
+    const { fid, tid } = classicRoute.params;
+    const fidNum = fid ? Number.parseInt(fid, 10) : Number.NaN;
+    const tidNum = tid ? Number.parseInt(tid, 10) : Number.NaN;
+    const collected = await collectTsPluginHooksForClassic({
+      resolveLegacySlotHtml: (slotName, viewer) =>
+        options.kernel.resolveLegacySlotHtml(slotName, viewer),
+      applyHook: (hookName, initialValue, ctx) =>
+        options.kernel.applyHook(hookName, initialValue, ctx),
+      classicRoute,
+      viewer: {
+        userId: auth.userId,
+        username: auth.username || null,
+        roleSlugs: auth.roleSlugs,
+        locale: negotiateAcceptLanguage(acceptHeader),
+        path: request.url,
+        ...(Number.isSafeInteger(fidNum) && fidNum > 0 ? { forumId: fidNum } : {}),
+        ...(Number.isSafeInteger(tidNum) && tidNum > 0 ? { threadId: tidNum } : {}),
+      },
+    });
+    if (Object.keys(collected).length > 0) {
+      tsPluginHooks = collected;
+    }
+  }
+
   const envelope = buildContextEnvelope({
     mode,
     auth,
@@ -85,6 +114,7 @@ async function dispatchToPhpHost(
     headers: normalizeHeaders(request.headers),
     cookies,
     ...(typeof request.body === 'string' ? { body: request.body } : {}),
+    ...(tsPluginHooks !== undefined ? { tsPluginHooks } : {}),
   });
 
   const bridgeRes = await options.phpHostClient.invoke(envelope);

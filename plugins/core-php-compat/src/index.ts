@@ -5,6 +5,7 @@ import { DbDialectSchema, MoiradiError } from '@moiradi/shared';
 export * from './bridge-protocol.js';
 export * from './classic-router.js';
 export * from './gateway.js';
+export * from './hook-bridge.js';
 export * from './php-host-client.js';
 
 export const PhpCompatSettingsSchema = z.object({
