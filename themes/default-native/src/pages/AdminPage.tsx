@@ -1,38 +1,43 @@
 import type {
   AdminPageProps,
   AdminSection,
+  MessageKey,
   ThemeAdminAuditItem,
   ThemeAdminPageviewPoint,
   ThemeForumNode,
 } from '@moiradi/theme-sdk';
 import { useState } from 'react';
 import { TimeLabel } from '../components/TimeLabel.js';
+import { useI18n } from '../i18n.js';
 
 interface NavGroup {
-  readonly heading: string;
-  readonly items: readonly { readonly id: AdminSection; readonly label: string }[];
+  readonly headingKey: MessageKey;
+  readonly items: readonly { readonly id: AdminSection; readonly labelKey: MessageKey }[];
 }
 
 const ADMIN_NAV_GROUPS: readonly NavGroup[] = [
-  { heading: 'Overview', items: [{ id: 'dashboard', label: 'Dashboard' }] },
   {
-    heading: 'Content',
+    headingKey: 'admin.group.overview',
+    items: [{ id: 'dashboard', labelKey: 'admin.nav.dashboard' }],
+  },
+  {
+    headingKey: 'admin.group.content',
     items: [
-      { id: 'boards', label: 'Boards' },
-      { id: 'tags', label: 'Tags' },
-      { id: 'announcements', label: 'Announcements' },
-      { id: 'moderation', label: 'Moderation' },
+      { id: 'boards', labelKey: 'admin.nav.boards' },
+      { id: 'tags', labelKey: 'admin.nav.tags' },
+      { id: 'announcements', labelKey: 'admin.nav.announcements' },
+      { id: 'moderation', labelKey: 'admin.nav.moderation' },
     ],
   },
-  { heading: 'Members', items: [{ id: 'users', label: 'Users & Roles' }] },
+  { headingKey: 'admin.group.members', items: [{ id: 'users', labelKey: 'admin.nav.users' }] },
   {
-    heading: 'Site',
+    headingKey: 'admin.group.site',
     items: [
-      { id: 'settings', label: 'Settings' },
-      { id: 'themes', label: 'Themes' },
-      { id: 'plugins', label: 'Plugins' },
-      { id: 'audit', label: 'Audit Log' },
-      { id: 'diagnostics', label: 'System Health' },
+      { id: 'settings', labelKey: 'admin.nav.settings' },
+      { id: 'themes', labelKey: 'admin.nav.themes' },
+      { id: 'plugins', labelKey: 'admin.nav.plugins' },
+      { id: 'audit', labelKey: 'admin.nav.audit' },
+      { id: 'diagnostics', labelKey: 'admin.nav.diagnostics' },
     ],
   },
 ];
@@ -411,6 +416,7 @@ export function AdminPage({
   onFilterAudit,
   onNavigate,
 }: AdminPageProps) {
+  const { t } = useI18n();
   // Boards form state
   const [boardName, setBoardName] = useState('');
   const [boardSlug, setBoardSlug] = useState('');
@@ -488,10 +494,10 @@ export function AdminPage({
   if (!isAdmin) {
     return (
       <div className="card bg-base-100 border border-base-300 p-8 text-center space-y-3">
-        <p className="text-sm text-base-content/70">Administrator access required.</p>
+        <p className="text-sm text-base-content/70">{t('admin.requiresAdmin')}</p>
         <div>
           <button type="button" className="btn btn-primary btn-sm" onClick={() => onNavigate('/')}>
-            Back to Forum
+            {t('common.backToForum')}
           </button>
         </div>
       </div>
@@ -619,17 +625,17 @@ export function AdminPage({
       {/* Sidebar */}
       <aside className="lg:col-span-1 card bg-base-100 border border-base-300 p-3 space-y-4">
         <div className="flex items-center justify-between px-2 pb-2 border-b border-base-200">
-          <span className="font-bold text-sm tracking-tight">Admin</span>
+          <span className="font-bold text-sm tracking-tight">{t('admin.title')}</span>
           <a href="/" onClick={handleLink('/')} className="link link-hover text-xs">
-            ← Forum
+            ← {t('nav.boards')}
           </a>
         </div>
 
         <nav aria-label="Admin sections" className="space-y-3">
           {ADMIN_NAV_GROUPS.map((group) => (
-            <div key={group.heading} className="space-y-0.5">
+            <div key={group.headingKey} className="space-y-0.5">
               <div className="px-2 text-[11px] font-semibold uppercase tracking-wider text-base-content/50">
-                {group.heading}
+                {t(group.headingKey)}
               </div>
               <ul className="menu menu-sm p-0 w-full">
                 {group.items.map((item) => {
@@ -646,7 +652,7 @@ export function AdminPage({
                           active ? 'menu-active font-semibold' : ''
                         }`}
                       >
-                        <span>{item.label}</span>
+                        <span>{t(item.labelKey)}</span>
                         {count !== null && count > 0 && (
                           <span
                             className={`badge badge-xs ${
@@ -678,7 +684,7 @@ export function AdminPage({
         {section === 'dashboard' && (
           <div className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h1 className="text-xl font-bold tracking-tight">Dashboard</h1>
+              <h1 className="text-xl font-bold tracking-tight">{t('admin.nav.dashboard')}</h1>
               <div className="flex flex-wrap items-center gap-2">
                 <div className="join">
                   {([7, 30] as const).map((days) => (
@@ -693,7 +699,7 @@ export function AdminPage({
                         statsRangeDays === days ? 'btn-primary' : 'btn-ghost border border-base-300'
                       }`}
                     >
-                      Last {days} days
+                      {t('admin.dashboard.lastDays', { days })}
                     </button>
                   ))}
                 </div>
@@ -702,7 +708,7 @@ export function AdminPage({
                   download
                   className="btn btn-ghost btn-xs border border-base-300"
                 >
-                  Export CSV
+                  {t('admin.dashboard.exportCsv')}
                 </a>
                 <a
                   href={`/api/v1/admin/stats/export?days=${statsRangeDays}&format=json`}
@@ -718,26 +724,28 @@ export function AdminPage({
             <div className="card bg-base-100 border border-base-300 p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-sm font-semibold">Consolidated Pageviews</h2>
+                  <h2 className="text-sm font-semibold">{t('admin.dashboard.pageviews')}</h2>
                   <div className="text-xs text-base-content/60">
-                    {(dashboardStats?.pageviews ?? [])
-                      .reduce((sum, p) => sum + p.loggedIn + p.anonymous + p.crawlers, 0)
-                      .toLocaleString()}{' '}
-                    views in the last {statsRangeDays} days
+                    {t('admin.dashboard.viewsInRange', {
+                      count: (dashboardStats?.pageviews ?? [])
+                        .reduce((sum, p) => sum + p.loggedIn + p.anonymous + p.crawlers, 0)
+                        .toLocaleString(),
+                      days: statsRangeDays,
+                    })}
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-3 text-xs text-base-content/75">
                   <span className="inline-flex items-center gap-1.5">
                     <span className="w-2.5 h-2.5 rounded-sm bg-[#0ea5e9]" />
-                    Logged-in
+                    {t('admin.dashboard.loggedIn')}
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <span className="w-2.5 h-2.5 rounded-sm bg-[#84cc16]" />
-                    Anonymous
+                    {t('admin.dashboard.anonymous')}
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <span className="w-2.5 h-2.5 rounded-sm bg-[#9333ea]" />
-                    Crawlers
+                    {t('admin.dashboard.crawlers')}
                   </span>
                 </div>
               </div>
@@ -747,19 +755,19 @@ export function AdminPage({
             {/* Community Health Sparklines */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <TrendSparklineCard
-                title="New Members"
+                title={t('admin.dashboard.newMembers')}
                 values={(dashboardStats?.daily ?? []).map((d) => d.newUsers)}
                 dates={(dashboardStats?.daily ?? []).map((d) => d.date)}
                 accent="#2563eb"
               />
               <TrendSparklineCard
-                title="New Topics"
+                title={t('admin.dashboard.newTopics')}
                 values={(dashboardStats?.daily ?? []).map((d) => d.newTopics)}
                 dates={(dashboardStats?.daily ?? []).map((d) => d.date)}
                 accent="#16a34a"
               />
               <TrendSparklineCard
-                title="New Posts"
+                title={t('admin.dashboard.newPosts')}
                 values={(dashboardStats?.daily ?? []).map((d) => d.newPosts)}
                 dates={(dashboardStats?.daily ?? []).map((d) => d.date)}
                 accent="#0891b2"
@@ -770,16 +778,16 @@ export function AdminPage({
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
               <div className="space-y-4">
                 <div className="card bg-base-100 border border-base-300 p-5 space-y-3">
-                  <h2 className="text-sm font-semibold">Activity Metrics</h2>
+                  <h2 className="text-sm font-semibold">{t('admin.dashboard.activityMetrics')}</h2>
                   <div className="overflow-x-auto">
                     <table className="table table-sm">
                       <thead>
                         <tr>
-                          <th>Metric</th>
-                          <th className="text-right">Today</th>
-                          <th className="text-right">7 days</th>
-                          <th className="text-right">30 days</th>
-                          <th className="text-right">Total</th>
+                          <th>{t('admin.dashboard.metric')}</th>
+                          <th className="text-right">{t('admin.dashboard.today')}</th>
+                          <th className="text-right">{t('admin.dashboard.days7')}</th>
+                          <th className="text-right">{t('admin.dashboard.days30')}</th>
+                          <th className="text-right">{t('admin.dashboard.total')}</th>
                         </tr>
                       </thead>
                       <tbody className="tabular-nums">
@@ -857,11 +865,11 @@ export function AdminPage({
                 {/* Top Searches */}
                 <div className="card bg-base-100 border border-base-300 p-5 space-y-3">
                   <h2 className="text-sm font-semibold">
-                    Top Searches (Last {statsRangeDays} days)
+                    {t('admin.dashboard.topSearches', { days: statsRangeDays })}
                   </h2>
                   {(dashboardStats?.topSearches ?? []).length === 0 ? (
                     <p className="text-xs text-base-content/60">
-                      No searches recorded in this period.
+                      {t('admin.dashboard.noSearches')}
                     </p>
                   ) : (
                     <div className="overflow-x-auto">
@@ -895,13 +903,15 @@ export function AdminPage({
               <div className="space-y-4">
                 <div className="card bg-base-100 border border-base-300 p-5 space-y-3">
                   <div className="flex items-center justify-between">
-                    <h2 className="text-sm font-semibold">Member Breakdown</h2>
+                    <h2 className="text-sm font-semibold">
+                      {t('admin.dashboard.memberBreakdown')}
+                    </h2>
                     <a
                       href="/admin/users"
                       onClick={handleLink('/admin/users')}
                       className="link link-primary text-xs"
                     >
-                      Manage
+                      {t('admin.dashboard.manage')}
                     </a>
                   </div>
                   <div className="grid grid-cols-5 gap-1.5 text-center">
@@ -940,10 +950,12 @@ export function AdminPage({
 
                 <div className="card flex-row bg-base-100 border border-base-300 p-5 items-center justify-between gap-4">
                   <div className="min-w-0">
-                    <h2 className="text-sm font-semibold">Moderation Queue</h2>
+                    <h2 className="text-sm font-semibold">
+                      {t('admin.dashboard.moderationQueue')}
+                    </h2>
                     <p className="text-xs text-base-content/65 mt-0.5">
                       {needsAttention === 0
-                        ? 'All clear — no open reports or topics awaiting review.'
+                        ? t('admin.dashboard.allClear')
                         : `${reports.length} open report${reports.length === 1 ? '' : 's'} · ${pendingThreads.length} pending review`}
                     </p>
                   </div>
@@ -954,27 +966,35 @@ export function AdminPage({
                       needsAttention > 0 ? 'btn-warning' : 'btn-ghost border border-base-300'
                     }`}
                   >
-                    {needsAttention > 0 ? `Review (${needsAttention})` : 'Open Queue'}
+                    {needsAttention > 0
+                      ? `${t('admin.nav.moderation')} (${needsAttention})`
+                      : t('admin.dashboard.openQueue')}
                   </button>
                 </div>
 
                 {/* Community Engagement & Storage */}
                 <div className="grid grid-cols-3 gap-3">
                   <div className="card bg-base-100 border border-base-300 p-3.5">
-                    <div className="text-[11px] text-base-content/60">Active (DAU / MAU)</div>
+                    <div className="text-[11px] text-base-content/60">
+                      {t('admin.dashboard.activeDauMau')}
+                    </div>
                     <div className="text-base font-bold tabular-nums mt-0.5">
                       {dashboardStats?.communityHealth?.dau ?? 0} /{' '}
                       {dashboardStats?.communityHealth?.mau ?? 0}
                     </div>
                   </div>
                   <div className="card bg-base-100 border border-base-300 p-3.5">
-                    <div className="text-[11px] text-base-content/60">Unanswered</div>
+                    <div className="text-[11px] text-base-content/60">
+                      {t('admin.dashboard.unanswered')}
+                    </div>
                     <div className="text-base font-bold tabular-nums mt-0.5">
                       {dashboardStats?.communityHealth?.unansweredTopics ?? 0}
                     </div>
                   </div>
                   <div className="card bg-base-100 border border-base-300 p-3.5">
-                    <div className="text-[11px] text-base-content/60">Uploads</div>
+                    <div className="text-[11px] text-base-content/60">
+                      {t('admin.dashboard.uploads')}
+                    </div>
                     <div className="text-base font-bold tabular-nums mt-0.5">
                       {formatBytes(dashboardStats?.communityHealth?.uploadsBytes ?? 0)}
                     </div>
@@ -2306,21 +2326,23 @@ export function AdminPage({
             className="space-y-5"
           >
             <div className="flex items-center justify-between gap-3">
-              <h1 className="text-xl font-bold tracking-tight">Settings</h1>
+              <h1 className="text-xl font-bold tracking-tight">{t('admin.nav.settings')}</h1>
               <button
                 type="submit"
                 disabled={changedSettings.length === 0}
                 className="btn btn-primary btn-sm"
               >
-                Save Changes
+                {t('common.saveChanges')}
               </button>
             </div>
 
             <div className="card bg-base-100 border border-base-300 p-5 space-y-4">
-              <h2 className="text-sm font-semibold">General</h2>
+              <h2 className="text-sm font-semibold">{t('admin.settings.general')}</h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <label className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-base-content/75">Site Name</span>
+                  <span className="text-xs font-medium text-base-content/75">
+                    {t('admin.settings.siteName')}
+                  </span>
                   <input
                     type="text"
                     value={siteNameVal}
@@ -2331,7 +2353,9 @@ export function AdminPage({
                   />
                 </label>
                 <label className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-base-content/75">Default Language</span>
+                  <span className="text-xs font-medium text-base-content/75">
+                    {t('admin.settings.defaultLanguage')}
+                  </span>
                   <select
                     value={localeVal}
                     onChange={(e) =>
@@ -2345,7 +2369,9 @@ export function AdminPage({
                 </label>
               </div>
               <label className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-base-content/75">Site Description</span>
+                <span className="text-xs font-medium text-base-content/75">
+                  {t('admin.settings.siteDescription')}
+                </span>
                 <input
                   type="text"
                   value={siteDescVal}
@@ -2446,10 +2472,10 @@ export function AdminPage({
             </div>
 
             <div className="card bg-base-100 border border-base-300 p-5 space-y-3">
-              <h2 className="text-sm font-semibold">Analytics &amp; Telemetry</h2>
+              <h2 className="text-sm font-semibold">{t('admin.settings.analytics')}</h2>
               <div className="space-y-3 text-sm">
                 <label className="flex items-center justify-between gap-3 cursor-pointer">
-                  <span>Track daily pageviews</span>
+                  <span>{t('admin.settings.trackPageviews')}</span>
                   <input
                     type="checkbox"
                     checked={trackPageviewsVal}
@@ -2460,7 +2486,7 @@ export function AdminPage({
                   />
                 </label>
                 <label className="flex items-center justify-between gap-3 cursor-pointer">
-                  <span>Exclude crawlers from pageview totals</span>
+                  <span>{t('admin.settings.excludeCrawlers')}</span>
                   <input
                     type="checkbox"
                     checked={excludeCrawlersVal}
@@ -2471,7 +2497,7 @@ export function AdminPage({
                   />
                 </label>
                 <label className="flex items-center justify-between gap-3">
-                  <span>Retention period</span>
+                  <span>{t('admin.settings.retentionPeriod')}</span>
                   <select
                     value={String(retentionDaysVal)}
                     onChange={(e) =>
@@ -2737,14 +2763,14 @@ export function AdminPage({
         {section === 'diagnostics' && (
           <div className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h1 className="text-xl font-bold tracking-tight">System Health</h1>
+              <h1 className="text-xl font-bold tracking-tight">{t('admin.nav.diagnostics')}</h1>
               {onRefreshDiagnostics && (
                 <button
                   type="button"
                   onClick={() => void onRefreshDiagnostics()}
                   className="btn btn-ghost btn-sm border border-base-300"
                 >
-                  Refresh
+                  {t('common.refresh')}
                 </button>
               )}
             </div>

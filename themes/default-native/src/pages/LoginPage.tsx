@@ -1,5 +1,6 @@
 import type { LoginPageProps } from '@moiradi/theme-sdk';
 import { useState } from 'react';
+import { useI18n } from '../i18n.js';
 
 const SECURITY_QUESTIONS: readonly { readonly id: number; readonly label: string }[] = [
   { id: 1, label: "Mother's name" },
@@ -20,6 +21,7 @@ export function LoginPage({
   onSubmit,
   onNavigate,
 }: LoginPageProps) {
+  const { t } = useI18n();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [questionId, setQuestionId] = useState(1);
@@ -51,13 +53,15 @@ export function LoginPage({
       <div className="card bg-base-100 border border-base-300">
         <form onSubmit={handleSubmit} className="card-body p-6 space-y-4">
           <div className="space-y-1">
-            <h1 className="text-xl font-bold tracking-tight">Sign in</h1>
+            <h1 className="text-xl font-bold tracking-tight">{t('auth.signInTitle')}</h1>
             <p className="text-xs text-base-content/60">{siteName}</p>
           </div>
 
           <div className="space-y-3">
             <label className="block space-y-1">
-              <span className="text-xs font-medium text-base-content/75">Username or email</span>
+              <span className="text-xs font-medium text-base-content/75">
+                {t('auth.usernameOrEmail')}
+              </span>
               <input
                 type="text"
                 autoComplete="username"

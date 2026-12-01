@@ -1,6 +1,7 @@
 import type { ComposerPageProps } from '@moiradi/theme-sdk';
 import { type ReactNode, useState } from 'react';
 import { Composer } from '../components/Composer.js';
+import { useI18n } from '../i18n.js';
 
 export function ComposerPage({
   forumId,
@@ -18,6 +19,7 @@ export function ComposerPage({
   onDeleteAttachment,
   renderSlot,
 }: ComposerPageProps<ReactNode>) {
+  const { t } = useI18n();
   const [selectedTagIds, setSelectedTagIds] = useState<readonly number[]>([]);
 
   const toggleTag = (tagId: number) => {
@@ -37,7 +39,7 @@ export function ComposerPage({
         <ul>
           <li>
             <a href="/" onClick={handleLink('/')}>
-              Boards
+              {t('nav.boards')}
             </a>
           </li>
           {parentForum && (
@@ -56,18 +58,18 @@ export function ComposerPage({
               {forum?.name ?? `Board #${forumId}`}
             </a>
           </li>
-          <li className="text-base-content font-medium">New topic</li>
+          <li className="text-base-content font-medium">{t('forum.newTopic')}</li>
         </ul>
       </div>
 
-      <h1 className="text-xl font-bold tracking-tight">New topic</h1>
+      <h1 className="text-xl font-bold tracking-tight">{t('forum.newTopic')}</h1>
 
       {!canCreateThread ? (
         <div className="card bg-base-100 border border-base-300 p-8 text-center space-y-3">
-          <p className="text-sm text-base-content/70">Sign in to start a new topic.</p>
+          <p className="text-sm text-base-content/70">{t('thread.signInToReply')}</p>
           <div>
             <a href="/login" onClick={handleLink('/login')} className="btn btn-primary btn-sm">
-              Sign in
+              {t('common.signIn')}
             </a>
           </div>
         </div>
@@ -75,7 +77,9 @@ export function ComposerPage({
         <div className="space-y-4">
           {availableTags.length > 0 && (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-medium text-base-content/65">Tags:</span>
+              <span className="text-xs font-medium text-base-content/65">
+                {t('composer.tags')}:
+              </span>
               {availableTags.map((tag) => {
                 const active = selectedTagIds.includes(tag.id);
                 return (

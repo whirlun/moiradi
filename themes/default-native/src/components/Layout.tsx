@@ -1,7 +1,8 @@
 import type { ThemeLayoutProps } from '@moiradi/theme-sdk';
 import { type ReactNode, useEffect, useRef } from 'react';
+import { I18nProvider, SUPPORTED_LOCALES, useI18n } from '../i18n.js';
 
-export function DefaultLayout({
+function LayoutInner({
   siteName,
   activeRoute,
   auth,
@@ -17,6 +18,7 @@ export function DefaultLayout({
   renderSlot,
   children,
 }: ThemeLayoutProps<ReactNode>) {
+  const { locale, t, setLocale } = useI18n();
   const isDark = colorScheme === 'dark';
   const daisyTheme = isDark ? 'moiradi-dark' : 'moiradi-light';
   const userMenuRef = useRef<HTMLDetailsElement | null>(null);
@@ -84,7 +86,7 @@ export function DefaultLayout({
                     : ''
                 }`}
               >
-                Boards
+                {t('nav.boards')}
               </a>
               <a
                 href="/guide"
@@ -93,7 +95,7 @@ export function DefaultLayout({
                   activeRoute === 'guide' ? 'btn-active' : ''
                 }`}
               >
-                Feed
+                {t('nav.guide')}
               </a>
               <a
                 href="/tags"
@@ -102,7 +104,7 @@ export function DefaultLayout({
                   activeRoute === 'tag' ? 'btn-active' : ''
                 }`}
               >
-                Tags
+                {t('nav.tags')}
               </a>
             </nav>
           </div>
@@ -111,7 +113,7 @@ export function DefaultLayout({
             <a
               href="/search"
               onClick={handleLink('/search')}
-              aria-label="Search"
+              aria-label={t('nav.search')}
               className={`btn btn-ghost btn-sm btn-square ${
                 activeRoute === 'search' ? 'btn-active' : ''
               }`}
@@ -127,7 +129,7 @@ export function DefaultLayout({
                 <circle cx="11" cy="11" r="7" />
                 <path d="m21 21-4.35-4.35" />
               </svg>
-              <span className="sr-only">Search</span>
+              <span className="sr-only">{t('nav.search')}</span>
             </a>
 
             {renderSlot('header.actions')}
@@ -199,13 +201,13 @@ export function DefaultLayout({
                           href={`/u/${encodeURIComponent(auth.username)}`}
                           onClick={handleLink(`/u/${encodeURIComponent(auth.username)}`)}
                         >
-                          Profile
+                          {t('nav.profile')}
                         </a>
                       </li>
                     )}
                     <li>
                       <a href="/bookmarks" onClick={handleLink('/bookmarks')}>
-                        Bookmarks
+                        {t('nav.bookmarks')}
                       </a>
                     </li>
                     {(auth.roleSlugs.includes('admin') ||
@@ -213,20 +215,20 @@ export function DefaultLayout({
                       auth.roleSlugs.includes('moderator')) && (
                       <li>
                         <a href="/mod" onClick={handleLink('/mod')}>
-                          Mod Queue
+                          {t('nav.modQueue')}
                         </a>
                       </li>
                     )}
                     {auth.roleSlugs.includes('admin') && (
                       <li>
                         <a href="/admin" onClick={handleLink('/admin')}>
-                          Admin
+                          {t('nav.admin')}
                         </a>
                       </li>
                     )}
                     <li>
                       <a href="/settings/profile" onClick={handleLink('/settings/profile')}>
-                        Settings
+                        {t('nav.settings')}
                       </a>
                     </li>
                     <li>
@@ -237,7 +239,7 @@ export function DefaultLayout({
                           onLogout();
                         }}
                       >
-                        Sign out
+                        {t('common.signOut')}
                       </button>
                     </li>
                   </ul>
@@ -245,7 +247,7 @@ export function DefaultLayout({
               </>
             ) : (
               <a href="/login" onClick={handleLink('/login')} className="btn btn-primary btn-sm">
-                Sign in
+                {t('common.signIn')}
               </a>
             )}
 
@@ -319,9 +321,36 @@ export function DefaultLayout({
       <footer className="border-t border-base-300 bg-base-100/60 mt-8">
         <div className="max-w-5xl mx-auto px-4 py-5 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-base-content/60">
           <span>{siteName}</span>
-          <div>{renderSlot('footer')}</div>
+          <div className="flex items-center gap-3">
+            {renderSlot('footer')}
+            {setLocale && (
+              <select
+                aria-label={t('nav.language')}
+                value={locale}
+                onChange={(e) => setLocale(e.target.value)}
+                className="select select-ghost select-xs text-xs"
+              >
+                {SUPPORTED_LOCALES.map((loc) => (
+                  <option key={loc.code} value={loc.code}>
+                    {loc.nativeLabel}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
         </div>
       </footer>
     </div>
+  );
+}
+
+export function DefaultLayout(props: ThemeLayoutProps<ReactNode>) {
+  return (
+    <I18nProvider
+      {...(props.locale !== undefined ? { locale: props.locale } : {})}
+      {...(props.onChangeLocale !== undefined ? { onChangeLocale: props.onChangeLocale } : {})}
+    >
+      <LayoutInner {...props} />
+    </I18nProvider>
   );
 }

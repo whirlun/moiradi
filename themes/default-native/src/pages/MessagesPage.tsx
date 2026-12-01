@@ -1,6 +1,7 @@
 import type { MessagesPageProps } from '@moiradi/theme-sdk';
 import { useState } from 'react';
 import { TimeLabel } from '../components/TimeLabel.js';
+import { useI18n } from '../i18n.js';
 
 export function MessagesPage({
   authenticated,
@@ -17,6 +18,7 @@ export function MessagesPage({
   onSendMessage,
   onNavigate,
 }: MessagesPageProps) {
+  const { t } = useI18n();
   const [targetUserInput, setTargetUserInput] = useState('');
   const [draft, setDraft] = useState('');
 
@@ -57,7 +59,7 @@ export function MessagesPage({
 
   return (
     <div className="space-y-4">
-      <h1 className="text-xl font-bold tracking-tight">Messages</h1>
+      <h1 className="text-xl font-bold tracking-tight">{t('messages.title')}</h1>
 
       {error && (
         <div role="alert" className="alert alert-error alert-soft py-2.5 text-sm">

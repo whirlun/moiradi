@@ -1,6 +1,7 @@
 import type { ModQueuePageProps } from '@moiradi/theme-sdk';
 import { useState } from 'react';
 import { TimeLabel } from '../components/TimeLabel.js';
+import { useI18n } from '../i18n.js';
 
 export function ModQueuePage({
   isModerator,
@@ -26,6 +27,7 @@ export function ModQueuePage({
   onDeleteFilter,
   onNavigate,
 }: ModQueuePageProps) {
+  const { t } = useI18n();
   const [noteByReport, setNoteByReport] = useState<Readonly<Record<number, string>>>({});
   const [annTitle, setAnnTitle] = useState('');
   const [annContent, setAnnContent] = useState('');
@@ -56,25 +58,25 @@ export function ModQueuePage({
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-bold tracking-tight">Moderation Queue</h1>
+        <h1 className="text-xl font-bold tracking-tight">{t('mod.title')}</h1>
         <div role="tablist" className="tabs tabs-box tabs-sm">
           {(
             [
-              { id: 'reports', label: 'Reports' },
-              { id: 'pending', label: 'Pending Review' },
-              { id: 'recycle', label: 'Recycle Bin' },
-              { id: 'manage', label: 'Announcements & Filters' },
+              { id: 'reports', label: t('mod.reports') },
+              { id: 'pending', label: t('mod.pending') },
+              { id: 'recycle', label: t('mod.recycleBin') },
+              { id: 'manage', label: t('mod.wordFilters') },
             ] as const
-          ).map((t) => (
+          ).map((item) => (
             <button
-              key={t.id}
+              key={item.id}
               type="button"
               role="tab"
-              aria-selected={tab === t.id}
-              onClick={() => onTabChange(t.id)}
-              className={`tab ${tab === t.id ? 'tab-active font-medium' : ''}`}
+              aria-selected={tab === item.id}
+              onClick={() => onTabChange(item.id)}
+              className={`tab ${tab === item.id ? 'tab-active font-medium' : ''}`}
             >
-              {t.label}
+              {item.label}
             </button>
           ))}
         </div>

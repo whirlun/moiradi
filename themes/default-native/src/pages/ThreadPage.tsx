@@ -3,6 +3,7 @@ import { type ReactNode, useState } from 'react';
 import { Composer } from '../components/Composer.js';
 import { Pagination } from '../components/Pagination.js';
 import { TimeLabel } from '../components/TimeLabel.js';
+import { useI18n } from '../i18n.js';
 
 export function ThreadPage({
   threadId,
@@ -38,6 +39,7 @@ export function ThreadPage({
   onRetry,
   renderSlot,
 }: ThreadPageProps<ReactNode>) {
+  const { t } = useI18n();
   const [editingPostId, setEditingPostId] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState('');
   const [editSaving, setEditSaving] = useState(false);
@@ -75,7 +77,7 @@ export function ThreadPage({
         <ul>
           <li>
             <a href="/" onClick={handleLink('/')}>
-              Boards
+              {t('nav.boards')}
             </a>
           </li>
           {forum ? (
@@ -134,15 +136,17 @@ export function ThreadPage({
                 <span className="badge badge-warning badge-xs font-medium">Pending review</span>
               )}
               {thread.pinScope !== 'none' && (
-                <span className="badge badge-primary badge-soft badge-xs font-medium">Pinned</span>
+                <span className="badge badge-primary badge-soft badge-xs font-medium">
+                  {t('forum.pinned')}
+                </span>
               )}
               {thread.isFeatured && (
                 <span className="badge badge-warning badge-soft badge-xs font-medium">
-                  Featured
+                  {t('forum.featured')}
                 </span>
               )}
               {thread.isLocked && (
-                <span className="badge badge-ghost badge-xs font-medium">Locked</span>
+                <span className="badge badge-ghost badge-xs font-medium">{t('forum.locked')}</span>
               )}
               {tags.map((tag) =>
                 tag.slug ? (

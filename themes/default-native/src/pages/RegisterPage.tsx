@@ -1,5 +1,6 @@
 import type { RegisterPageProps } from '@moiradi/theme-sdk';
 import { useState } from 'react';
+import { useI18n } from '../i18n.js';
 
 export function RegisterPage({
   siteName,
@@ -10,6 +11,7 @@ export function RegisterPage({
   onSubmit,
   onNavigate,
 }: RegisterPageProps) {
+  const { t } = useI18n();
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -52,7 +54,7 @@ export function RegisterPage({
       <div className="card bg-base-100 border border-base-300">
         <form onSubmit={handleSubmit} className="card-body p-6 space-y-4">
           <div className="space-y-1">
-            <h1 className="text-xl font-bold tracking-tight">Create an account</h1>
+            <h1 className="text-xl font-bold tracking-tight">{t('auth.registerTitle')}</h1>
             <p className="text-xs text-base-content/60">{siteName}</p>
           </div>
 

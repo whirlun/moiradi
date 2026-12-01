@@ -1,4 +1,5 @@
 import type { ThemePagination } from '@moiradi/theme-sdk';
+import { useI18n } from '../i18n.js';
 
 export interface PaginationProps {
   readonly pagination: ThemePagination;
@@ -25,6 +26,7 @@ function buildPageList(current: number, totalPages: number): readonly PageToken[
 }
 
 export function Pagination({ pagination, onPageChange }: PaginationProps) {
+  const { t } = useI18n();
   const totalPages = Math.max(1, Math.ceil(pagination.total / Math.max(1, pagination.pageSize)));
   if (totalPages <= 1) {
     return null;
@@ -41,7 +43,7 @@ export function Pagination({ pagination, onPageChange }: PaginationProps) {
           disabled={pagination.page <= 1}
           onClick={() => onPageChange(pagination.page - 1)}
         >
-          Prev
+          {t('common.previous')}
         </button>
         {pages.map((entry) =>
           typeof entry !== 'number' ? (
@@ -73,7 +75,7 @@ export function Pagination({ pagination, onPageChange }: PaginationProps) {
           disabled={pagination.page >= totalPages}
           onClick={() => onPageChange(pagination.page + 1)}
         >
-          Next
+          {t('common.next')}
         </button>
       </div>
     </nav>

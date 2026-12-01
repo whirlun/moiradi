@@ -1,6 +1,7 @@
 import type { NotificationsPageProps } from '@moiradi/theme-sdk';
 import { Pagination } from '../components/Pagination.js';
 import { TimeLabel } from '../components/TimeLabel.js';
+import { useI18n } from '../i18n.js';
 
 export function NotificationsPage({
   authenticated,
@@ -17,17 +18,18 @@ export function NotificationsPage({
   onRetry,
   onNavigate,
 }: NotificationsPageProps) {
+  const { t } = useI18n();
   if (!authenticated) {
     return (
       <div className="card bg-base-100 border border-base-300 p-8 text-center space-y-3">
-        <p className="text-sm text-base-content/70">Sign in to view your notifications.</p>
+        <p className="text-sm text-base-content/70">{t('notifications.empty')}</p>
         <div>
           <button
             type="button"
             className="btn btn-primary btn-sm"
             onClick={() => onNavigate('/login')}
           >
-            Sign in
+            {t('common.signIn')}
           </button>
         </div>
       </div>
@@ -38,9 +40,11 @@ export function NotificationsPage({
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <h1 className="text-xl font-bold tracking-tight">Notifications</h1>
+          <h1 className="text-xl font-bold tracking-tight">{t('notifications.title')}</h1>
           {unreadCount > 0 && (
-            <span className="badge badge-primary badge-soft badge-sm">{unreadCount} unread</span>
+            <span className="badge badge-primary badge-soft badge-sm">
+              {t('notifications.unreadCount', { count: unreadCount })}
+            </span>
           )}
         </div>
 
@@ -51,14 +55,14 @@ export function NotificationsPage({
               onClick={() => onToggleUnreadOnly(false)}
               className={`join-item btn btn-xs ${!unreadOnly ? 'btn-neutral' : 'btn-ghost border border-base-300'}`}
             >
-              All
+              {t('common.all')}
             </button>
             <button
               type="button"
               onClick={() => onToggleUnreadOnly(true)}
               className={`join-item btn btn-xs ${unreadOnly ? 'btn-neutral' : 'btn-ghost border border-base-300'}`}
             >
-              Unread
+              {t('notifications.unreadOnly')}
             </button>
           </div>
 
@@ -68,7 +72,7 @@ export function NotificationsPage({
               onClick={onMarkAllRead}
               className="btn btn-ghost btn-xs border border-base-300"
             >
-              Mark all read
+              {t('notifications.markAllRead')}
             </button>
           )}
         </div>

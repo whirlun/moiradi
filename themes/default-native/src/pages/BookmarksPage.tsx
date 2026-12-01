@@ -1,6 +1,7 @@
 import type { BookmarksPageProps } from '@moiradi/theme-sdk';
 import { Pagination } from '../components/Pagination.js';
 import { TimeLabel } from '../components/TimeLabel.js';
+import { useI18n } from '../i18n.js';
 
 export function BookmarksPage({
   authenticated,
@@ -12,17 +13,18 @@ export function BookmarksPage({
   onPageChange,
   onNavigate,
 }: BookmarksPageProps) {
+  const { t } = useI18n();
   if (!authenticated) {
     return (
       <div className="card bg-base-100 border border-base-300 p-8 text-center space-y-3">
-        <p className="text-sm text-base-content/70">Sign in to view your bookmarks.</p>
+        <p className="text-sm text-base-content/70">{t('bookmarks.empty')}</p>
         <div>
           <button
             type="button"
             className="btn btn-primary btn-sm"
             onClick={() => onNavigate('/login')}
           >
-            Sign in
+            {t('common.signIn')}
           </button>
         </div>
       </div>
@@ -31,7 +33,7 @@ export function BookmarksPage({
 
   return (
     <div className="space-y-5">
-      <h1 className="text-xl font-bold tracking-tight">Bookmarks</h1>
+      <h1 className="text-xl font-bold tracking-tight">{t('bookmarks.title')}</h1>
 
       {error && (
         <div role="alert" className="alert alert-error alert-soft py-2.5 text-sm">

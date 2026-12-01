@@ -1,5 +1,6 @@
 import type { HomePageProps, ThemeForumNode } from '@moiradi/theme-sdk';
 import type { ReactNode } from 'react';
+import { useI18n } from '../i18n.js';
 
 function BoardRow({
   board,
@@ -8,6 +9,7 @@ function BoardRow({
   readonly board: ThemeForumNode;
   readonly onNavigate: (path: string) => void;
 }) {
+  const { t } = useI18n();
   return (
     <a
       href={`/f/${board.id}`}
@@ -55,11 +57,11 @@ function BoardRow({
       <div className="hidden sm:flex items-center gap-6 shrink-0 text-right">
         <div className="w-16">
           <div className="text-sm font-semibold tabular-nums">{board.threadsCount}</div>
-          <div className="text-xs text-base-content/55">Topics</div>
+          <div className="text-xs text-base-content/55">{t('common.topics')}</div>
         </div>
         <div className="w-16">
           <div className="text-sm font-semibold tabular-nums">{board.postsCount}</div>
-          <div className="text-xs text-base-content/55">Posts</div>
+          <div className="text-xs text-base-content/55">{t('common.posts')}</div>
         </div>
       </div>
     </a>
@@ -75,6 +77,7 @@ export function HomePage({
   onRetry,
   renderSlot,
 }: HomePageProps<ReactNode>) {
+  const { t } = useI18n();
   const categories = forums.filter((f) => f.isCategory);
   const standaloneBoards = forums.filter((f) => !f.isCategory);
 
@@ -100,14 +103,14 @@ export function HomePage({
       )}
 
       <div className="flex items-center justify-between">
-        <h1 className="text-xl font-bold tracking-tight">Boards</h1>
+        <h1 className="text-xl font-bold tracking-tight">{t('home.title')}</h1>
       </div>
 
       {error && (
         <div role="alert" className="alert alert-error alert-soft">
           <span>{error}</span>
           <button type="button" className="btn btn-sm btn-ghost" onClick={onRetry}>
-            Retry
+            {t('common.retry')}
           </button>
         </div>
       )}

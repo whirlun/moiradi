@@ -1,6 +1,7 @@
 import type { GuidePageProps } from '@moiradi/theme-sdk';
 import { Pagination } from '../components/Pagination.js';
 import { TimeLabel } from '../components/TimeLabel.js';
+import { useI18n } from '../i18n.js';
 
 export function GuidePage({
   tab,
@@ -12,6 +13,7 @@ export function GuidePage({
   onPageChange,
   onNavigate,
 }: GuidePageProps) {
+  const { t } = useI18n();
   const handleLink = (path: string) => (e: React.MouseEvent<HTMLAnchorElement>) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
@@ -21,13 +23,13 @@ export function GuidePage({
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-bold tracking-tight">Feed</h1>
+        <h1 className="text-xl font-bold tracking-tight">{t('guide.title')}</h1>
         <div className="join" role="tablist" aria-label="Feed filter">
           {(
             [
-              { id: 'latest', label: 'Latest' },
-              { id: 'hot', label: 'Hot' },
-              { id: 'featured', label: 'Featured' },
+              { id: 'latest', label: t('guide.latest') },
+              { id: 'hot', label: t('guide.hot') },
+              { id: 'featured', label: t('guide.featured') },
             ] as const
           ).map((item) => (
             <button

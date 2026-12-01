@@ -2,6 +2,7 @@ import type { SearchPageProps } from '@moiradi/theme-sdk';
 import { useState } from 'react';
 import { Pagination } from '../components/Pagination.js';
 import { TimeLabel } from '../components/TimeLabel.js';
+import { useI18n } from '../i18n.js';
 
 export function SearchPage({
   query,
@@ -13,6 +14,7 @@ export function SearchPage({
   onPageChange,
   onNavigate,
 }: SearchPageProps) {
+  const { t } = useI18n();
   const [draftQuery, setDraftQuery] = useState<string | null>(null);
   const inputValue = draftQuery ?? query;
 
@@ -26,14 +28,14 @@ export function SearchPage({
 
   return (
     <div className="space-y-5">
-      <h1 className="text-xl font-bold tracking-tight">Search</h1>
+      <h1 className="text-xl font-bold tracking-tight">{t('search.title')}</h1>
 
       <form onSubmit={handleSubmit} className="flex items-center gap-2">
         <input
           type="search"
           value={inputValue}
           onChange={(e) => setDraftQuery(e.target.value)}
-          placeholder="Search topics…"
+          placeholder={t('search.placeholder')}
           aria-label="Search topics"
           className="input input-bordered input-sm flex-1 bg-base-100"
         />
@@ -42,7 +44,7 @@ export function SearchPage({
           disabled={!inputValue.trim() || loading}
           className="btn btn-primary btn-sm"
         >
-          Search
+          {t('common.search')}
         </button>
       </form>
 

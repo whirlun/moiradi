@@ -2,6 +2,7 @@ import type { ForumPageProps } from '@moiradi/theme-sdk';
 import type { ReactNode } from 'react';
 import { Pagination } from '../components/Pagination.js';
 import { TimeLabel } from '../components/TimeLabel.js';
+import { useI18n } from '../i18n.js';
 
 export function ForumPage({
   forumId,
@@ -17,6 +18,7 @@ export function ForumPage({
   onRetry,
   renderSlot,
 }: ForumPageProps<ReactNode>) {
+  const { t } = useI18n();
   const handleLink = (path: string) => (e: React.MouseEvent<HTMLAnchorElement>) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
@@ -31,7 +33,7 @@ export function ForumPage({
         <ul>
           <li>
             <a href="/" onClick={handleLink('/')}>
-              Boards
+              {t('nav.boards')}
             </a>
           </li>
           {parentForum && (
@@ -65,7 +67,7 @@ export function ForumPage({
             onClick={handleLink(`/f/${forumId}/new`)}
             className="btn btn-primary btn-sm shrink-0"
           >
-            New topic
+            {t('forum.newTopic')}
           </a>
         )}
       </div>
@@ -130,12 +132,12 @@ export function ForumPage({
                   <div className="flex items-center gap-2 flex-wrap">
                     {thread.pinScope !== 'none' && (
                       <span className="badge badge-primary badge-soft badge-xs font-medium">
-                        Pinned
+                        {t('forum.pinned')}
                       </span>
                     )}
                     {thread.isFeatured && (
                       <span className="badge badge-warning badge-soft badge-xs font-medium">
-                        Featured
+                        {t('forum.featured')}
                       </span>
                     )}
                     {thread.isLocked && (

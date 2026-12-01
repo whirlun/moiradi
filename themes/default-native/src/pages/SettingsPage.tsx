@@ -1,23 +1,25 @@
 import type {
+  MessageKey,
   SettingsPageProps,
   SettingsSection,
   ThemeNotificationPrefs,
 } from '@moiradi/theme-sdk';
 import { useState } from 'react';
 import { TimeLabel } from '../components/TimeLabel.js';
+import { SUPPORTED_LOCALES, useI18n } from '../i18n.js';
 
 interface SettingsNavItem {
   readonly id: SettingsSection;
-  readonly label: string;
+  readonly labelKey: MessageKey;
   readonly path: string;
 }
 
 const SETTINGS_NAV: readonly SettingsNavItem[] = [
-  { id: 'profile', label: 'Profile', path: '/settings/profile' },
-  { id: 'appearance', label: 'Appearance', path: '/settings/appearance' },
-  { id: 'security', label: 'Security', path: '/settings/security' },
-  { id: 'credits', label: 'Credits', path: '/settings/credits' },
-  { id: 'notifications', label: 'Notifications', path: '/settings/notifications' },
+  { id: 'profile', labelKey: 'settings.profile', path: '/settings/profile' },
+  { id: 'appearance', labelKey: 'settings.appearance', path: '/settings/appearance' },
+  { id: 'security', labelKey: 'settings.security', path: '/settings/security' },
+  { id: 'credits', labelKey: 'settings.credits', path: '/settings/credits' },
+  { id: 'notifications', labelKey: 'settings.notifications', path: '/settings/notifications' },
 ];
 
 const NOTIF_ITEMS: readonly {
@@ -77,6 +79,7 @@ export function SettingsPage({
   onSaveNotificationPrefs,
   onNavigate,
 }: SettingsPageProps) {
+  const { locale, t, setLocale } = useI18n();
   // Appearance draft overrides (zero useEffect)
   const [appearanceDraft, setAppearanceDraft] = useState<{
     readonly colorScheme?: string;
@@ -219,7 +222,7 @@ export function SettingsPage({
 
   return (
     <div className="space-y-5">
-      <h1 className="text-xl font-bold tracking-tight">Settings</h1>
+      <h1 className="text-xl font-bold tracking-tight">{t('settings.title')}</h1>
 
       <div className="grid grid-cols-1 md:grid-cols-4 gap-6 items-start">
         <aside aria-label="Settings sections" className="md:col-span-1">
@@ -236,7 +239,7 @@ export function SettingsPage({
                   }}
                   className={item.id === section ? 'menu-active font-medium' : ''}
                 >
-                  {item.label}
+                  {t(item.labelKey)}
                 </a>
               </li>
             ))}
@@ -425,16 +428,38 @@ export function SettingsPage({
               className="card bg-base-100 border border-base-300"
             >
               <div className="card-body p-6 space-y-5">
-                <h2 className="text-base font-semibold tracking-tight">Appearance</h2>
+                <h2 className="text-base font-semibold tracking-tight">
+                  {t('settings.appearance')}
+                </h2>
+
+                {setLocale && (
+                  <label className="block space-y-1.5">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-base-content/60 block">
+                      {t('settings.language')}
+                    </span>
+                    <select
+                      aria-label={t('settings.language')}
+                      value={locale}
+                      onChange={(e) => setLocale(e.target.value)}
+                      className="select select-bordered select-sm w-full sm:w-64"
+                    >
+                      {SUPPORTED_LOCALES.map((loc) => (
+                        <option key={loc.code} value={loc.code}>
+                          {loc.nativeLabel}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
 
                 <div className="space-y-2">
                   <span className="text-xs font-semibold uppercase tracking-wider text-base-content/60 block">
-                    Color scheme
+                    {t('settings.colorScheme')}
                   </span>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {[
-                      { id: 'light', label: 'Light', swatch: '#ffffff' },
-                      { id: 'dark', label: 'Dark', swatch: '#0f172a' },
+                      { id: 'light', label: t('settings.light'), swatch: '#ffffff' },
+                      { id: 'dark', label: t('settings.dark'), swatch: '#0f172a' },
                     ].map((opt) => (
                       <button
                         key={opt.id}
