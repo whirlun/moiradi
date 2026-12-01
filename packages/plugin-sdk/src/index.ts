@@ -1,4 +1,7 @@
+import type { SlotNode, SlotViewerContext } from '@moiradi/shared';
 import type { z } from 'zod';
+
+export type { SlotNode, SlotViewerContext };
 
 export type PluginRing = 1 | 2;
 
@@ -18,8 +21,14 @@ export type HookTransform<TValue = unknown, TContext = unknown> = (
 ) => TValue | Promise<TValue>;
 
 export interface SlotRegistration {
+  readonly priority?: number;
+  /** Declarative native TS UI descriptor resolver (preferred; zero raw HTML). */
+  readonly resolveNative?: (
+    context: SlotViewerContext,
+  ) => SlotNode | readonly SlotNode[] | null | Promise<SlotNode | readonly SlotNode[] | null>;
   readonly nativeComponent?: () => Promise<{ default: unknown }>;
-  readonly legacyHtml?: (context: Record<string, unknown>) => string | Promise<string>;
+  /** Legacy HTML fragment resolver (used for Classic PHP template injection & sanitized fallback). */
+  readonly legacyHtml?: (context: SlotViewerContext) => string | Promise<string>;
 }
 
 export interface PluginLogger {

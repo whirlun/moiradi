@@ -7,7 +7,15 @@ import type {
   PluginLogger,
   SlotRegistration,
 } from '@moiradi/plugin-sdk';
-import { MoiradiError, type PluginLifecycleState } from '@moiradi/shared';
+import {
+  MoiradiError,
+  type PluginLifecycleState,
+  type ResolvedSlotItem,
+  type SlotViewerContext,
+  renderSlotNodeToSafeHtml,
+  sanitizeSlotHtml,
+  sanitizeSlotNode,
+} from '@moiradi/shared';
 
 interface RegisteredPluginRecord {
   readonly definition: PluginDefinition;
@@ -301,9 +309,110 @@ export class MoiradiKernel {
   }
 
   public getSlots(slotName: string): readonly RegisteredSlot[] {
-    return (this.slots.get(slotName) ?? []).filter(
-      (entry) => this.plugins.get(entry.pluginId)?.state === 'active',
-    );
+    return (this.slots.get(slotName) ?? [])
+      .filter((entry) => this.plugins.get(entry.pluginId)?.state === 'active')
+      .sort((a, b) => (a.registration.priority ?? 100) - (b.registration.priority ?? 100));
+  }
+
+  public hasSlot(slotName: string): boolean {
+    return this.getSlots(slotName).length > 0;
+  }
+
+  public getRegisteredSlotNames(): readonly string[] {
+    const names: string[] = [];
+    for (const [slotName, entries] of this.slots.entries()) {
+      if (entries.some((entry) => this.plugins.get(entry.pluginId)?.state === 'active')) {
+        names.push(slotName);
+      }
+    }
+    return names;
+  }
+
+  /**
+   * Resolves all active slot contributions for `slotName` into sanitized `ResolvedSlotItem`s
+   * suitable for Native React `<PluginSlot />` rendering.
+   */
+  public async resolveSlotNodes(
+    slotName: string,
+    context: SlotViewerContext,
+  ): Promise<readonly ResolvedSlotItem[]> {
+    const entries = this.getSlots(slotName);
+    if (entries.length === 0) {
+      return [];
+    }
+
+    const out: ResolvedSlotItem[] = [];
+    for (const entry of entries) {
+      try {
+        if (entry.registration.resolveNative) {
+          const raw = await entry.registration.resolveNative(context);
+          if (!raw) continue;
+          const list = Array.isArray(raw) ? raw : [raw];
+          for (const node of list) {
+            const safe = sanitizeSlotNode(node);
+            if (safe) {
+              out.push({ ...safe, pluginId: entry.pluginId });
+            }
+          }
+          continue;
+        }
+        if (entry.registration.legacyHtml) {
+          const rawHtml = await entry.registration.legacyHtml(context);
+          const safeHtml = sanitizeSlotHtml(rawHtml);
+          if (safeHtml) {
+            out.push({ kind: 'html', html: safeHtml, pluginId: entry.pluginId });
+          }
+        }
+      } catch (err) {
+        this.logger.error(`Plugin "${entry.pluginId}" failed resolving slot "${slotName}"`, {
+          pluginId: entry.pluginId,
+          slotName,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Resolves all active slot contributions for `slotName` into sanitized HTML strings
+   * for injection into Classic PHP templates (`TS Plugin -> Classic PHP Template`).
+   */
+  public async resolveLegacySlotHtml(
+    slotName: string,
+    context: SlotViewerContext,
+  ): Promise<string> {
+    const entries = this.getSlots(slotName);
+    if (entries.length === 0) {
+      return '';
+    }
+
+    const chunks: string[] = [];
+    for (const entry of entries) {
+      try {
+        if (entry.registration.legacyHtml) {
+          const safeHtml = sanitizeSlotHtml(await entry.registration.legacyHtml(context));
+          if (safeHtml) chunks.push(safeHtml);
+          continue;
+        }
+        if (entry.registration.resolveNative) {
+          const raw = await entry.registration.resolveNative(context);
+          if (!raw) continue;
+          const list = Array.isArray(raw) ? raw : [raw];
+          for (const node of list) {
+            const safeHtml = renderSlotNodeToSafeHtml(node);
+            if (safeHtml) chunks.push(safeHtml);
+          }
+        }
+      } catch (err) {
+        this.logger.error(`Plugin "${entry.pluginId}" failed resolving legacy slot "${slotName}"`, {
+          pluginId: entry.pluginId,
+          slotName,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    return chunks.join('');
   }
 
   public getStatus(): {
