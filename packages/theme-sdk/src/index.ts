@@ -131,11 +131,27 @@ export interface ThemeRenderedPost {
   readonly updatedAt: string;
 }
 
+export {
+  createTranslator,
+  DEFAULT_LOCALE,
+  formatMessage,
+  registerLocaleMessages,
+  resolveLocale,
+  SUPPORTED_LOCALES,
+  type LocaleCode,
+  type LocaleDescriptor,
+  type MessageKey,
+  type ScopedLocaleCatalogs,
+  type TranslationParams,
+  type Translator,
+} from '@moiradi/shared';
+
 export interface ThemeBootstrapData {
   readonly siteName: string;
   readonly renderMode: RenderMode;
   readonly activeThemeId: string;
   readonly colorScheme: string;
+  readonly locale?: string;
   readonly apiBaseUrl: string;
   readonly slots?: readonly ClientSlotRegistration[];
 }
@@ -243,11 +259,13 @@ export interface ThemeLayoutProps<TNode = unknown> {
   readonly auth: ThemeAuthView | null;
   readonly authLoading: boolean;
   readonly colorScheme: string;
+  readonly locale?: string;
   readonly unreadNotifications: number;
   readonly unreadDms: number;
   readonly toasts: readonly ThemeToast[];
   readonly onNavigate: (path: string) => void;
   readonly onToggleColorScheme: () => void;
+  readonly onChangeLocale?: (locale: string) => void;
   readonly onLogout: () => void;
   readonly onDismissToast: (id: number) => void;
   readonly renderSlot: (name: ThemeSlotName) => TNode;

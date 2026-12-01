@@ -122,6 +122,7 @@ export * from './content/bbcode.js';
 export * from './content/filter.js';
 export * from './content/markdown.js';
 export * from './content/renderer.js';
+export * from './i18n/index.js';
 
 export class MoiradiError extends Error {
   public readonly code: string;

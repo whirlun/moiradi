@@ -36,6 +36,7 @@ export interface NativeShellOptions {
   readonly title: string;
   readonly theme: RegisteredTheme;
   readonly colorScheme: string;
+  readonly locale?: string;
   readonly renderMode: RenderMode;
   readonly appEntryUrl?: string;
   readonly themeCssFiles?: readonly string[];
@@ -125,6 +126,10 @@ export function renderNativeShellHtml(options: NativeShellOptions): string {
   const safeColorScheme = SAFE_COLOR_SCHEME_RE.test(options.colorScheme)
     ? options.colorScheme
     : 'light';
+  const safeLocale =
+    options.locale && /^[a-z]{2}(?:-[A-Za-z0-9]{2,8})*$/.test(options.locale)
+      ? options.locale
+      : 'en-US';
 
   const safeExtraImports: Record<string, string> = {};
   if (options.extraImportMap) {
@@ -146,6 +151,7 @@ export function renderNativeShellHtml(options: NativeShellOptions): string {
     activeThemeId: options.theme.id,
     activeThemeHash: options.theme.contentHash,
     colorScheme: safeColorScheme,
+    locale: safeLocale,
     apiBaseUrl: '/api/v1',
     ...(options.bootstrap ?? {}),
   };
@@ -156,7 +162,7 @@ export function renderNativeShellHtml(options: NativeShellOptions): string {
   );
 
   return `<!doctype html>
-<html lang="en" data-theme="${escapeHtmlAttr(options.theme.id)}" data-color-scheme="${escapeHtmlAttr(safeColorScheme)}">
+<html lang="${escapeHtmlAttr(safeLocale)}" data-theme="${escapeHtmlAttr(options.theme.id)}" data-color-scheme="${escapeHtmlAttr(safeColorScheme)}">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
