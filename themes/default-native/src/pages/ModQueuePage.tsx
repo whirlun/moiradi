@@ -39,10 +39,10 @@ export function ModQueuePage({
   if (!isModerator) {
     return (
       <div className="card bg-base-100 border border-base-300 p-8 text-center space-y-3">
-        <p className="text-sm text-base-content/70">Moderator privileges required.</p>
+        <p className="text-sm text-base-content/70">{t('mod.requiresMod')}</p>
         <div>
           <button type="button" className="btn btn-primary btn-sm" onClick={() => onNavigate('/')}>
-            Back to Boards
+            {t('common.backToBoards')}
           </button>
         </div>
       </div>
@@ -109,7 +109,7 @@ export function ModQueuePage({
             <div className="skeleton h-24 w-full" />
           ) : reports.length === 0 ? (
             <div className="card bg-base-100 border border-base-300 p-8 text-center text-sm text-base-content/60">
-              No {reportFilter} reports.
+              {t('mod.noReportsStatus', { status: reportFilter })}
             </div>
           ) : (
             <div className="space-y-3">
@@ -135,13 +135,14 @@ export function ModQueuePage({
                           >
                             {r.targetTitle
                               ? `${r.targetTitle} (#${r.targetId})`
-                              : `Topic #${r.threadId} · #${r.targetId}`}
+                              : `${t('common.topicNum', { id: r.threadId ?? 0 })} · #${r.targetId}`}
                           </a>
                         ) : (
                           <span className="font-semibold">#{r.targetId}</span>
                         )}
                         <span className="text-base-content/60">
-                          Reported by {r.reporterName ?? `Member #${r.reporterId}`} ·{' '}
+                          {t('mod.reportedBy')}{' '}
+                          {r.reporterName ?? `${t('common.member')} #${r.reporterId}`} ·{' '}
                           <TimeLabel iso={r.createdAt} />
                         </span>
                       </div>
@@ -152,7 +153,7 @@ export function ModQueuePage({
                             onClick={handleLink(targetHref)}
                             className="btn btn-ghost btn-xs border border-base-300"
                           >
-                            View topic
+                            {t('mod.viewTopic')}
                           </a>
                         )}
                         <span
@@ -177,7 +178,7 @@ export function ModQueuePage({
 
                     <p className="text-sm text-base-content/90">
                       <span className="text-xs font-medium text-base-content/60 mr-1.5">
-                        Reason:
+                        {t('mod.reasonLabel')}
                       </span>
                       {r.reason}
                     </p>
@@ -186,7 +187,7 @@ export function ModQueuePage({
                       <div className="flex flex-wrap items-center gap-2 pt-1">
                         <input
                           type="text"
-                          placeholder="Resolution note (optional)"
+                          placeholder={t('mod.resolutionNotePlaceholder')}
                           value={noteByReport[r.id] ?? ''}
                           onChange={(e) =>
                             setNoteByReport((prev) => ({ ...prev, [r.id]: e.target.value }))
@@ -200,7 +201,7 @@ export function ModQueuePage({
                           }
                           className="btn btn-success btn-xs"
                         >
-                          Resolve
+                          {t('mod.resolve')}
                         </button>
                         <button
                           type="button"
@@ -209,12 +210,14 @@ export function ModQueuePage({
                           }
                           className="btn btn-ghost btn-xs border border-base-300"
                         >
-                          Dismiss
+                          {t('mod.dismiss')}
                         </button>
                       </div>
                     ) : (
                       r.resolutionNote && (
-                        <div className="text-xs text-base-content/60">Note: {r.resolutionNote}</div>
+                        <div className="text-xs text-base-content/60">
+                          {t('mod.noteLabel')} {r.resolutionNote}
+                        </div>
                       )
                     )}
                   </div>
@@ -231,40 +234,42 @@ export function ModQueuePage({
             <div className="skeleton h-24 w-full" />
           ) : pendingThreads.length === 0 ? (
             <div className="card bg-base-100 border border-base-300 p-8 text-center text-sm text-base-content/60">
-              No topics awaiting moderation review.
+              {t('mod.noPendingTopics')}
             </div>
           ) : (
             <div className="card bg-base-100 border border-base-300 divide-y divide-base-200">
-              {pendingThreads.map((t) => (
-                <div key={t.id} className="px-4 py-3 flex items-center justify-between gap-4">
+              {pendingThreads.map((thread) => (
+                <div key={thread.id} className="px-4 py-3 flex items-center justify-between gap-4">
                   <div className="min-w-0">
                     <a
-                      href={`/t/${t.id}`}
-                      onClick={handleLink(`/t/${t.id}`)}
+                      href={`/t/${thread.id}`}
+                      onClick={handleLink(`/t/${thread.id}`)}
                       className="text-sm font-semibold text-primary hover:underline truncate block"
                     >
-                      {t.subject}
+                      {thread.subject}
                     </a>
                     <div className="text-xs text-base-content/60">
-                      {t.author?.displayName ?? t.author?.username ?? `Member #${t.authorId ?? 0}`}{' '}
-                      · <TimeLabel iso={t.lastPostAt} />
+                      {thread.author?.displayName ??
+                        thread.author?.username ??
+                        `${t('common.member')} #${thread.authorId ?? 0}`}{' '}
+                      · <TimeLabel iso={thread.lastPostAt} />
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
-                      onClick={() => void onApproveThread(t.id)}
+                      onClick={() => void onApproveThread(thread.id)}
                       className="btn btn-success btn-xs"
                     >
-                      Approve
+                      {t('mod.approve')}
                     </button>
                     {onRejectThread && (
                       <button
                         type="button"
-                        onClick={() => void onRejectThread(t.id)}
+                        onClick={() => void onRejectThread(thread.id)}
                         className="btn btn-ghost btn-xs border border-error/40 text-error"
                       >
-                        Reject
+                        {t('mod.reject')}
                       </button>
                     )}
                   </div>
@@ -281,33 +286,35 @@ export function ModQueuePage({
             <div className="skeleton h-24 w-full" />
           ) : deletedThreads.length === 0 ? (
             <div className="card bg-base-100 border border-base-300 p-8 text-center text-sm text-base-content/60">
-              Recycle bin is empty.
+              {t('mod.recycleBinEmpty')}
             </div>
           ) : (
             <div className="card bg-base-100 border border-base-300 divide-y divide-base-200">
-              {deletedThreads.map((t) => (
-                <div key={t.id} className="px-4 py-3 flex items-center justify-between gap-4">
+              {deletedThreads.map((thread) => (
+                <div key={thread.id} className="px-4 py-3 flex items-center justify-between gap-4">
                   <div className="min-w-0">
-                    <div className="text-sm font-semibold truncate">{t.subject}</div>
+                    <div className="text-sm font-semibold truncate">{thread.subject}</div>
                     <div className="text-xs text-base-content/60">
-                      {t.author?.displayName ?? t.author?.username ?? `Member #${t.authorId ?? 0}`}{' '}
-                      · <TimeLabel iso={t.lastPostAt} />
+                      {thread.author?.displayName ??
+                        thread.author?.username ??
+                        `${t('common.member')} #${thread.authorId ?? 0}`}{' '}
+                      · <TimeLabel iso={thread.lastPostAt} />
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <a
-                      href={`/f/${t.forumId}`}
-                      onClick={handleLink(`/f/${t.forumId}`)}
+                      href={`/f/${thread.forumId}`}
+                      onClick={handleLink(`/f/${thread.forumId}`)}
                       className="btn btn-ghost btn-xs"
                     >
-                      Board #{t.forumId}
+                      {t('common.boardNum', { id: thread.forumId })}
                     </a>
                     <button
                       type="button"
-                      onClick={() => void onRestoreThread(t.id)}
+                      onClick={() => void onRestoreThread(thread.id)}
                       className="btn btn-primary btn-xs"
                     >
-                      Restore
+                      {t('mod.restore')}
                     </button>
                   </div>
                 </div>
@@ -321,7 +328,7 @@ export function ModQueuePage({
         <div className="space-y-6">
           <section className="card bg-base-100 border border-base-300">
             <div className="card-body p-5 space-y-4">
-              <h2 className="text-base font-semibold">Site Announcements</h2>
+              <h2 className="text-base font-semibold">{t('mod.siteAnnouncements')}</h2>
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -333,34 +340,38 @@ export function ModQueuePage({
                 className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end"
               >
                 <label className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-base-content/75">Title</span>
+                  <span className="text-xs font-medium text-base-content/75">
+                    {t('admin.ann.title')}
+                  </span>
                   <input
                     type="text"
                     required
                     value={annTitle}
                     onChange={(e) => setAnnTitle(e.target.value)}
-                    placeholder="Maintenance notice"
+                    placeholder={t('admin.ann.titlePlaceholder')}
                     className="input input-bordered input-sm w-full"
                   />
                 </label>
                 <label className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-base-content/75">Message</span>
+                  <span className="text-xs font-medium text-base-content/75">
+                    {t('admin.ann.message')}
+                  </span>
                   <input
                     type="text"
                     required
                     value={annContent}
                     onChange={(e) => setAnnContent(e.target.value)}
-                    placeholder="Short announcement banner text"
+                    placeholder={t('mod.shortBannerPlaceholder')}
                     className="input input-bordered input-sm w-full"
                   />
                 </label>
                 <button type="submit" className="btn btn-primary btn-sm">
-                  Publish announcement
+                  {t('mod.publishAnnouncement')}
                 </button>
               </form>
 
               {announcements.length === 0 ? (
-                <p className="text-xs text-base-content/60">No announcements published.</p>
+                <p className="text-xs text-base-content/60">{t('admin.ann.empty')}</p>
               ) : (
                 <ul className="divide-y divide-base-200">
                   {announcements.map((a) => (
@@ -377,7 +388,7 @@ export function ModQueuePage({
                         onClick={() => void onDeleteAnnouncement(a.id)}
                         className="btn btn-ghost btn-xs text-error shrink-0"
                       >
-                        Delete
+                        {t('common.delete')}
                       </button>
                     </li>
                   ))}
@@ -388,7 +399,7 @@ export function ModQueuePage({
 
           <section className="card bg-base-100 border border-base-300">
             <div className="card-body p-5 space-y-4">
-              <h2 className="text-base font-semibold">Content Filters</h2>
+              <h2 className="text-base font-semibold">{t('mod.contentFilters')}</h2>
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -404,29 +415,33 @@ export function ModQueuePage({
                 className="grid grid-cols-1 sm:grid-cols-5 gap-3 items-end"
               >
                 <label className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-base-content/75">Pattern</span>
+                  <span className="text-xs font-medium text-base-content/75">
+                    {t('mod.pattern')}
+                  </span>
                   <input
                     type="text"
                     required
                     value={filterPattern}
                     onChange={(e) => setFilterPattern(e.target.value)}
-                    placeholder="word or regex"
+                    placeholder={t('mod.patternPlaceholder')}
                     className="input input-bordered input-sm w-full"
                   />
                 </label>
                 <label className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-base-content/75">Match</span>
+                  <span className="text-xs font-medium text-base-content/75">{t('mod.match')}</span>
                   <select
                     value={filterMatchType}
                     onChange={(e) => setFilterMatchType(e.target.value as 'literal' | 'regex')}
                     className="select select-bordered select-sm w-full"
                   >
-                    <option value="literal">Literal</option>
-                    <option value="regex">Regex</option>
+                    <option value="literal">{t('mod.exactText')}</option>
+                    <option value="regex">{t('mod.regex')}</option>
                   </select>
                 </label>
                 <label className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-base-content/75">Action</span>
+                  <span className="text-xs font-medium text-base-content/75">
+                    {t('mod.action')}
+                  </span>
                   <select
                     value={filterAction}
                     onChange={(e) =>
@@ -434,13 +449,15 @@ export function ModQueuePage({
                     }
                     className="select select-bordered select-sm w-full"
                   >
-                    <option value="replace">Replace</option>
-                    <option value="moderate">Hold for review</option>
-                    <option value="block">Block</option>
+                    <option value="replace">{t('mod.replace')}</option>
+                    <option value="moderate">{t('mod.holdForReview')}</option>
+                    <option value="block">{t('mod.block')}</option>
                   </select>
                 </label>
                 <label className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-base-content/75">Replacement</span>
+                  <span className="text-xs font-medium text-base-content/75">
+                    {t('mod.replacement')}
+                  </span>
                   <input
                     type="text"
                     value={filterReplacement}
@@ -449,22 +466,22 @@ export function ModQueuePage({
                   />
                 </label>
                 <button type="submit" className="btn btn-primary btn-sm">
-                  Add filter
+                  {t('mod.addFilter')}
                 </button>
               </form>
 
               {filters.length === 0 ? (
-                <p className="text-xs text-base-content/60">No content filters configured.</p>
+                <p className="text-xs text-base-content/60">{t('mod.noFilters')}</p>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="table table-sm">
                     <thead>
                       <tr>
-                        <th>Pattern</th>
-                        <th>Match</th>
-                        <th>Action</th>
-                        <th>Replacement</th>
-                        <th>Enabled</th>
+                        <th>{t('mod.pattern')}</th>
+                        <th>{t('mod.match')}</th>
+                        <th>{t('mod.action')}</th>
+                        <th>{t('mod.replacement')}</th>
+                        <th>{t('mod.enabled')}</th>
                         <th />
                       </tr>
                     </thead>
@@ -489,7 +506,7 @@ export function ModQueuePage({
                               onClick={() => void onDeleteFilter(f.id)}
                               className="btn btn-ghost btn-xs text-error"
                             >
-                              Delete
+                              {t('common.delete')}
                             </button>
                           </td>
                         </tr>

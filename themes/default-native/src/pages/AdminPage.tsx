@@ -8,7 +8,7 @@ import type {
 } from '@moiradi/theme-sdk';
 import { useState } from 'react';
 import { TimeLabel } from '../components/TimeLabel.js';
-import { useI18n } from '../i18n.js';
+import { SUPPORTED_LOCALES, useI18n } from '../i18n.js';
 
 interface NavGroup {
   readonly headingKey: MessageKey;
@@ -194,6 +194,7 @@ function formatShortDate(isoDate: string): string {
 }
 
 function PageviewsChart({ points }: { readonly points: readonly ThemeAdminPageviewPoint[] }) {
+  const { t } = useI18n();
   const width = 680;
   const height = 180;
   const padLeft = 36;
@@ -216,7 +217,7 @@ function PageviewsChart({ points }: { readonly points: readonly ThemeAdminPagevi
       viewBox={`0 0 ${width} ${height}`}
       className="w-full h-44 select-none"
       role="img"
-      aria-label="Consolidated pageviews chart"
+      aria-label={t('admin.dashboard.chartAria')}
     >
       {Array.from({ length: stepCount + 1 }, (_, i) => {
         const val = Math.round((niceMax / stepCount) * i);
@@ -631,7 +632,7 @@ export function AdminPage({
           </a>
         </div>
 
-        <nav aria-label="Admin sections" className="space-y-3">
+        <nav aria-label={t('admin.sectionsAria')} className="space-y-3">
           {ADMIN_NAV_GROUPS.map((group) => (
             <div key={group.headingKey} className="space-y-0.5">
               <div className="px-2 text-[11px] font-semibold uppercase tracking-wider text-base-content/50">
@@ -792,7 +793,7 @@ export function AdminPage({
                       </thead>
                       <tbody className="tabular-nums">
                         <tr>
-                          <td className="whitespace-nowrap">Pageviews</td>
+                          <td className="whitespace-nowrap">{t('admin.dashboard.pageviewsRow')}</td>
                           <td className="text-right">
                             {(dashboardStats?.metrics.pageviews.today ?? 0).toLocaleString()}
                           </td>
@@ -807,7 +808,7 @@ export function AdminPage({
                           </td>
                         </tr>
                         <tr>
-                          <td className="whitespace-nowrap">New members</td>
+                          <td className="whitespace-nowrap">{t('admin.dashboard.newMembers')}</td>
                           <td className="text-right">
                             {(dashboardStats?.metrics.newUsers.today ?? 0).toLocaleString()}
                           </td>
@@ -824,7 +825,7 @@ export function AdminPage({
                           </td>
                         </tr>
                         <tr>
-                          <td className="whitespace-nowrap">New topics</td>
+                          <td className="whitespace-nowrap">{t('admin.dashboard.newTopics')}</td>
                           <td className="text-right">
                             {(dashboardStats?.metrics.newTopics.today ?? 0).toLocaleString()}
                           </td>
@@ -841,7 +842,7 @@ export function AdminPage({
                           </td>
                         </tr>
                         <tr>
-                          <td className="whitespace-nowrap">New posts</td>
+                          <td className="whitespace-nowrap">{t('admin.dashboard.newPosts')}</td>
                           <td className="text-right">
                             {(dashboardStats?.metrics.newPosts.today ?? 0).toLocaleString()}
                           </td>
@@ -876,9 +877,9 @@ export function AdminPage({
                       <table className="table table-sm">
                         <thead>
                           <tr>
-                            <th>Term</th>
-                            <th className="text-right">Searches</th>
-                            <th className="text-right">Unique</th>
+                            <th>{t('admin.dashboard.term')}</th>
+                            <th className="text-right">{t('admin.dashboard.searches')}</th>
+                            <th className="text-right">{t('admin.dashboard.unique')}</th>
                           </tr>
                         </thead>
                         <tbody className="tabular-nums">
@@ -919,31 +920,41 @@ export function AdminPage({
                       <div className="text-lg font-bold tabular-nums">
                         {dashboardStats?.memberBreakdown.admins ?? 0}
                       </div>
-                      <div className="text-[11px] text-base-content/65 truncate">Admins</div>
+                      <div className="text-[11px] text-base-content/65 truncate">
+                        {t('admin.dashboard.admins')}
+                      </div>
                     </div>
                     <div className="rounded-lg bg-base-200/60 py-2.5 px-1">
                       <div className="text-lg font-bold tabular-nums">
                         {dashboardStats?.memberBreakdown.moderators ?? 0}
                       </div>
-                      <div className="text-[11px] text-base-content/65 truncate">Mods</div>
+                      <div className="text-[11px] text-base-content/65 truncate">
+                        {t('admin.dashboard.mods')}
+                      </div>
                     </div>
                     <div className="rounded-lg bg-base-200/60 py-2.5 px-1">
                       <div className="text-lg font-bold tabular-nums text-success">
                         {dashboardStats?.memberBreakdown.active ?? users.length}
                       </div>
-                      <div className="text-[11px] text-base-content/65 truncate">Active</div>
+                      <div className="text-[11px] text-base-content/65 truncate">
+                        {t('admin.users.active')}
+                      </div>
                     </div>
                     <div className="rounded-lg bg-base-200/60 py-2.5 px-1">
                       <div className="text-lg font-bold tabular-nums text-warning">
                         {dashboardStats?.memberBreakdown.suspended ?? 0}
                       </div>
-                      <div className="text-[11px] text-base-content/65 truncate">Suspended</div>
+                      <div className="text-[11px] text-base-content/65 truncate">
+                        {t('admin.users.suspended')}
+                      </div>
                     </div>
                     <div className="rounded-lg bg-base-200/60 py-2.5 px-1">
                       <div className="text-lg font-bold tabular-nums text-error">
                         {dashboardStats?.memberBreakdown.banned ?? 0}
                       </div>
-                      <div className="text-[11px] text-base-content/65 truncate">Banned</div>
+                      <div className="text-[11px] text-base-content/65 truncate">
+                        {t('admin.users.banned')}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -999,7 +1010,7 @@ export function AdminPage({
                       {formatBytes(dashboardStats?.communityHealth?.uploadsBytes ?? 0)}
                     </div>
                     <div className="text-[10px] text-base-content/55">
-                      {dashboardStats?.communityHealth?.uploadsCount ?? 0} files
+                      {dashboardStats?.communityHealth?.uploadsCount ?? 0} {t('common.files')}
                     </div>
                   </div>
                 </div>
@@ -1011,7 +1022,7 @@ export function AdminPage({
         {/* 2. BOARDS */}
         {section === 'boards' && (
           <div className="space-y-5">
-            <h1 className="text-xl font-bold tracking-tight">Boards</h1>
+            <h1 className="text-xl font-bold tracking-tight">{t('admin.nav.boards')}</h1>
 
             {onCreateForum && (
               <form
@@ -1042,40 +1053,46 @@ export function AdminPage({
               >
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
                   <label className="flex flex-col gap-1">
-                    <span className="text-xs font-medium text-base-content/75">Name</span>
+                    <span className="text-xs font-medium text-base-content/75">
+                      {t('admin.boards.name')}
+                    </span>
                     <input
                       type="text"
                       required
                       value={boardName}
                       onChange={(e) => setBoardName(e.target.value)}
-                      placeholder="Announcements"
+                      placeholder={t('admin.boards.namePlaceholder')}
                       className="input input-bordered input-sm w-full"
                     />
                   </label>
                   <label className="flex flex-col gap-1">
-                    <span className="text-xs font-medium text-base-content/75">Slug</span>
+                    <span className="text-xs font-medium text-base-content/75">
+                      {t('admin.boards.slug')}
+                    </span>
                     <input
                       type="text"
                       value={boardSlug}
                       onChange={(e) => setBoardSlug(e.target.value)}
-                      placeholder="announcements"
+                      placeholder={t('admin.boards.slugPlaceholder')}
                       className="input input-bordered input-sm w-full"
                     />
                   </label>
                   <label className="flex flex-col gap-1">
-                    <span className="text-xs font-medium text-base-content/75">Parent</span>
+                    <span className="text-xs font-medium text-base-content/75">
+                      {t('admin.boards.parent')}
+                    </span>
                     <select
                       value={boardParentId}
                       onChange={(e) => setBoardParentId(e.target.value)}
                       className="select select-bordered select-sm w-full"
                     >
-                      <option value="">None (top level)</option>
+                      <option value="">{t('admin.boards.noneTopLevel')}</option>
                       {flatBoards.map(({ node: b, depth }) => (
                         <option key={b.id} value={b.id}>
                           {'\u00A0'.repeat(depth * 3)}
                           {depth > 0 ? '↳ ' : ''}
                           {b.name}
-                          {b.isCategory ? ' (Category)' : ''}
+                          {b.isCategory ? ` ${t('admin.boards.categorySuffix')}` : ''}
                         </option>
                       ))}
                     </select>
@@ -1088,10 +1105,10 @@ export function AdminPage({
                         onChange={(e) => setBoardIsCategory(e.target.checked)}
                         className="checkbox checkbox-xs"
                       />
-                      <span>Category</span>
+                      <span>{t('admin.boards.category')}</span>
                     </label>
                     <button type="submit" className="btn btn-primary btn-sm">
-                      Add
+                      {t('common.add')}
                     </button>
                   </div>
                 </div>
@@ -1099,7 +1116,7 @@ export function AdminPage({
                   type="text"
                   value={boardDesc}
                   onChange={(e) => setBoardDesc(e.target.value)}
-                  placeholder="Optional description"
+                  placeholder={t('admin.boards.descPlaceholder')}
                   className="input input-bordered input-sm w-full"
                 />
               </form>
@@ -1107,7 +1124,9 @@ export function AdminPage({
 
             <div className="card bg-base-100 border border-base-300 divide-y divide-base-200 overflow-hidden">
               {flatBoards.length === 0 ? (
-                <p className="p-6 text-sm text-base-content/60 text-center">No boards yet.</p>
+                <p className="p-6 text-sm text-base-content/60 text-center">
+                  {t('admin.boards.empty')}
+                </p>
               ) : (
                 flatBoards.map(({ node, depth }) => {
                   const isEditing = editingBoardId === node.id;
@@ -1141,7 +1160,9 @@ export function AdminPage({
                               </a>
                             )}
                             {node.isCategory && (
-                              <span className="badge badge-ghost badge-xs">Category</span>
+                              <span className="badge badge-ghost badge-xs">
+                                {t('admin.boards.category')}
+                              </span>
                             )}
                             {vis !== 'public' && (
                               <span className="badge badge-warning badge-outline badge-xs capitalize">
@@ -1154,7 +1175,8 @@ export function AdminPage({
                           </div>
                           <div className="text-xs text-base-content/60 mt-0.5">
                             {node.description ? `${node.description} · ` : ''}
-                            {node.threadsCount} topics · {node.postsCount} posts
+                            {node.threadsCount} {t('common.topics')} · {node.postsCount}{' '}
+                            {t('common.posts')}
                           </div>
                         </div>
                         {onUpdateForum && (
@@ -1179,7 +1201,7 @@ export function AdminPage({
                               }}
                               className="btn btn-ghost btn-xs"
                             >
-                              {isEditing ? 'Close' : 'Edit'}
+                              {isEditing ? t('common.close') : t('common.edit')}
                             </button>
                             <button
                               type="button"
@@ -1190,7 +1212,9 @@ export function AdminPage({
                               }
                               className={`btn btn-ghost btn-xs ${vis === 'archived' ? 'text-primary' : 'text-error'}`}
                             >
-                              {vis === 'archived' ? 'Restore' : 'Archive'}
+                              {vis === 'archived'
+                                ? t('admin.boards.restore')
+                                : t('admin.boards.archive')}
                             </button>
                           </div>
                         )}
@@ -1225,7 +1249,9 @@ export function AdminPage({
                         >
                           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                             <label className="flex flex-col gap-1">
-                              <span className="text-xs font-medium text-base-content/75">Name</span>
+                              <span className="text-xs font-medium text-base-content/75">
+                                {t('admin.boards.name')}
+                              </span>
                               <input
                                 type="text"
                                 required
@@ -1235,7 +1261,9 @@ export function AdminPage({
                               />
                             </label>
                             <label className="flex flex-col gap-1">
-                              <span className="text-xs font-medium text-base-content/75">Slug</span>
+                              <span className="text-xs font-medium text-base-content/75">
+                                {t('admin.boards.slug')}
+                              </span>
                               <input
                                 type="text"
                                 required
@@ -1250,19 +1278,19 @@ export function AdminPage({
                                     : 'text-base-content/55'
                                 }`}
                               >
-                                URL identifier — keep stable to avoid breaking links.
+                                {t('admin.boards.slugWarning')}
                               </span>
                             </label>
                             <label className="flex flex-col gap-1">
                               <span className="text-xs font-medium text-base-content/75">
-                                Parent
+                                {t('admin.boards.parent')}
                               </span>
                               <select
                                 value={editBoardParentId}
                                 onChange={(e) => setEditBoardParentId(e.target.value)}
                                 className="select select-bordered select-sm w-full"
                               >
-                                <option value="">None (top level)</option>
+                                <option value="">{t('admin.boards.noneTopLevel')}</option>
                                 {flatBoards
                                   .filter(({ node: cand }) => !excludedIds?.has(cand.id))
                                   .map(({ node: cand, depth: d }) => (
@@ -1270,14 +1298,16 @@ export function AdminPage({
                                       {'\u00A0'.repeat(d * 3)}
                                       {d > 0 ? '↳ ' : ''}
                                       {cand.name}
-                                      {cand.isCategory ? ' (Category)' : ''}
+                                      {cand.isCategory
+                                        ? ` ${t('admin.boards.categorySuffix')}`
+                                        : ''}
                                     </option>
                                   ))}
                               </select>
                             </label>
                             <label className="flex flex-col gap-1">
                               <span className="text-xs font-medium text-base-content/75">
-                                Visibility
+                                {t('admin.boards.visibility')}
                               </span>
                               <select
                                 value={editBoardVisibility}
@@ -1292,29 +1322,29 @@ export function AdminPage({
                                 }
                                 className="select select-bordered select-sm w-full"
                               >
-                                <option value="public">Public</option>
-                                <option value="unlisted">Unlisted</option>
-                                <option value="private">Members only</option>
-                                <option value="archived">Archived</option>
+                                <option value="public">{t('admin.boards.visPublic')}</option>
+                                <option value="unlisted">{t('admin.boards.visUnlisted')}</option>
+                                <option value="private">{t('admin.boards.visPrivate')}</option>
+                                <option value="archived">{t('admin.boards.visArchived')}</option>
                               </select>
                             </label>
                           </div>
                           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
                             <label className="flex flex-col gap-1 sm:col-span-2">
                               <span className="text-xs font-medium text-base-content/75">
-                                Description
+                                {t('admin.boards.description')}
                               </span>
                               <input
                                 type="text"
                                 value={editBoardDesc}
                                 onChange={(e) => setEditBoardDesc(e.target.value)}
-                                placeholder="Optional description"
+                                placeholder={t('admin.boards.descPlaceholder')}
                                 className="input input-bordered input-sm w-full"
                               />
                             </label>
                             <label className="flex flex-col gap-1">
                               <span className="text-xs font-medium text-base-content/75">
-                                Order
+                                {t('admin.boards.order')}
                               </span>
                               <input
                                 type="number"
@@ -1331,7 +1361,7 @@ export function AdminPage({
                                   onChange={(e) => setEditBoardIsCategory(e.target.checked)}
                                   className="checkbox checkbox-xs"
                                 />
-                                <span>Category</span>
+                                <span>{t('admin.boards.category')}</span>
                               </label>
                               <div className="flex items-center gap-1.5">
                                 <button
@@ -1339,10 +1369,10 @@ export function AdminPage({
                                   onClick={() => setEditingBoardId(null)}
                                   className="btn btn-ghost btn-xs"
                                 >
-                                  Cancel
+                                  {t('common.cancel')}
                                 </button>
                                 <button type="submit" className="btn btn-primary btn-xs">
-                                  Save
+                                  {t('common.save')}
                                 </button>
                               </div>
                             </div>
@@ -1360,7 +1390,7 @@ export function AdminPage({
         {/* 3. TAGS */}
         {section === 'tags' && (
           <div className="space-y-5">
-            <h1 className="text-xl font-bold tracking-tight">Tags</h1>
+            <h1 className="text-xl font-bold tracking-tight">{t('admin.nav.tags')}</h1>
 
             <div className="card bg-base-100 border border-base-300 p-5 space-y-4">
               {onCreateTag && (
@@ -1388,34 +1418,40 @@ export function AdminPage({
                   className="grid grid-cols-1 sm:grid-cols-5 gap-3 items-end"
                 >
                   <label className="flex flex-col gap-1">
-                    <span className="text-xs font-medium text-base-content/75">Name</span>
+                    <span className="text-xs font-medium text-base-content/75">
+                      {t('admin.boards.name')}
+                    </span>
                     <input
                       type="text"
                       required
                       value={tagName}
                       onChange={(e) => setTagName(e.target.value)}
-                      placeholder="Release"
+                      placeholder={t('admin.tags.namePlaceholder')}
                       className="input input-bordered input-sm w-full"
                     />
                   </label>
                   <label className="flex flex-col gap-1">
-                    <span className="text-xs font-medium text-base-content/75">Slug</span>
+                    <span className="text-xs font-medium text-base-content/75">
+                      {t('admin.boards.slug')}
+                    </span>
                     <input
                       type="text"
                       value={tagSlug}
                       onChange={(e) => setTagSlug(e.target.value)}
-                      placeholder="release"
+                      placeholder={t('admin.tags.slugPlaceholder')}
                       className="input input-bordered input-sm w-full"
                     />
                   </label>
                   <label className="flex flex-col gap-1">
-                    <span className="text-xs font-medium text-base-content/75">Board</span>
+                    <span className="text-xs font-medium text-base-content/75">
+                      {t('admin.tags.board')}
+                    </span>
                     <select
                       value={tagForumId}
                       onChange={(e) => setTagForumId(e.target.value)}
                       className="select select-bordered select-sm w-full"
                     >
-                      <option value="">All boards</option>
+                      <option value="">{t('admin.tags.allBoards')}</option>
                       {allBoards
                         .filter((b) => !b.isCategory)
                         .map((b) => (
@@ -1426,7 +1462,9 @@ export function AdminPage({
                     </select>
                   </label>
                   <label className="flex flex-col gap-1">
-                    <span className="text-xs font-medium text-base-content/75">Color</span>
+                    <span className="text-xs font-medium text-base-content/75">
+                      {t('admin.tags.color')}
+                    </span>
                     <input
                       type="color"
                       value={tagColor}
@@ -1435,7 +1473,7 @@ export function AdminPage({
                     />
                   </label>
                   <button type="submit" className="btn btn-primary btn-sm">
-                    Add Tag
+                    {t('admin.tags.addTag')}
                   </button>
                 </form>
               )}
@@ -1444,30 +1482,30 @@ export function AdminPage({
                 <table className="table table-sm">
                   <thead>
                     <tr>
-                      <th>Tag</th>
-                      <th>Slug</th>
-                      <th>Board</th>
+                      <th>{t('admin.tags.tag')}</th>
+                      <th>{t('admin.boards.slug')}</th>
+                      <th>{t('admin.tags.board')}</th>
                       <th />
                     </tr>
                   </thead>
                   <tbody>
-                    {tags.map((t) => {
-                      const isEditing = editingTagId === t.id;
+                    {tags.map((tag) => {
+                      const isEditing = editingTagId === tag.id;
                       if (isEditing && onUpdateTag) {
                         return (
-                          <tr key={t.id} className="bg-base-200/35">
+                          <tr key={tag.id} className="bg-base-200/35">
                             <td>
                               <div className="flex items-center gap-2">
                                 <input
                                   type="color"
-                                  aria-label="Tag color"
+                                  aria-label={t('admin.tags.colorAria')}
                                   value={editTagColor}
                                   onChange={(e) => setEditTagColor(e.target.value)}
                                   className="input input-bordered input-xs w-10 p-0.5 shrink-0"
                                 />
                                 <input
                                   type="text"
-                                  aria-label="Tag name"
+                                  aria-label={t('admin.tags.nameAria')}
                                   value={editTagName}
                                   onChange={(e) => setEditTagName(e.target.value)}
                                   className="input input-bordered input-xs w-full min-w-28"
@@ -1477,29 +1515,29 @@ export function AdminPage({
                             <td>
                               <input
                                 type="text"
-                                aria-label="Tag slug"
+                                aria-label={t('admin.tags.slugAria')}
                                 value={editTagSlug}
                                 onChange={(e) => setEditTagSlug(e.target.value)}
                                 className="input input-bordered input-xs font-mono w-full min-w-24"
                               />
                               <div
                                 className={`text-[11px] mt-1 ${
-                                  editTagSlug.trim() !== (t.slug ?? '')
+                                  editTagSlug.trim() !== (tag.slug ?? '')
                                     ? 'text-warning'
                                     : 'text-base-content/55'
                                 }`}
                               >
-                                Used in /tags/ URLs — keep stable to avoid breaking links.
+                                {t('admin.tags.slugWarning')}
                               </div>
                             </td>
                             <td>
                               <select
-                                aria-label="Tag board"
+                                aria-label={t('admin.tags.boardAria')}
                                 value={editTagForumId}
                                 onChange={(e) => setEditTagForumId(e.target.value)}
                                 className="select select-bordered select-xs w-full min-w-28"
                               >
-                                <option value="">All boards</option>
+                                <option value="">{t('admin.tags.allBoards')}</option>
                                 {allBoards
                                   .filter((b) => !b.isCategory)
                                   .map((b) => (
@@ -1521,9 +1559,9 @@ export function AdminPage({
                                       .toLowerCase()
                                       .replace(/[^a-z0-9]+/g, '-')
                                       .replace(/^-|-$/g, '') ||
-                                    t.slug ||
+                                    tag.slug ||
                                     'tag';
-                                  void onUpdateTag(t.id, {
+                                  void onUpdateTag(tag.id, {
                                     name: editTagName.trim(),
                                     slug: nextSlug,
                                     forumId: editTagForumId ? Number(editTagForumId) : null,
@@ -1533,58 +1571,59 @@ export function AdminPage({
                                 }}
                                 className="btn btn-primary btn-xs"
                               >
-                                Save
+                                {t('common.save')}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setEditingTagId(null)}
                                 className="btn btn-ghost btn-xs"
                               >
-                                Cancel
+                                {t('common.cancel')}
                               </button>
                             </td>
                           </tr>
                         );
                       }
                       return (
-                        <tr key={t.id}>
+                        <tr key={tag.id}>
                           <td className="font-medium">
                             <span
                               aria-hidden="true"
                               className="inline-block w-2.5 h-2.5 rounded-full mr-2"
-                              style={{ backgroundColor: t.color || '#2563eb' }}
+                              style={{ backgroundColor: tag.color || '#2563eb' }}
                             />
-                            {t.name}
+                            {tag.name}
                           </td>
-                          <td className="font-mono text-xs">{t.slug ?? t.id}</td>
+                          <td className="font-mono text-xs">{tag.slug ?? tag.id}</td>
                           <td className="text-xs text-base-content/65">
-                            {t.forumId != null
-                              ? (boardNameById.get(t.forumId) ?? `Board #${t.forumId}`)
-                              : 'All boards'}
+                            {tag.forumId != null
+                              ? (boardNameById.get(tag.forumId) ??
+                                t('common.boardNum', { id: tag.forumId }))
+                              : t('admin.tags.allBoards')}
                           </td>
                           <td className="text-right whitespace-nowrap space-x-1">
                             {onUpdateTag && (
                               <button
                                 type="button"
                                 onClick={() => {
-                                  setEditingTagId(t.id);
-                                  setEditTagName(t.name);
-                                  setEditTagSlug(t.slug ?? '');
-                                  setEditTagColor(t.color || '#2563eb');
-                                  setEditTagForumId(t.forumId != null ? String(t.forumId) : '');
+                                  setEditingTagId(tag.id);
+                                  setEditTagName(tag.name);
+                                  setEditTagSlug(tag.slug ?? '');
+                                  setEditTagColor(tag.color || '#2563eb');
+                                  setEditTagForumId(tag.forumId != null ? String(tag.forumId) : '');
                                 }}
                                 className="btn btn-ghost btn-xs"
                               >
-                                Edit
+                                {t('common.edit')}
                               </button>
                             )}
                             {onDeleteTag && (
                               <button
                                 type="button"
-                                onClick={() => void onDeleteTag(t.id)}
+                                onClick={() => void onDeleteTag(tag.id)}
                                 className="btn btn-ghost btn-xs text-error"
                               >
-                                Delete
+                                {t('common.delete')}
                               </button>
                             )}
                           </td>
@@ -1601,7 +1640,7 @@ export function AdminPage({
         {/* 4. ANNOUNCEMENTS */}
         {section === 'announcements' && (
           <div className="space-y-5">
-            <h1 className="text-xl font-bold tracking-tight">Announcements</h1>
+            <h1 className="text-xl font-bold tracking-tight">{t('admin.nav.announcements')}</h1>
 
             <div className="card bg-base-100 border border-base-300 p-5 space-y-4">
               {onCreateAnnouncement && (
@@ -1619,42 +1658,46 @@ export function AdminPage({
                   className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end"
                 >
                   <label className="flex flex-col gap-1">
-                    <span className="text-xs font-medium text-base-content/75">Title</span>
+                    <span className="text-xs font-medium text-base-content/75">
+                      {t('admin.ann.title')}
+                    </span>
                     <input
                       type="text"
                       required
                       value={annTitle}
                       onChange={(e) => setAnnTitle(e.target.value)}
-                      placeholder="Maintenance notice"
+                      placeholder={t('admin.ann.titlePlaceholder')}
                       className="input input-bordered input-sm w-full"
                     />
                   </label>
                   <label className="flex flex-col gap-1">
-                    <span className="text-xs font-medium text-base-content/75">Message</span>
+                    <span className="text-xs font-medium text-base-content/75">
+                      {t('admin.ann.message')}
+                    </span>
                     <input
                       type="text"
                       required
                       value={annContent}
                       onChange={(e) => setAnnContent(e.target.value)}
-                      placeholder="Banner text shown at the top of the forum"
+                      placeholder={t('admin.ann.messagePlaceholder')}
                       className="input input-bordered input-sm w-full"
                     />
                   </label>
                   <button type="submit" className="btn btn-primary btn-sm">
-                    Publish
+                    {t('admin.ann.publish')}
                   </button>
                 </form>
               )}
 
               {announcements.length === 0 ? (
-                <p className="text-xs text-base-content/60">No announcements published.</p>
+                <p className="text-xs text-base-content/60">{t('admin.ann.empty')}</p>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="table table-sm">
                     <thead>
                       <tr>
-                        <th>Title</th>
-                        <th>Message</th>
+                        <th>{t('admin.ann.title')}</th>
+                        <th>{t('admin.ann.message')}</th>
                         <th />
                       </tr>
                     </thead>
@@ -1667,7 +1710,7 @@ export function AdminPage({
                               <td>
                                 <input
                                   type="text"
-                                  aria-label="Announcement title"
+                                  aria-label={t('admin.ann.titleAria')}
                                   value={editAnnTitle}
                                   onChange={(e) => setEditAnnTitle(e.target.value)}
                                   className="input input-bordered input-xs w-full min-w-36"
@@ -1676,7 +1719,7 @@ export function AdminPage({
                               <td>
                                 <input
                                   type="text"
-                                  aria-label="Announcement message"
+                                  aria-label={t('admin.ann.messageAria')}
                                   value={editAnnContent}
                                   onChange={(e) => setEditAnnContent(e.target.value)}
                                   className="input input-bordered input-xs w-full min-w-52"
@@ -1695,14 +1738,14 @@ export function AdminPage({
                                   }}
                                   className="btn btn-primary btn-xs"
                                 >
-                                  Save
+                                  {t('common.save')}
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setEditingAnnId(null)}
                                   className="btn btn-ghost btn-xs"
                                 >
-                                  Cancel
+                                  {t('common.cancel')}
                                 </button>
                               </td>
                             </tr>
@@ -1723,7 +1766,7 @@ export function AdminPage({
                                   }}
                                   className="btn btn-ghost btn-xs"
                                 >
-                                  Edit
+                                  {t('common.edit')}
                                 </button>
                               )}
                               {onDeleteAnnouncement && (
@@ -1732,7 +1775,7 @@ export function AdminPage({
                                   onClick={() => void onDeleteAnnouncement(a.id)}
                                   className="btn btn-ghost btn-xs text-error"
                                 >
-                                  Delete
+                                  {t('common.delete')}
                                 </button>
                               )}
                             </td>
@@ -1751,25 +1794,25 @@ export function AdminPage({
         {section === 'moderation' && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h1 className="text-xl font-bold tracking-tight">Moderation</h1>
+              <h1 className="text-xl font-bold tracking-tight">{t('admin.nav.moderation')}</h1>
               <div role="tablist" className="tabs tabs-box tabs-sm">
                 {(
                   [
-                    { id: 'reports', label: `Reports (${reports.length})` },
-                    { id: 'pending', label: `Pending (${pendingThreads.length})` },
-                    { id: 'recycle', label: `Recycle Bin (${deletedThreads.length})` },
-                    { id: 'filters', label: 'Word Filters' },
+                    { id: 'reports', label: `${t('mod.reports')} (${reports.length})` },
+                    { id: 'pending', label: `${t('mod.pending')} (${pendingThreads.length})` },
+                    { id: 'recycle', label: `${t('mod.recycleBin')} (${deletedThreads.length})` },
+                    { id: 'filters', label: t('mod.wordFilters') },
                   ] as const
-                ).map((t) => (
+                ).map((item) => (
                   <button
-                    key={t.id}
+                    key={item.id}
                     type="button"
                     role="tab"
-                    aria-selected={modTab === t.id}
-                    onClick={() => setModTab(t.id)}
-                    className={`tab ${modTab === t.id ? 'tab-active font-medium' : ''}`}
+                    aria-selected={modTab === item.id}
+                    onClick={() => setModTab(item.id)}
+                    className={`tab ${modTab === item.id ? 'tab-active font-medium' : ''}`}
                   >
-                    {t.label}
+                    {item.label}
                   </button>
                 ))}
               </div>
@@ -1778,15 +1821,17 @@ export function AdminPage({
             {modTab === 'reports' && (
               <div className="card bg-base-100 border border-base-300 p-4">
                 {reports.length === 0 ? (
-                  <p className="text-sm text-base-content/60 text-center py-6">No open reports.</p>
+                  <p className="text-sm text-base-content/60 text-center py-6">
+                    {t('mod.noOpenReports')}
+                  </p>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="table table-sm">
                       <thead>
                         <tr>
-                          <th>Item</th>
-                          <th>Reason</th>
-                          <th>Reporter</th>
+                          <th>{t('mod.item')}</th>
+                          <th>{t('mod.reason')}</th>
+                          <th>{t('mod.reporter')}</th>
                           <th />
                         </tr>
                       </thead>
@@ -1802,7 +1847,7 @@ export function AdminPage({
                                     onClick={handleLink(href)}
                                     className="link link-primary font-medium"
                                   >
-                                    {r.targetTitle ?? `Topic #${r.threadId}`}
+                                    {r.targetTitle ?? t('common.topicNum', { id: r.threadId ?? 0 })}
                                   </a>
                                 ) : (
                                   <span>
@@ -1822,14 +1867,14 @@ export function AdminPage({
                                       onClick={() => void onResolveReport(r.id, 'resolved', '')}
                                       className="btn btn-success btn-xs"
                                     >
-                                      Resolve
+                                      {t('mod.resolve')}
                                     </button>
                                     <button
                                       type="button"
                                       onClick={() => void onResolveReport(r.id, 'dismissed', '')}
                                       className="btn btn-ghost btn-xs"
                                     >
-                                      Dismiss
+                                      {t('mod.dismiss')}
                                     </button>
                                   </>
                                 )}
@@ -1848,50 +1893,52 @@ export function AdminPage({
               <div className="card bg-base-100 border border-base-300 p-4">
                 {pendingThreads.length === 0 ? (
                   <p className="text-sm text-base-content/60 text-center py-6">
-                    No topics awaiting review.
+                    {t('mod.noPendingTopics')}
                   </p>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="table table-sm">
                       <thead>
                         <tr>
-                          <th>Topic</th>
-                          <th>Author</th>
+                          <th>{t('mod.topic')}</th>
+                          <th>{t('mod.author')}</th>
                           <th />
                         </tr>
                       </thead>
                       <tbody>
-                        {pendingThreads.map((t) => (
-                          <tr key={t.id}>
+                        {pendingThreads.map((thread) => (
+                          <tr key={thread.id}>
                             <td>
                               <a
-                                href={`/t/${t.id}`}
-                                onClick={handleLink(`/t/${t.id}`)}
+                                href={`/t/${thread.id}`}
+                                onClick={handleLink(`/t/${thread.id}`)}
                                 className="link link-primary font-medium"
                               >
-                                {t.subject}
+                                {thread.subject}
                               </a>
                             </td>
                             <td className="text-xs text-base-content/65">
-                              {t.author?.displayName ?? t.author?.username ?? `#${t.authorId ?? 0}`}
+                              {thread.author?.displayName ??
+                                thread.author?.username ??
+                                `#${thread.authorId ?? 0}`}
                             </td>
                             <td className="text-right space-x-1 whitespace-nowrap">
                               {onApproveThread && (
                                 <button
                                   type="button"
-                                  onClick={() => void onApproveThread(t.id)}
+                                  onClick={() => void onApproveThread(thread.id)}
                                   className="btn btn-success btn-xs"
                                 >
-                                  Approve
+                                  {t('mod.approve')}
                                 </button>
                               )}
                               {onRejectThread && (
                                 <button
                                   type="button"
-                                  onClick={() => void onRejectThread(t.id)}
+                                  onClick={() => void onRejectThread(thread.id)}
                                   className="btn btn-ghost btn-xs text-error"
                                 >
-                                  Reject
+                                  {t('mod.reject')}
                                 </button>
                               )}
                             </td>
@@ -1908,31 +1955,33 @@ export function AdminPage({
               <div className="card bg-base-100 border border-base-300 p-4">
                 {deletedThreads.length === 0 ? (
                   <p className="text-sm text-base-content/60 text-center py-6">
-                    Recycle bin is empty.
+                    {t('mod.recycleBinEmpty')}
                   </p>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="table table-sm">
                       <thead>
                         <tr>
-                          <th>Deleted Topic</th>
-                          <th>Board</th>
+                          <th>{t('mod.deletedTopic')}</th>
+                          <th>{t('admin.tags.board')}</th>
                           <th />
                         </tr>
                       </thead>
                       <tbody>
-                        {deletedThreads.map((t) => (
-                          <tr key={t.id}>
-                            <td className="font-medium">{t.subject}</td>
-                            <td className="text-xs text-base-content/65">Board #{t.forumId}</td>
+                        {deletedThreads.map((thread) => (
+                          <tr key={thread.id}>
+                            <td className="font-medium">{thread.subject}</td>
+                            <td className="text-xs text-base-content/65">
+                              {t('common.boardNum', { id: thread.forumId })}
+                            </td>
                             <td className="text-right">
                               {onRestoreThread && (
                                 <button
                                   type="button"
-                                  onClick={() => void onRestoreThread(t.id)}
+                                  onClick={() => void onRestoreThread(thread.id)}
                                   className="btn btn-primary btn-xs"
                                 >
-                                  Restore
+                                  {t('mod.restore')}
                                 </button>
                               )}
                             </td>
@@ -1963,7 +2012,9 @@ export function AdminPage({
                     className="grid grid-cols-1 sm:grid-cols-5 gap-3 items-end"
                   >
                     <label className="flex flex-col gap-1">
-                      <span className="text-xs font-medium text-base-content/75">Word</span>
+                      <span className="text-xs font-medium text-base-content/75">
+                        {t('mod.word')}
+                      </span>
                       <input
                         type="text"
                         required
@@ -1973,18 +2024,22 @@ export function AdminPage({
                       />
                     </label>
                     <label className="flex flex-col gap-1">
-                      <span className="text-xs font-medium text-base-content/75">Match</span>
+                      <span className="text-xs font-medium text-base-content/75">
+                        {t('mod.match')}
+                      </span>
                       <select
                         value={filterMatchType}
                         onChange={(e) => setFilterMatchType(e.target.value as 'literal' | 'regex')}
                         className="select select-bordered select-sm w-full"
                       >
-                        <option value="literal">Exact text</option>
-                        <option value="regex">Pattern</option>
+                        <option value="literal">{t('mod.exactText')}</option>
+                        <option value="regex">{t('mod.pattern')}</option>
                       </select>
                     </label>
                     <label className="flex flex-col gap-1">
-                      <span className="text-xs font-medium text-base-content/75">Action</span>
+                      <span className="text-xs font-medium text-base-content/75">
+                        {t('mod.action')}
+                      </span>
                       <select
                         value={filterAction}
                         onChange={(e) =>
@@ -1992,13 +2047,15 @@ export function AdminPage({
                         }
                         className="select select-bordered select-sm w-full"
                       >
-                        <option value="replace">Replace</option>
-                        <option value="moderate">Hold for review</option>
-                        <option value="block">Block</option>
+                        <option value="replace">{t('mod.replace')}</option>
+                        <option value="moderate">{t('mod.holdForReview')}</option>
+                        <option value="block">{t('mod.block')}</option>
                       </select>
                     </label>
                     <label className="flex flex-col gap-1">
-                      <span className="text-xs font-medium text-base-content/75">Replacement</span>
+                      <span className="text-xs font-medium text-base-content/75">
+                        {t('mod.replacement')}
+                      </span>
                       <input
                         type="text"
                         value={filterReplacement}
@@ -2007,7 +2064,7 @@ export function AdminPage({
                       />
                     </label>
                     <button type="submit" className="btn btn-primary btn-sm">
-                      Add Rule
+                      {t('mod.addRule')}
                     </button>
                   </form>
                 )}
@@ -2016,11 +2073,11 @@ export function AdminPage({
                   <table className="table table-sm">
                     <thead>
                       <tr>
-                        <th>Word</th>
-                        <th>Match</th>
-                        <th>Action</th>
-                        <th>Replacement</th>
-                        <th>Enabled</th>
+                        <th>{t('mod.word')}</th>
+                        <th>{t('mod.match')}</th>
+                        <th>{t('mod.action')}</th>
+                        <th>{t('mod.replacement')}</th>
+                        <th>{t('mod.enabled')}</th>
                         <th />
                       </tr>
                     </thead>
@@ -2033,7 +2090,7 @@ export function AdminPage({
                               <td>
                                 <input
                                   type="text"
-                                  aria-label="Filter word"
+                                  aria-label={t('mod.filterWordAria')}
                                   value={editFilterPattern}
                                   onChange={(e) => setEditFilterPattern(e.target.value)}
                                   className="input input-bordered input-xs font-mono w-full min-w-28"
@@ -2041,20 +2098,20 @@ export function AdminPage({
                               </td>
                               <td>
                                 <select
-                                  aria-label="Filter match type"
+                                  aria-label={t('mod.filterMatchAria')}
                                   value={editFilterMatchType}
                                   onChange={(e) =>
                                     setEditFilterMatchType(e.target.value as 'literal' | 'regex')
                                   }
                                   className="select select-bordered select-xs"
                                 >
-                                  <option value="literal">Exact text</option>
-                                  <option value="regex">Pattern</option>
+                                  <option value="literal">{t('mod.exactText')}</option>
+                                  <option value="regex">{t('mod.pattern')}</option>
                                 </select>
                               </td>
                               <td>
                                 <select
-                                  aria-label="Filter action"
+                                  aria-label={t('mod.filterActionAria')}
                                   value={editFilterAction}
                                   onChange={(e) =>
                                     setEditFilterAction(
@@ -2063,15 +2120,15 @@ export function AdminPage({
                                   }
                                   className="select select-bordered select-xs"
                                 >
-                                  <option value="replace">Replace</option>
-                                  <option value="moderate">Hold for review</option>
-                                  <option value="block">Block</option>
+                                  <option value="replace">{t('mod.replace')}</option>
+                                  <option value="moderate">{t('mod.holdForReview')}</option>
+                                  <option value="block">{t('mod.block')}</option>
                                 </select>
                               </td>
                               <td>
                                 <input
                                   type="text"
-                                  aria-label="Filter replacement"
+                                  aria-label={t('mod.filterReplacementAria')}
                                   value={editFilterReplacement}
                                   onChange={(e) => setEditFilterReplacement(e.target.value)}
                                   className="input input-bordered input-xs w-full min-w-20"
@@ -2102,14 +2159,14 @@ export function AdminPage({
                                   }}
                                   className="btn btn-primary btn-xs"
                                 >
-                                  Save
+                                  {t('common.save')}
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setEditingFilterId(null)}
                                   className="btn btn-ghost btn-xs"
                                 >
-                                  Cancel
+                                  {t('common.cancel')}
                                 </button>
                               </td>
                             </tr>
@@ -2119,10 +2176,14 @@ export function AdminPage({
                           <tr key={f.id}>
                             <td className="font-mono text-xs">{f.pattern}</td>
                             <td className="text-xs text-base-content/70">
-                              {f.matchType === 'literal' ? 'Exact text' : 'Pattern'}
+                              {f.matchType === 'literal' ? t('mod.exactText') : t('mod.pattern')}
                             </td>
-                            <td className="text-xs capitalize">
-                              {f.action === 'moderate' ? 'Hold for review' : f.action}
+                            <td className="text-xs">
+                              {f.action === 'moderate'
+                                ? t('mod.holdForReview')
+                                : f.action === 'replace'
+                                  ? t('mod.replace')
+                                  : t('mod.block')}
                             </td>
                             <td className="font-mono text-xs text-base-content/65">
                               {f.action === 'replace' ? f.replacement : '—'}
@@ -2150,7 +2211,7 @@ export function AdminPage({
                                   }}
                                   className="btn btn-ghost btn-xs"
                                 >
-                                  Edit
+                                  {t('common.edit')}
                                 </button>
                               )}
                               {onDeleteFilter && (
@@ -2159,7 +2220,7 @@ export function AdminPage({
                                   onClick={() => void onDeleteFilter(f.id)}
                                   className="btn btn-ghost btn-xs text-error"
                                 >
-                                  Delete
+                                  {t('common.delete')}
                                 </button>
                               )}
                             </td>
@@ -2178,7 +2239,7 @@ export function AdminPage({
         {section === 'users' && (
           <div className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h1 className="text-xl font-bold tracking-tight">Users &amp; Roles</h1>
+              <h1 className="text-xl font-bold tracking-tight">{t('admin.nav.users')}</h1>
               {onSearchUsers && (
                 <form
                   onSubmit={(e) => {
@@ -2191,7 +2252,7 @@ export function AdminPage({
                     type="search"
                     value={userQuery}
                     onChange={(e) => setUserQuery(e.target.value)}
-                    placeholder="Search username or email…"
+                    placeholder={t('admin.users.searchPlaceholder')}
                     className="input input-bordered input-sm w-48"
                   />
                   <select
@@ -2202,13 +2263,13 @@ export function AdminPage({
                     }}
                     className="select select-bordered select-sm"
                   >
-                    <option value="">All statuses</option>
-                    <option value="active">Active</option>
-                    <option value="suspended">Suspended</option>
-                    <option value="banned">Banned</option>
+                    <option value="">{t('admin.users.allStatuses')}</option>
+                    <option value="active">{t('admin.users.active')}</option>
+                    <option value="suspended">{t('admin.users.suspended')}</option>
+                    <option value="banned">{t('admin.users.banned')}</option>
                   </select>
                   <button type="submit" className="btn btn-ghost btn-sm border border-base-300">
-                    Filter
+                    {t('common.filter')}
                   </button>
                 </form>
               )}
@@ -2218,10 +2279,10 @@ export function AdminPage({
               <table className="table table-sm">
                 <thead>
                   <tr>
-                    <th>Member</th>
-                    <th>Email</th>
-                    <th>Role</th>
-                    <th>Status</th>
+                    <th>{t('admin.users.member')}</th>
+                    <th>{t('admin.users.email')}</th>
+                    <th>{t('admin.users.role')}</th>
+                    <th>{t('admin.users.status')}</th>
                     <th />
                   </tr>
                 </thead>
@@ -2258,9 +2319,9 @@ export function AdminPage({
                               }
                               className="select select-bordered select-xs"
                             >
-                              <option value="member">Member</option>
-                              <option value="moderator">Moderator</option>
-                              <option value="admin">Admin</option>
+                              <option value="member">{t('admin.users.member')}</option>
+                              <option value="moderator">{t('admin.users.moderator')}</option>
+                              <option value="admin">{t('common.admin')}</option>
                             </select>
                           ) : (
                             <span className="badge badge-ghost badge-xs capitalize">
@@ -2295,7 +2356,9 @@ export function AdminPage({
                                 u.status === 'banned' ? 'text-success' : 'text-error'
                               }`}
                             >
-                              {u.status === 'banned' ? 'Unban' : 'Ban'}
+                              {u.status === 'banned'
+                                ? t('admin.users.unban')
+                                : t('admin.users.ban')}
                             </button>
                           )}
                         </td>
@@ -2363,8 +2426,11 @@ export function AdminPage({
                     }
                     className="select select-bordered select-sm w-full"
                   >
-                    <option value="en-US">English (en-US)</option>
-                    <option value="zh-CN">简体中文 (zh-CN)</option>
+                    {SUPPORTED_LOCALES.map((loc) => (
+                      <option key={loc.code} value={loc.code}>
+                        {loc.nativeLabel}
+                      </option>
+                    ))}
                   </select>
                 </label>
               </div>
@@ -2384,21 +2450,25 @@ export function AdminPage({
             </div>
 
             <div className="card bg-base-100 border border-base-300 p-5 space-y-3">
-              <h2 className="text-sm font-semibold">Display Mode</h2>
+              <h2 className="text-sm font-semibold">{t('admin.settings.displayMode')}</h2>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {(
                   [
                     {
                       id: 'all-native',
-                      label: 'Modern',
-                      desc: 'Use Moiradi themes across the forum.',
+                      label: t('admin.settings.modeModern'),
+                      desc: t('admin.settings.modeModernDesc'),
                     },
                     {
                       id: 'hybrid',
-                      label: 'Hybrid',
-                      desc: 'Allow both Modern and Classic themes.',
+                      label: t('admin.settings.modeHybrid'),
+                      desc: t('admin.settings.modeHybridDesc'),
                     },
-                    { id: 'all-classic', label: 'Classic', desc: 'Use Classic Discuz! templates.' },
+                    {
+                      id: 'all-classic',
+                      label: t('admin.settings.modeClassic'),
+                      desc: t('admin.settings.modeClassicDesc'),
+                    },
                   ] as const
                 ).map((mode) => (
                   <button
@@ -2419,10 +2489,10 @@ export function AdminPage({
             </div>
 
             <div className="card bg-base-100 border border-base-300 p-5 space-y-3">
-              <h2 className="text-sm font-semibold">Registration &amp; Features</h2>
+              <h2 className="text-sm font-semibold">{t('admin.settings.registration')}</h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
                 <label className="flex items-center justify-between gap-3 cursor-pointer">
-                  <span>Allow new registrations</span>
+                  <span>{t('admin.settings.allowRegistration')}</span>
                   <input
                     type="checkbox"
                     checked={allowRegVal}
@@ -2433,7 +2503,7 @@ export function AdminPage({
                   />
                 </label>
                 <label className="flex items-center justify-between gap-3 cursor-pointer">
-                  <span>Require email verification</span>
+                  <span>{t('admin.settings.requireEmailVerification')}</span>
                   <input
                     type="checkbox"
                     checked={requireVerifyVal}
@@ -2447,7 +2517,7 @@ export function AdminPage({
                   />
                 </label>
                 <label className="flex items-center justify-between gap-3 cursor-pointer">
-                  <span>Enable member credits</span>
+                  <span>{t('admin.settings.enableCredits')}</span>
                   <input
                     type="checkbox"
                     checked={creditsEnabledVal}
@@ -2458,7 +2528,7 @@ export function AdminPage({
                   />
                 </label>
                 <label className="flex items-center justify-between gap-3 cursor-pointer">
-                  <span>Enable direct messages</span>
+                  <span>{t('admin.settings.enableDm')}</span>
                   <input
                     type="checkbox"
                     checked={dmEnabledVal}
@@ -2508,10 +2578,10 @@ export function AdminPage({
                     }
                     className="select select-bordered select-sm w-36"
                   >
-                    <option value="30">30 days</option>
-                    <option value="90">90 days</option>
-                    <option value="180">180 days</option>
-                    <option value="365">365 days</option>
+                    <option value="30">{t('admin.daysOption', { days: 30 })}</option>
+                    <option value="90">{t('admin.daysOption', { days: 90 })}</option>
+                    <option value="180">{t('admin.daysOption', { days: 180 })}</option>
+                    <option value="365">{t('admin.daysOption', { days: 365 })}</option>
                   </select>
                 </label>
               </div>
@@ -2523,60 +2593,62 @@ export function AdminPage({
         {section === 'themes' && (
           <div className="space-y-5">
             <div className="flex items-center justify-between gap-3">
-              <h1 className="text-xl font-bold tracking-tight">Themes</h1>
+              <h1 className="text-xl font-bold tracking-tight">{t('admin.nav.themes')}</h1>
               <button
                 type="button"
                 onClick={() => void onCreateCheckpoint()}
                 className="btn btn-primary btn-sm"
               >
-                Save Snapshot
+                {t('admin.themes.saveSnapshot')}
               </button>
             </div>
 
             <div className="card bg-base-100 border border-base-300 p-5 space-y-3">
-              <h2 className="text-sm font-semibold">Installed Themes</h2>
+              <h2 className="text-sm font-semibold">{t('admin.themes.installed')}</h2>
               <div className="overflow-x-auto">
                 <table className="table table-sm">
                   <thead>
                     <tr>
-                      <th>Theme</th>
-                      <th>Version</th>
-                      <th>Status</th>
+                      <th>{t('admin.themes.theme')}</th>
+                      <th>{t('admin.themes.version')}</th>
+                      <th>{t('admin.themes.status')}</th>
                       <th />
                     </tr>
                   </thead>
                   <tbody>
-                    {themes.map((t) => (
-                      <tr key={t.id}>
-                        <td className="font-medium">{t.name}</td>
-                        <td className="font-mono text-xs">{t.version}</td>
+                    {themes.map((theme) => (
+                      <tr key={theme.id}>
+                        <td className="font-medium">{theme.name}</td>
+                        <td className="font-mono text-xs">{theme.version}</td>
                         <td>
                           <span
                             className={`badge badge-xs ${
-                              t.status === 'active'
+                              theme.status === 'active'
                                 ? 'badge-success badge-soft'
                                 : 'badge-warning badge-soft'
                             }`}
                           >
-                            {t.status === 'active' ? 'Active' : 'Ready'}
+                            {theme.status === 'active'
+                              ? t('admin.themes.active')
+                              : t('admin.themes.ready')}
                           </span>
                         </td>
                         <td className="text-right space-x-1 whitespace-nowrap">
                           <a
-                            href={`/?previewTheme=${encodeURIComponent(t.id)}`}
+                            href={`/?previewTheme=${encodeURIComponent(theme.id)}`}
                             target="_blank"
                             rel="noreferrer"
                             className="btn btn-ghost btn-xs border border-base-300"
                           >
-                            Preview
+                            {t('admin.themes.preview')}
                           </a>
-                          {t.status !== 'active' && (
+                          {theme.status !== 'active' && (
                             <button
                               type="button"
-                              onClick={() => void onActivateTheme(t.id)}
+                              onClick={() => void onActivateTheme(theme.id)}
                               className="btn btn-primary btn-xs"
                             >
-                              Activate
+                              {t('admin.themes.activate')}
                             </button>
                           )}
                         </td>
@@ -2588,16 +2660,16 @@ export function AdminPage({
             </div>
 
             <div className="card bg-base-100 border border-base-300 p-5 space-y-3">
-              <h2 className="text-sm font-semibold">Snapshots &amp; Rollback</h2>
+              <h2 className="text-sm font-semibold">{t('admin.themes.snapshots')}</h2>
               {checkpoints.length === 0 ? (
-                <p className="text-xs text-base-content/60">No snapshots saved yet.</p>
+                <p className="text-xs text-base-content/60">{t('admin.themes.noSnapshots')}</p>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="table table-sm">
                     <thead>
                       <tr>
-                        <th>Snapshot</th>
-                        <th>Saved</th>
+                        <th>{t('admin.themes.snapshot')}</th>
+                        <th>{t('admin.themes.saved')}</th>
                         <th />
                       </tr>
                     </thead>
@@ -2614,7 +2686,7 @@ export function AdminPage({
                               onClick={() => void onRollbackCheckpoint(c.id)}
                               className="btn btn-ghost btn-xs border border-base-300"
                             >
-                              Restore
+                              {t('admin.themes.restore')}
                             </button>
                           </td>
                         </tr>
@@ -2630,15 +2702,15 @@ export function AdminPage({
         {/* 9. PLUGINS */}
         {section === 'plugins' && (
           <div className="space-y-5">
-            <h1 className="text-xl font-bold tracking-tight">Plugins</h1>
+            <h1 className="text-xl font-bold tracking-tight">{t('admin.nav.plugins')}</h1>
             <div className="card bg-base-100 border border-base-300 overflow-x-auto">
               <table className="table table-sm">
                 <thead>
                   <tr>
-                    <th>Name</th>
-                    <th>Type</th>
-                    <th>Version</th>
-                    <th>Status</th>
+                    <th>{t('admin.plugins.name')}</th>
+                    <th>{t('admin.plugins.type')}</th>
+                    <th>{t('admin.plugins.version')}</th>
+                    <th>{t('admin.plugins.status')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2647,7 +2719,7 @@ export function AdminPage({
                       <td className="font-medium">{formatPluginDisplayName(p.id)}</td>
                       <td>
                         <span className="badge badge-ghost badge-xs">
-                          {p.ring <= 1 ? 'Built-in' : 'Extension'}
+                          {p.ring <= 1 ? t('admin.health.builtIn') : t('admin.health.extension')}
                         </span>
                       </td>
                       <td className="font-mono text-xs">{p.version}</td>
@@ -2668,11 +2740,11 @@ export function AdminPage({
         {section === 'audit' && (
           <div className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h1 className="text-xl font-bold tracking-tight">Audit Log</h1>
+              <h1 className="text-xl font-bold tracking-tight">{t('admin.nav.audit')}</h1>
               {onFilterAudit && (
                 <div className="flex flex-wrap items-center gap-2">
                   <select
-                    aria-label="Filter by action"
+                    aria-label={t('admin.audit.filterActionAria')}
                     value={auditActionFilter}
                     onChange={(e) => {
                       setAuditActionFilter(e.target.value);
@@ -2680,7 +2752,7 @@ export function AdminPage({
                     }}
                     className="select select-bordered select-sm"
                   >
-                    <option value="">All actions</option>
+                    <option value="">{t('admin.audit.allActions')}</option>
                     {Object.entries(AUDIT_ACTION_LABELS).map(([code, label]) => (
                       <option key={code} value={code}>
                         {label}
@@ -2688,7 +2760,7 @@ export function AdminPage({
                     ))}
                   </select>
                   <select
-                    aria-label="Filter by type"
+                    aria-label={t('admin.audit.filterTypeAria')}
                     value={auditTargetFilter}
                     onChange={(e) => {
                       setAuditTargetFilter(e.target.value);
@@ -2696,11 +2768,11 @@ export function AdminPage({
                     }}
                     className="select select-bordered select-sm"
                   >
-                    <option value="">All areas</option>
-                    <option value="setting">Settings</option>
-                    <option value="board">Boards</option>
-                    <option value="user">Members</option>
-                    <option value="theme">Themes</option>
+                    <option value="">{t('admin.audit.allAreas')}</option>
+                    <option value="setting">{t('admin.nav.settings')}</option>
+                    <option value="board">{t('admin.nav.boards')}</option>
+                    <option value="user">{t('admin.nav.users')}</option>
+                    <option value="theme">{t('admin.nav.themes')}</option>
                   </select>
                 </div>
               )}
@@ -2713,16 +2785,16 @@ export function AdminPage({
                 </div>
               ) : auditLogs.length === 0 ? (
                 <p className="p-6 text-sm text-base-content/60 text-center">
-                  No matching audit entries.
+                  {t('admin.audit.empty')}
                 </p>
               ) : (
                 <table className="table table-sm">
                   <thead>
                     <tr>
-                      <th>Time</th>
-                      <th>Admin</th>
-                      <th>Action</th>
-                      <th>Details</th>
+                      <th>{t('admin.audit.time')}</th>
+                      <th>{t('admin.audit.admin')}</th>
+                      <th>{t('admin.audit.action')}</th>
+                      <th>{t('admin.audit.details')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2743,7 +2815,7 @@ export function AdminPage({
                           ) : log.actorUserId !== null ? (
                             `#${log.actorUserId}`
                           ) : (
-                            'System'
+                            t('common.system')
                           )}
                         </td>
                         <td className="text-xs font-medium whitespace-nowrap">
@@ -2777,7 +2849,7 @@ export function AdminPage({
 
             {!diagnostics ? (
               <div className="card bg-base-100 border border-base-300 p-6 text-sm text-base-content/60">
-                Loading system health…
+                {t('admin.health.loading')}
               </div>
             ) : (
               <>
@@ -2790,13 +2862,14 @@ export function AdminPage({
                     <div>
                       <div className="font-semibold text-sm">
                         {diagnostics.status === 'healthy'
-                          ? 'All systems operational'
-                          : 'Some features are unavailable or reported notices'}
+                          ? t('admin.health.allOperational')
+                          : t('admin.health.degraded')}
                       </div>
                       <div className="text-xs opacity-80">
-                        Uptime: {Math.floor(diagnostics.kernel.uptimeSeconds / 60)}m{' '}
-                        {diagnostics.kernel.uptimeSeconds % 60}s · {diagnostics.themesCount} theme
-                        {diagnostics.themesCount === 1 ? '' : 's'} installed
+                        {t('admin.health.uptime')}{' '}
+                        {Math.floor(diagnostics.kernel.uptimeSeconds / 60)}m{' '}
+                        {diagnostics.kernel.uptimeSeconds % 60}s · {diagnostics.themesCount}{' '}
+                        {t('admin.health.themeLabel')} {t('admin.health.installed')}
                       </div>
                     </div>
                   </div>
@@ -2804,14 +2877,14 @@ export function AdminPage({
 
                 {/* Feature Readiness */}
                 <div className="card bg-base-100 border border-base-300 p-5 space-y-3">
-                  <h2 className="text-sm font-semibold">Feature Readiness</h2>
+                  <h2 className="text-sm font-semibold">{t('admin.health.featureReadiness')}</h2>
                   <div className="overflow-x-auto">
                     <table className="table table-sm">
                       <thead>
                         <tr>
-                          <th>Feature</th>
-                          <th>Status</th>
-                          <th>Details</th>
+                          <th>{t('admin.health.feature')}</th>
+                          <th>{t('admin.health.status')}</th>
+                          <th>{t('admin.health.details')}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -2824,11 +2897,11 @@ export function AdminPage({
                                   f.ready ? 'badge-success badge-soft' : 'badge-warning badge-soft'
                                 }`}
                               >
-                                {f.ready ? 'Ready' : 'Unavailable'}
+                                {f.ready ? t('admin.health.ready') : t('admin.health.unavailable')}
                               </span>
                             </td>
                             <td className="text-xs text-base-content/70">
-                              {f.reason ?? 'Running normally'}
+                              {f.reason ?? t('admin.health.runningNormally')}
                             </td>
                           </tr>
                         ))}
@@ -2839,16 +2912,16 @@ export function AdminPage({
 
                 {/* Plugins & Startup */}
                 <div className="card bg-base-100 border border-base-300 p-5 space-y-3">
-                  <h2 className="text-sm font-semibold">Plugins &amp; Startup</h2>
+                  <h2 className="text-sm font-semibold">{t('admin.health.pluginsStartup')}</h2>
                   <div className="overflow-x-auto">
                     <table className="table table-sm">
                       <thead>
                         <tr>
-                          <th>Plugin</th>
-                          <th>Type</th>
-                          <th>State</th>
-                          <th className="text-right">Boot</th>
-                          <th>Notices</th>
+                          <th>{t('admin.health.plugin')}</th>
+                          <th>{t('admin.health.type')}</th>
+                          <th>{t('admin.health.state')}</th>
+                          <th className="text-right">{t('admin.health.boot')}</th>
+                          <th>{t('admin.health.notices')}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -2857,7 +2930,9 @@ export function AdminPage({
                             <td className="font-medium text-xs">{formatPluginDisplayName(p.id)}</td>
                             <td>
                               <span className="badge badge-ghost badge-xs">
-                                {p.ring <= 1 ? 'Built-in' : 'Extension'}
+                                {p.ring <= 1
+                                  ? t('admin.health.builtIn')
+                                  : t('admin.health.extension')}
                               </span>
                             </td>
                             <td>
@@ -2882,7 +2957,7 @@ export function AdminPage({
                               ) : p.warnings.length > 0 ? (
                                 <span className="text-warning">{p.warnings.join('; ')}</span>
                               ) : (
-                                <span className="text-base-content/50">None</span>
+                                <span className="text-base-content/50">{t('common.none')}</span>
                               )}
                             </td>
                           </tr>
@@ -2895,15 +2970,20 @@ export function AdminPage({
                 {/* Technical Details (collapsible for developers) */}
                 <details className="card bg-base-100 border border-base-300 p-4">
                   <summary className="cursor-pointer text-xs font-medium text-base-content/70">
-                    Technical Details ({diagnostics.kernel.services.length} services ·{' '}
-                    {diagnostics.kernel.hooks.length} hooks · {diagnostics.kernel.events.length}{' '}
-                    events · {diagnostics.kernel.slots.length} UI slots)
+                    {t('admin.health.techDetails', {
+                      services: diagnostics.kernel.services.length,
+                      hooks: diagnostics.kernel.hooks.length,
+                      events: diagnostics.kernel.events.length,
+                      slots: diagnostics.kernel.slots.length,
+                    })}
                   </summary>
                   <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
                     <div className="space-y-1.5">
-                      <div className="font-semibold text-base-content/80">Registered Services</div>
+                      <div className="font-semibold text-base-content/80">
+                        {t('admin.health.registeredServices')}
+                      </div>
                       {diagnostics.kernel.services.length === 0 ? (
-                        <p className="text-base-content/50">None</p>
+                        <p className="text-base-content/50">{t('common.none')}</p>
                       ) : (
                         <ul className="space-y-1 font-mono text-[11px]">
                           {diagnostics.kernel.services.map((s) => (
@@ -2917,7 +2997,7 @@ export function AdminPage({
                     </div>
                     <div className="space-y-1.5">
                       <div className="font-semibold text-base-content/80">
-                        Hooks, Events &amp; Slots
+                        {t('admin.health.hooksEventsSlots')}
                       </div>
                       <ul className="space-y-1 font-mono text-[11px]">
                         {diagnostics.kernel.hooks.map((h) => (
