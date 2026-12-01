@@ -1,7 +1,13 @@
-import type { SlotNode, SlotViewerContext } from '@moiradi/shared';
+import type {
+  LocaleDescriptor,
+  ScopedLocaleCatalogs,
+  SlotNode,
+  SlotViewerContext,
+  Translator,
+} from '@moiradi/shared';
 import type { z } from 'zod';
 
-export type { SlotNode, SlotViewerContext };
+export type { LocaleDescriptor, ScopedLocaleCatalogs, SlotNode, SlotViewerContext, Translator };
 
 export type PluginRing = 1 | 2;
 
@@ -65,6 +71,12 @@ export interface SlotRegistryView {
   register(slotName: string, registration: SlotRegistration): void;
 }
 
+export interface PluginI18nView {
+  createTranslator(locale?: string | null, customCatalogs?: ScopedLocaleCatalogs): Translator;
+  registerLocale(descriptor: LocaleDescriptor, messages?: Readonly<Record<string, string>>): void;
+  registerLocaleMessages(locale: string, entries: Readonly<Record<string, string>>): void;
+}
+
 export interface PluginContext<TSettings = Record<string, unknown>> {
   readonly pluginId: string;
   readonly logger: PluginLogger;
@@ -72,6 +84,7 @@ export interface PluginContext<TSettings = Record<string, unknown>> {
   readonly events: EventRegistryView;
   readonly hooks: HookRegistryView;
   readonly slots: SlotRegistryView;
+  readonly i18n: PluginI18nView;
   readonly getSettings: () => Promise<TSettings>;
 }
 

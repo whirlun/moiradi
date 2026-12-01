@@ -36,18 +36,23 @@ function parseBcp47(rawTag: string): ParsedBcp47 | null {
 }
 
 interface RegisteredLocaleEntry {
-  readonly descriptor: LocaleDescriptor;
+  descriptor: LocaleDescriptor;
   readonly parsed: ParsedBcp47;
+  readonly owners: Map<string, LocaleDescriptor>;
+  readonly messageLayers: Map<string, Map<string, string>>;
 }
 
 export const DEFAULT_LOCALE: BuiltInLocaleCode = 'en-US';
+const BUILTIN_OWNER = '__builtin__';
+const GLOBAL_OWNER = '__global__';
 
 const localeRegistry = new Map<string, RegisteredLocaleEntry>();
 const catalogs = new Map<string, Map<string, string>>();
 
 /**
  * Live array of currently registered locales (built-in + plugin-installed language packs).
- * Mutated in place on `registerLocale` / `unregisterLocale` so existing references stay current.
+ * Mutated in place on `registerLocale` / `unregisterLocale` / `unregisterLocaleOwner`
+ * so existing references stay current.
  */
 export const SUPPORTED_LOCALES: LocaleDescriptor[] = [];
 
@@ -58,40 +63,74 @@ function syncSupportedLocales(): void {
   }
 }
 
+function rebuildMergedCatalog(entry: RegisteredLocaleEntry): void {
+  const merged = new Map<string, string>();
+  const builtinLayer = entry.messageLayers.get(BUILTIN_OWNER);
+  if (builtinLayer) {
+    for (const [k, v] of builtinLayer.entries()) {
+      merged.set(k, v);
+    }
+  }
+  for (const [ownerId, layer] of entry.messageLayers.entries()) {
+    if (ownerId === BUILTIN_OWNER) continue;
+    for (const [k, v] of layer.entries()) {
+      merged.set(k, v);
+    }
+  }
+  catalogs.set(entry.descriptor.code, merged);
+}
+
 export function getSupportedLocales(): readonly LocaleDescriptor[] {
   return SUPPORTED_LOCALES;
 }
 
 /**
  * Registers a language pack (built-in or plugin-provided) and optionally its translation messages.
- * Newly registered locales are immediately available to `Accept-Language` negotiation,
- * `resolveLocale`, `createTranslator`, and UI language pickers.
+ * Supports per-owner layering via `ownerId` so multiple plugins can extend the same locale and
+ * disabling a plugin cleanly removes only that plugin's contributions.
  */
 export function registerLocale(
   descriptor: LocaleDescriptor,
   messages?: Readonly<Record<string, string>>,
+  ownerId: string = GLOBAL_OWNER,
 ): void {
   const parsed = parseBcp47(descriptor.code);
   if (!parsed) {
     throw new Error(`Invalid BCP-47 locale code: "${descriptor.code}"`);
   }
-  localeRegistry.set(parsed.normalized, { descriptor, parsed });
+
+  let entry = localeRegistry.get(parsed.normalized);
+  if (!entry) {
+    entry = {
+      descriptor,
+      parsed,
+      owners: new Map([[ownerId, descriptor]]),
+      messageLayers: new Map(),
+    };
+    localeRegistry.set(parsed.normalized, entry);
+  } else {
+    entry.owners.set(ownerId, descriptor);
+    if (!entry.owners.has(BUILTIN_OWNER)) {
+      entry.descriptor = descriptor;
+    }
+  }
   syncSupportedLocales();
 
   if (messages) {
-    let bucket = catalogs.get(descriptor.code);
-    if (!bucket) {
-      bucket = new Map<string, string>();
-      catalogs.set(descriptor.code, bucket);
+    let layer = entry.messageLayers.get(ownerId);
+    if (!layer) {
+      layer = new Map<string, string>();
+      entry.messageLayers.set(ownerId, layer);
     }
     for (const [key, val] of Object.entries(messages)) {
-      bucket.set(key, val);
+      layer.set(key, val);
     }
+    rebuildMergedCatalog(entry);
   }
 }
 
 /**
- * Unregisters a previously registered locale (cannot remove `DEFAULT_LOCALE`).
+ * Unregisters a previously registered locale completely (cannot remove `DEFAULT_LOCALE`).
  */
 export function unregisterLocale(code: string): boolean {
   const parsed = parseBcp47(code);
@@ -104,11 +143,57 @@ export function unregisterLocale(code: string): boolean {
   return true;
 }
 
+/**
+ * Removes all locale descriptors and message layers contributed by `ownerId` (e.g. when a
+ * Ring-2 plugin is disabled). Locales still owned by another plugin or built-in stay active
+ * with their remaining layers restored; locales with no remaining owners are removed.
+ */
+export function unregisterLocaleOwner(ownerId: string): void {
+  if (ownerId === BUILTIN_OWNER) return;
+  let listChanged = false;
+  const defaultNormalized = DEFAULT_LOCALE.toLowerCase();
+
+  for (const [normalized, entry] of [...localeRegistry.entries()]) {
+    const hadOwner = entry.owners.delete(ownerId);
+    const hadMessages = entry.messageLayers.delete(ownerId);
+    if (!hadOwner && !hadMessages) continue;
+
+    if (entry.owners.size === 0 && normalized !== defaultNormalized) {
+      localeRegistry.delete(normalized);
+      catalogs.delete(entry.descriptor.code);
+      listChanged = true;
+      continue;
+    }
+
+    if (hadOwner) {
+      const nextDescriptor = entry.owners.get(BUILTIN_OWNER) ?? entry.owners.values().next().value;
+      if (nextDescriptor && nextDescriptor !== entry.descriptor) {
+        const oldCode = entry.descriptor.code;
+        entry.descriptor = nextDescriptor;
+        if (oldCode !== nextDescriptor.code) {
+          catalogs.delete(oldCode);
+        }
+        listChanged = true;
+      }
+    }
+    rebuildMergedCatalog(entry);
+  }
+
+  if (listChanged) {
+    syncSupportedLocales();
+  }
+}
+
 // Seed built-in locales
-registerLocale({ code: 'en-US', label: 'English', nativeLabel: 'English (en-US)' }, EN_US_MESSAGES);
+registerLocale(
+  { code: 'en-US', label: 'English', nativeLabel: 'English (en-US)' },
+  EN_US_MESSAGES,
+  BUILTIN_OWNER,
+);
 registerLocale(
   { code: 'zh-CN', label: 'Simplified Chinese', nativeLabel: '简体中文 (zh-CN)' },
   ZH_CN_MESSAGES,
+  BUILTIN_OWNER,
 );
 
 /**
@@ -117,16 +202,22 @@ registerLocale(
 export function registerLocaleMessages(
   locale: string,
   entries: Readonly<Record<string, string>>,
+  ownerId: string = GLOBAL_OWNER,
 ): void {
   const resolved = resolveLocale(locale);
-  let bucket = catalogs.get(resolved);
-  if (!bucket) {
-    bucket = new Map<string, string>();
-    catalogs.set(resolved, bucket);
+  const parsed = parseBcp47(resolved);
+  const entry = parsed ? localeRegistry.get(parsed.normalized) : undefined;
+  if (!entry) return;
+
+  let layer = entry.messageLayers.get(ownerId);
+  if (!layer) {
+    layer = new Map<string, string>();
+    entry.messageLayers.set(ownerId, layer);
   }
   for (const [key, val] of Object.entries(entries)) {
-    bucket.set(key, val);
+    layer.set(key, val);
   }
+  rebuildMergedCatalog(entry);
 }
 
 /**

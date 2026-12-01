@@ -12,9 +12,13 @@ import {
   type PluginLifecycleState,
   type ResolvedSlotItem,
   type SlotViewerContext,
+  createTranslator,
+  registerLocale,
+  registerLocaleMessages,
   renderSlotNodeToSafeHtml,
   sanitizeSlotHtml,
   sanitizeSlotNode,
+  unregisterLocaleOwner,
 } from '@moiradi/shared';
 
 interface RegisteredPluginRecord {
@@ -248,11 +252,159 @@ export class MoiradiKernel {
     return this.plugins.get(pluginId)?.state;
   }
 
+  public isPluginActive(pluginId: string): boolean {
+    return this.plugins.get(pluginId)?.state === 'active';
+  }
+
+  public getPluginSettings(pluginId: string): Record<string, unknown> {
+    const record = this.getPluginRecordOrThrow(pluginId);
+    return structuredClone(record.settings);
+  }
+
   public updatePluginSettings(pluginId: string, nextSettings: Record<string, unknown>): void {
     const record = this.getPluginRecordOrThrow(pluginId);
     record.settings = record.definition.settingsSchema
       ? (record.definition.settingsSchema.parse(nextSettings) as Record<string, unknown>)
       : { ...nextSettings };
+  }
+
+  /**
+   * Disables a Ring-2 plugin at runtime, invoking `shutdown()`, stripping all
+   * hooks/events/slots/services owned by it, and emitting `plugin.disabled`.
+   * Ring-1 core plugins and plugins required by other active plugins are protected.
+   */
+  public async disablePlugin(pluginId: string): Promise<void> {
+    const record = this.getPluginRecordOrThrow(pluginId);
+    const ring = record.definition.manifest.ring ?? 2;
+    if (ring === 1) {
+      throw new MoiradiError(
+        'CORE_PLUGIN_PROTECTED',
+        `Core plugin "${pluginId}" (Ring 1) cannot be disabled at runtime.`,
+        400,
+      );
+    }
+
+    if (record.state === 'disabled') {
+      return;
+    }
+
+    // Prevent disabling if another active plugin depends on this plugin
+    for (const [otherId, other] of this.plugins.entries()) {
+      if (otherId === pluginId || other.state !== 'active') continue;
+      const deps = other.definition.manifest.requires ?? {};
+      if (pluginId in deps) {
+        throw new MoiradiError(
+          'PLUGIN_HAS_ACTIVE_DEPENDENTS',
+          `Cannot disable "${pluginId}" while active plugin "${otherId}" depends on it.`,
+          409,
+        );
+      }
+    }
+
+    const ctx = this.createPluginContext(record);
+    if (record.definition.shutdown) {
+      try {
+        await record.definition.shutdown(ctx);
+      } catch (err) {
+        this.logger.error(`Plugin "${pluginId}" threw during shutdown`, {
+          pluginId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    this.teardownPluginRegistrations(pluginId, record);
+    record.state = 'disabled';
+    await this.emitEvent('plugin.disabled', { pluginId });
+  }
+
+  /**
+   * Enables a previously disabled or newly registered Ring-2 plugin at runtime,
+   * verifying active dependencies, running `register -> boot -> ready`, and
+   * emitting `plugin.enabled`. Cleans up partial registrations on failure.
+   */
+  public async enablePlugin(pluginId: string): Promise<void> {
+    const record = this.getPluginRecordOrThrow(pluginId);
+    if (record.state === 'active') {
+      return;
+    }
+
+    const deps = record.definition.manifest.requires ?? {};
+    for (const depId of Object.keys(deps)) {
+      const dep = this.plugins.get(depId);
+      if (!dep || dep.state !== 'active') {
+        throw new MoiradiError(
+          'PLUGIN_DEPENDENCY_INACTIVE',
+          `Cannot enable "${pluginId}": required plugin "${depId}" is not active.`,
+          409,
+        );
+      }
+    }
+
+    // Ensure clean slate before re-registering hooks/slots/events/services
+    this.teardownPluginRegistrations(pluginId, record);
+    record.errors.length = 0;
+
+    const ctx = this.createPluginContext(record);
+    const t0 = performance.now();
+    try {
+      record.state = 'staged';
+      if (record.definition.register) {
+        await record.definition.register(ctx);
+      }
+      if (record.definition.boot) {
+        await record.definition.boot(ctx);
+      }
+      record.state = 'active';
+      if (record.definition.ready) {
+        await record.definition.ready(ctx);
+      }
+      record.bootDurationMs = Math.round((performance.now() - t0) * 100) / 100;
+      if (!this.bootOrder.includes(pluginId)) {
+        this.bootOrder.push(pluginId);
+      }
+      await this.emitEvent('plugin.enabled', { pluginId });
+    } catch (err) {
+      this.teardownPluginRegistrations(pluginId, record);
+      record.state = 'failed';
+      const msg = err instanceof Error ? err.message : String(err);
+      record.errors.push(msg);
+      throw new MoiradiError(
+        'PLUGIN_ENABLE_FAILED',
+        `Failed to enable plugin "${pluginId}": ${msg}`,
+        500,
+      );
+    }
+  }
+
+  private teardownPluginRegistrations(pluginId: string, record: RegisteredPluginRecord): void {
+    for (const [token, owner] of this.serviceOwners.entries()) {
+      if (owner === pluginId) {
+        this.serviceOwners.delete(token);
+        this.services.delete(token);
+      }
+    }
+    record.providedServices.length = 0;
+
+    for (const [hookName, list] of this.hooks.entries()) {
+      const kept = list.filter((entry) => entry.pluginId !== pluginId);
+      if (kept.length === 0) this.hooks.delete(hookName);
+      else this.hooks.set(hookName, kept);
+    }
+
+    for (const [eventName, list] of this.events.entries()) {
+      const kept = list.filter((entry) => entry.pluginId !== pluginId);
+      if (kept.length === 0) this.events.delete(eventName);
+      else this.events.set(eventName, kept);
+    }
+
+    for (const [slotName, list] of this.slots.entries()) {
+      const kept = list.filter((entry) => entry.pluginId !== pluginId);
+      if (kept.length === 0) this.slots.delete(slotName);
+      else this.slots.set(slotName, kept);
+    }
+
+    unregisterLocaleOwner(pluginId);
   }
 
   public getService<TService>(token: string): TService {
@@ -418,16 +570,27 @@ export class MoiradiKernel {
   public getStatus(): {
     readonly plugins: ReadonlyArray<{
       readonly id: string;
+      readonly name: string;
       readonly version: string;
+      readonly ring: number;
       readonly state: PluginLifecycleState;
+      readonly canToggle: boolean;
+      readonly settings: Record<string, unknown>;
     }>;
     readonly checkpoints: number;
   } {
-    const plugins = [...this.plugins.values()].map((record) => ({
-      id: record.definition.manifest.id,
-      version: record.definition.manifest.version,
-      state: record.state,
-    }));
+    const plugins = [...this.plugins.values()].map((record) => {
+      const ring = record.definition.manifest.ring ?? 2;
+      return {
+        id: record.definition.manifest.id,
+        name: record.definition.manifest.name,
+        version: record.definition.manifest.version,
+        ring,
+        state: record.state,
+        canToggle: ring > 1,
+        settings: structuredClone(record.settings),
+      };
+    });
     return {
       plugins,
       checkpoints: this.checkpoints.size,
@@ -584,6 +747,12 @@ export class MoiradiKernel {
           list.push({ pluginId, registration });
           this.slots.set(slotName, list);
         },
+      },
+      i18n: {
+        createTranslator: (locale, customCatalogs) => createTranslator(locale, customCatalogs),
+        registerLocale: (descriptor, messages) => registerLocale(descriptor, messages, pluginId),
+        registerLocaleMessages: (locale, entries) =>
+          registerLocaleMessages(locale, entries, pluginId),
       },
       getSettings: async () => structuredClone(record.settings),
     };
