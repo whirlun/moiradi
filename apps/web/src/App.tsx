@@ -1,4 +1,4 @@
-import type { ContentFormat } from '@moiradi/shared';
+import type { ContentFormat, ResolvedSlotItem, SlotActionNode } from '@moiradi/shared';
 import { defaultNativeTheme } from '@moiradi/theme-default-native';
 import type {
   AdminPageProps,
@@ -897,10 +897,76 @@ function AppShell({
     [store],
   );
 
+  const [dynamicSlots, setDynamicSlots] = useState<
+    Readonly<Record<string, readonly ResolvedSlotItem[]>>
+  >({});
+
+  const viewerUserId = auth?.userId ?? null;
+  const refreshDynamicSlots = useCallback(async () => {
+    const names: string[] = ['header.actions', 'footer'];
+    let forumId: number | undefined;
+    let threadId: number | undefined;
+    if (route.name === 'home') {
+      names.push('forum.top');
+    } else if (route.name === 'forum') {
+      names.push('forum.top');
+      forumId = route.forumId;
+    } else if (route.name === 'thread') {
+      names.push('thread.above_posts', 'thread.below_post', 'composer.toolbar');
+      threadId = route.threadId;
+    } else if (route.name === 'composer') {
+      names.push('composer.toolbar');
+      forumId = route.forumId;
+    }
+    try {
+      const currentPath = typeof window !== 'undefined' ? window.location.pathname : '/';
+      const res = await store.api.getSlots(names, {
+        path: currentPath,
+        ...(forumId !== undefined ? { forumId } : {}),
+        ...(threadId !== undefined ? { threadId } : {}),
+      });
+      setDynamicSlots(res.slots);
+    } catch {
+      // Slot loading is non-critical; never block page rendering
+    }
+  }, [store, route]);
+
+  useEffect(() => {
+    void viewerUserId;
+    void locale;
+    void refreshDynamicSlots();
+  }, [refreshDynamicSlots, viewerUserId, locale]);
+
+  const handleSlotAction = useCallback(
+    async (item: SlotActionNode) => {
+      try {
+        const res = await store.api.invokeSlotAction(item.actionEndpoint, item.payload);
+        if (typeof res.message === 'string' && res.message.trim()) {
+          store.pushToast('success', res.message);
+        }
+        await refreshDynamicSlots();
+      } catch (err) {
+        store.pushToast(
+          'error',
+          err instanceof Error ? err.message : store.t('toast.actionFailed'),
+        );
+      }
+    },
+    [store, refreshDynamicSlots],
+  );
+
   const slots = bootstrap.slots ?? [];
   const renderSlot = useCallback(
-    (name: ThemeSlotName): ReactNode => <SlotOutlet name={name} slots={slots} />,
-    [slots],
+    (name: ThemeSlotName): ReactNode => (
+      <SlotOutlet
+        name={name}
+        slots={slots}
+        resolvedItems={dynamicSlots[name] ?? []}
+        onNavigate={handleNavigate}
+        onAction={handleSlotAction}
+      />
+    ),
+    [slots, dynamicSlots, handleNavigate, handleSlotAction],
   );
 
   const handleToggleBookmark = useCallback(

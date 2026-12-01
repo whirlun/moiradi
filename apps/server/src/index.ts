@@ -56,7 +56,7 @@ import {
   coreNotificationsPlugin,
 } from '@moiradi/plugin-notifications';
 import { type PhpHostClient, phpCompatPlugin } from '@moiradi/plugin-php-compat';
-import { definePlugin } from '@moiradi/plugin-sdk';
+import { type PluginDefinition, definePlugin } from '@moiradi/plugin-sdk';
 import { SEARCH_STORE_TOKEN, coreSearchPlugin } from '@moiradi/plugin-search';
 import { EnvConfigSchema, type RenderMode } from '@moiradi/shared';
 import Fastify from 'fastify';
@@ -65,6 +65,7 @@ import { registerCoreApiRoutes } from './api-routes.js';
 import { registerAuthMiddlewareAndRoutes } from './auth-routes.js';
 import { registerCsrfGuard } from './csrf-guard.js';
 import { registerStranglerGateway } from './gateway-routes.js';
+import { registerSlotRoutes } from './slot-routes.js';
 import { type StaticAssetsOptions, registerStaticAssetRoutes } from './static-assets.js';
 
 export interface CreateServerOptions {
@@ -92,6 +93,7 @@ export interface CreateServerOptions {
   readonly phpHostClient?: PhpHostClient;
   readonly staticAssets?: StaticAssetsOptions;
   readonly vendorImportMap?: Readonly<Record<string, string>>;
+  readonly extraPlugins?: readonly PluginDefinition[];
   readonly onInvalidateCache?: (cacheKey: string) => void | Promise<void>;
 }
 
@@ -237,6 +239,11 @@ export async function createServer(options: CreateServerOptions = {}) {
       legacyTablePrefix: env.LEGACY_TABLE_PREFIX,
     });
   }
+  if (options.extraPlugins) {
+    for (const plugin of options.extraPlugins) {
+      kernel.registerPlugin(plugin);
+    }
+  }
   await kernel.start();
 
   const app = Fastify({
@@ -264,6 +271,10 @@ export async function createServer(options: CreateServerOptions = {}) {
     ...(userProfileStore !== undefined ? { userProfileStore } : {}),
     ...(moderationStore !== undefined ? { moderationStore } : {}),
     ...(analyticsStore !== undefined ? { analyticsStore } : {}),
+  });
+  registerSlotRoutes(app, kernel, {
+    ...(forumStore !== undefined ? { forumStore } : {}),
+    ...(adminStore !== undefined ? { adminStore } : {}),
   });
   if (options.staticAssets) {
     registerStaticAssetRoutes(app, options.staticAssets);

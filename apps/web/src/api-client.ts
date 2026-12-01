@@ -1,4 +1,4 @@
-import type { ContentFormat, RenderMode } from '@moiradi/shared';
+import type { ContentFormat, RenderMode, SlotsApiResponse } from '@moiradi/shared';
 import type {
   ThemeAdminAuditItem,
   ThemeAdminCheckpoint,
@@ -795,5 +795,36 @@ export class MoiradiApiClient {
     if (params.page) qs.set('page', String(params.page));
     const qstr = qs.toString();
     return this.request('GET', `/admin/audit-logs${qstr ? `?${qstr}` : ''}`);
+  }
+
+  async getSlots(
+    names: readonly string[],
+    context: {
+      readonly path?: string;
+      readonly forumId?: number;
+      readonly threadId?: number;
+      readonly postId?: number;
+    } = {},
+  ): Promise<SlotsApiResponse> {
+    if (names.length === 0) {
+      return { slots: {} };
+    }
+    const qs = new URLSearchParams();
+    qs.set('names', names.join(','));
+    if (context.path) qs.set('path', context.path);
+    if (context.forumId !== undefined) qs.set('forumId', String(context.forumId));
+    if (context.threadId !== undefined) qs.set('threadId', String(context.threadId));
+    if (context.postId !== undefined) qs.set('postId', String(context.postId));
+    return this.request('GET', `/slots?${qs.toString()}`);
+  }
+
+  async invokeSlotAction(
+    actionEndpoint: string,
+    payload?: Readonly<Record<string, unknown>>,
+  ): Promise<{ readonly message?: string; readonly [key: string]: unknown }> {
+    const normalized = actionEndpoint.startsWith('/api/v1')
+      ? actionEndpoint.slice('/api/v1'.length)
+      : actionEndpoint;
+    return this.request('POST', normalized, payload ?? {});
   }
 }
