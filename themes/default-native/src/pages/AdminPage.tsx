@@ -104,15 +104,15 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-const AUDIT_ACTION_LABELS: Record<string, string> = {
-  'setting.update': 'Updated setting',
-  'board.create': 'Created board',
-  'board.update': 'Updated board',
-  'user.role_change': 'Changed member role',
-  'user.status_change': 'Updated member status',
-  'theme.activate': 'Activated theme',
-  'theme.checkpoint': 'Saved snapshot',
-  'theme.rollback': 'Restored snapshot',
+const AUDIT_ACTION_LABEL_KEYS: Record<string, MessageKey> = {
+  'setting.update': 'admin.audit.act.settingUpdate',
+  'board.create': 'admin.audit.act.boardCreate',
+  'board.update': 'admin.audit.act.boardUpdate',
+  'user.role_change': 'admin.audit.act.roleChange',
+  'user.status_change': 'admin.audit.act.statusChange',
+  'theme.activate': 'admin.audit.act.themeActivate',
+  'theme.checkpoint': 'admin.audit.act.themeCheckpoint',
+  'theme.rollback': 'admin.audit.act.themeRollback',
 };
 
 function formatSettingValue(key: string, val: unknown): string {
@@ -127,12 +127,13 @@ function formatSettingValue(key: string, val: unknown): string {
   return JSON.stringify(val);
 }
 
-function formatAuditAction(log: ThemeAdminAuditItem): string {
+function formatAuditAction(log: ThemeAdminAuditItem, t: (key: MessageKey) => string): string {
   const { isCategory } = log.metadataJson ?? {};
   if (log.action === 'board.create' && isCategory === true) {
-    return 'Created category';
+    return t('admin.audit.act.categoryCreate');
   }
-  return AUDIT_ACTION_LABELS[log.action] ?? log.action;
+  const key = AUDIT_ACTION_LABEL_KEYS[log.action];
+  return key ? t(key) : log.action;
 }
 
 function formatAuditDetails(log: ThemeAdminAuditItem): string {
@@ -2753,9 +2754,9 @@ export function AdminPage({
                     className="select select-bordered select-sm"
                   >
                     <option value="">{t('admin.audit.allActions')}</option>
-                    {Object.entries(AUDIT_ACTION_LABELS).map(([code, label]) => (
+                    {Object.entries(AUDIT_ACTION_LABEL_KEYS).map(([code, labelKey]) => (
                       <option key={code} value={code}>
-                        {label}
+                        {t(labelKey)}
                       </option>
                     ))}
                   </select>
@@ -2819,7 +2820,7 @@ export function AdminPage({
                           )}
                         </td>
                         <td className="text-xs font-medium whitespace-nowrap">
-                          {formatAuditAction(log)}
+                          {formatAuditAction(log, t)}
                         </td>
                         <td className="text-xs text-base-content/80">{formatAuditDetails(log)}</td>
                       </tr>

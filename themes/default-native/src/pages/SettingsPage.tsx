@@ -24,33 +24,33 @@ const SETTINGS_NAV: readonly SettingsNavItem[] = [
 
 const NOTIF_ITEMS: readonly {
   readonly key: keyof ThemeNotificationPrefs;
-  readonly label: string;
-  readonly description: string;
+  readonly labelKey: MessageKey;
+  readonly descKey: MessageKey;
 }[] = [
   {
     key: 'onReply',
-    label: 'Topic replies',
-    description: 'Notify me when someone replies to my topics or posts.',
+    labelKey: 'settings.notif.reply',
+    descKey: 'settings.notif.replyDesc',
   },
   {
     key: 'onMention',
-    label: 'Mentions',
-    description: 'Notify me when another member mentions my username.',
+    labelKey: 'settings.notif.mention',
+    descKey: 'settings.notif.mentionDesc',
   },
   {
     key: 'onDm',
-    label: 'Direct messages',
-    description: 'Notify me when I receive a new private message.',
+    labelKey: 'settings.notif.dm',
+    descKey: 'settings.notif.dmDesc',
   },
   {
     key: 'onFollow',
-    label: 'New followers',
-    description: 'Notify me when someone starts following my profile.',
+    labelKey: 'settings.notif.follow',
+    descKey: 'settings.notif.followDesc',
   },
   {
     key: 'onSystem',
-    label: 'System announcements',
-    description: 'Important moderation notices and account alerts.',
+    labelKey: 'settings.notif.system',
+    descKey: 'settings.notif.systemDesc',
   },
 ];
 
@@ -803,8 +803,8 @@ export function SettingsPage({
                         className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-4 cursor-pointer"
                       >
                         <div>
-                          <div className="text-sm font-medium">{item.label}</div>
-                          <div className="text-xs text-base-content/60">{item.description}</div>
+                          <div className="text-sm font-medium">{t(item.labelKey)}</div>
+                          <div className="text-xs text-base-content/60">{t(item.descKey)}</div>
                         </div>
                         <input
                           type="checkbox"

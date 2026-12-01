@@ -1021,8 +1021,8 @@ function AppShell({
         store.pushToast(
           res.thread.status === 'pending_review' ? 'info' : 'success',
           res.thread.status === 'pending_review'
-            ? 'Topic submitted and awaiting moderator review.'
-            : 'Topic published.',
+            ? store.t('toast.topicPending')
+            : store.t('toast.topicPublished'),
         );
         store.navigate(`/t/${res.thread.id}`);
       } catch (err) {
@@ -1046,7 +1046,7 @@ function AppShell({
         await store.api.createReply(threadId, input);
         store.queries.invalidatePrefix(`thread:${threadId}:`);
         await loadThreadDetail(threadId, page, true, undefined, false);
-        store.pushToast('success', 'Reply posted.');
+        store.pushToast('success', store.t('toast.replyPosted'));
       } catch (err) {
         setReplyError(err instanceof Error ? err.message : 'Unable to post reply.');
       } finally {
@@ -1107,7 +1107,7 @@ function AppShell({
         loadNotifications(notifUnreadOnly, notifPage),
         store.refreshUnreadCounts(),
       ]);
-      store.pushToast('success', 'All notifications marked read.');
+      store.pushToast('success', store.t('toast.allNotifsRead'));
     } catch (err) {
       store.pushToast('error', err instanceof Error ? err.message : 'Failed to mark all read.');
     }
@@ -1153,7 +1153,7 @@ function AppShell({
         }
         await store.api.updateAppearance(prefs);
         await store.loadAppearance();
-        store.pushToast('success', 'Appearance preferences saved.');
+        store.pushToast('success', store.t('toast.appearanceSaved'));
       } catch (err) {
         setSettingsError(err instanceof Error ? err.message : 'Unable to save preferences.');
       } finally {
@@ -1320,9 +1320,12 @@ function AppShell({
             await store.api.editPost(postId, { contentRaw });
             store.queries.invalidatePrefix(`thread:${route.threadId}:`);
             await loadThreadDetail(route.threadId, route.page, true, undefined, false);
-            store.pushToast('success', 'Post updated.');
+            store.pushToast('success', store.t('toast.postUpdated'));
           } catch (err) {
-            store.pushToast('error', err instanceof Error ? err.message : 'Unable to edit post.');
+            store.pushToast(
+              'error',
+              err instanceof Error ? err.message : store.t('toast.actionFailed'),
+            );
           }
         }}
         onDeletePost={async (postId) => {
@@ -1330,17 +1333,23 @@ function AppShell({
             await store.api.deletePost(postId);
             store.queries.invalidatePrefix(`thread:${route.threadId}:`);
             await loadThreadDetail(route.threadId, route.page, true, undefined, false);
-            store.pushToast('info', 'Post deleted.');
+            store.pushToast('info', store.t('toast.postDeleted'));
           } catch (err) {
-            store.pushToast('error', err instanceof Error ? err.message : 'Unable to delete post.');
+            store.pushToast(
+              'error',
+              err instanceof Error ? err.message : store.t('toast.actionFailed'),
+            );
           }
         }}
         onReportPost={async (postId, reason) => {
           try {
             await store.api.createReport({ targetType: 'post', targetId: postId, reason });
-            store.pushToast('success', 'Report submitted to moderators.');
+            store.pushToast('success', store.t('toast.reportSubmitted'));
           } catch (err) {
-            store.pushToast('error', err instanceof Error ? err.message : 'Unable to send report.');
+            store.pushToast(
+              'error',
+              err instanceof Error ? err.message : store.t('toast.actionFailed'),
+            );
           }
         }}
         onModerateThread={async (modInput) => {
@@ -1350,9 +1359,12 @@ function AppShell({
             store.queries.invalidatePrefix('forum:');
             store.queries.invalidatePrefix('guide:');
             await loadThreadDetail(route.threadId, route.page, true, undefined, false);
-            store.pushToast('success', 'Topic updated.');
+            store.pushToast('success', store.t('toast.topicUpdated'));
           } catch (err) {
-            store.pushToast('error', err instanceof Error ? err.message : 'Moderation failed.');
+            store.pushToast(
+              'error',
+              err instanceof Error ? err.message : store.t('toast.actionFailed'),
+            );
           }
         }}
         onApproveThread={async () => {
@@ -1363,11 +1375,11 @@ function AppShell({
             store.queries.invalidatePrefix('guide:');
             void loadForums(true);
             await loadThreadDetail(route.threadId, route.page, true, undefined, false);
-            store.pushToast('success', 'Topic approved and published.');
+            store.pushToast('success', store.t('toast.topicApproved'));
           } catch (err) {
             store.pushToast(
               'error',
-              err instanceof Error ? err.message : 'Unable to approve topic.',
+              err instanceof Error ? err.message : store.t('toast.actionFailed'),
             );
           }
         }}
@@ -1378,12 +1390,12 @@ function AppShell({
             store.queries.invalidatePrefix('forum:');
             store.queries.invalidatePrefix('guide:');
             void loadForums(true);
-            store.pushToast('info', 'Topic deleted.');
+            store.pushToast('info', store.t('toast.topicDeleted'));
             handleNavigate(res.forumId ? `/f/${res.forumId}` : '/');
           } catch (err) {
             store.pushToast(
               'error',
-              err instanceof Error ? err.message : 'Unable to delete topic.',
+              err instanceof Error ? err.message : store.t('toast.actionFailed'),
             );
           }
         }}
@@ -1449,7 +1461,7 @@ function AppShell({
               );
             } else {
               await store.hydrateSession();
-              store.pushToast('success', 'Welcome! Your account is ready.');
+              store.pushToast('success', store.t('toast.welcome'));
               handleNavigate('/');
             }
           } catch (err) {
@@ -1490,7 +1502,7 @@ function AppShell({
           try {
             await store.api.confirmPasswordReset(input);
             setResetCompleted(true);
-            store.pushToast('success', 'Password updated. Please sign in.');
+            store.pushToast('success', store.t('toast.passwordUpdatedSignIn'));
           } catch (err) {
             setResetError(err instanceof Error ? err.message : 'Unable to reset password.');
           } finally {
@@ -1514,7 +1526,7 @@ function AppShell({
           try {
             await store.api.verifyEmail(token);
             setVerifyCompleted(true);
-            store.pushToast('success', 'Email verified.');
+            store.pushToast('success', store.t('toast.emailVerified'));
           } catch (err) {
             setVerifyError(err instanceof Error ? err.message : 'Verification failed.');
           } finally {
@@ -1593,7 +1605,7 @@ function AppShell({
           try {
             const res = await store.api.updateMyProfileSettings(input);
             setSettingsProfile(res.profile);
-            store.pushToast('success', 'Profile updated.');
+            store.pushToast('success', store.t('toast.profileUpdated'));
           } catch (err) {
             setSettingsError(err instanceof Error ? err.message : 'Unable to save profile.');
           } finally {
@@ -1606,7 +1618,7 @@ function AppShell({
           try {
             const res = await store.api.uploadAvatar(file);
             setSettingsProfile(res.profile);
-            store.pushToast('success', 'Avatar updated.');
+            store.pushToast('success', store.t('toast.avatarUpdated'));
           } catch (err) {
             setSettingsError(err instanceof Error ? err.message : 'Unable to upload avatar.');
           } finally {
@@ -1619,7 +1631,7 @@ function AppShell({
           try {
             const res = await store.api.updateMyProfileSettings({ avatarUrl: null });
             setSettingsProfile(res.profile);
-            store.pushToast('info', 'Avatar removed.');
+            store.pushToast('info', store.t('toast.avatarRemoved'));
           } catch (err) {
             setSettingsError(err instanceof Error ? err.message : 'Unable to remove avatar.');
           } finally {
@@ -1631,7 +1643,7 @@ function AppShell({
           setSettingsError(null);
           try {
             await store.api.changePassword(input);
-            store.pushToast('success', 'Password updated.');
+            store.pushToast('success', store.t('toast.passwordUpdated'));
             return true;
           } catch (err) {
             setSettingsError(err instanceof Error ? err.message : 'Unable to change password.');
@@ -1645,7 +1657,7 @@ function AppShell({
           try {
             await store.api.revokeSession(sessionId);
             setSettingsSessions((prev) => prev.filter((s) => s.id !== sessionId));
-            store.pushToast('info', 'Session revoked.');
+            store.pushToast('info', store.t('toast.sessionRevoked'));
           } catch (err) {
             setSettingsError(err instanceof Error ? err.message : 'Unable to revoke session.');
           }
@@ -1656,7 +1668,7 @@ function AppShell({
           try {
             const res = await store.api.updateNotificationPrefs(prefs);
             setSettingsNotifPrefs(res.prefs);
-            store.pushToast('success', 'Notification preferences saved.');
+            store.pushToast('success', store.t('toast.notifPrefsSaved'));
           } catch (err) {
             setSettingsError(
               err instanceof Error ? err.message : 'Unable to save notification preferences.',
@@ -1723,7 +1735,7 @@ function AppShell({
           try {
             const diagRes = await store.api.adminGetDiagnostics();
             setAdminDiagnostics(diagRes);
-            store.pushToast('success', 'System health refreshed.');
+            store.pushToast('success', store.t('toast.healthRefreshed'));
           } catch (err) {
             setAdminError(err instanceof Error ? err.message : 'Unable to refresh system health.');
           }
@@ -1732,7 +1744,7 @@ function AppShell({
           try {
             await store.api.adminActivateTheme(themeId);
             await loadAdminData();
-            store.pushToast('success', `Activated theme "${themeId}".`);
+            store.pushToast('success', store.t('toast.themeActivated', { name: themeId }));
           } catch (err) {
             setAdminError(err instanceof Error ? err.message : 'Unable to activate theme.');
           }
@@ -1741,7 +1753,7 @@ function AppShell({
           try {
             const res = await store.api.adminCreateThemeCheckpoint();
             await loadAdminData();
-            store.pushToast('success', `Snapshot ${res.checkpoint.id} saved.`);
+            store.pushToast('success', store.t('toast.snapshotSaved', { id: res.checkpoint.id }));
           } catch (err) {
             setAdminError(err instanceof Error ? err.message : 'Unable to save snapshot.');
           }
@@ -1750,7 +1762,7 @@ function AppShell({
           try {
             await store.api.adminRollbackThemeCheckpoint(checkpointId);
             await loadAdminData();
-            store.pushToast('info', `Restored snapshot ${checkpointId}.`);
+            store.pushToast('info', store.t('toast.snapshotRestored', { id: checkpointId }));
           } catch (err) {
             setAdminError(err instanceof Error ? err.message : 'Rollback failed.');
           }
@@ -1765,7 +1777,7 @@ function AppShell({
               store.setSiteName(value);
             }
             await loadAdminData();
-            store.pushToast('success', 'Setting saved.');
+            store.pushToast('success', store.t('toast.settingSaved'));
           } catch (err) {
             setAdminError(err instanceof Error ? err.message : 'Unable to save setting.');
           }
@@ -1783,7 +1795,7 @@ function AppShell({
               }
             }
             await loadAdminData();
-            store.pushToast('success', 'Settings saved.');
+            store.pushToast('success', store.t('toast.settingsSaved'));
           } catch (err) {
             setAdminError(err instanceof Error ? err.message : 'Unable to save settings.');
           }
@@ -1793,7 +1805,10 @@ function AppShell({
             await store.api.adminCreateForum(input);
             await loadForums(true);
             await loadAdminData();
-            store.pushToast('success', `${input.isCategory ? 'Category' : 'Board'} created.`);
+            store.pushToast(
+              'success',
+              input.isCategory ? store.t('toast.categoryCreated') : store.t('toast.boardCreated'),
+            );
           } catch (err) {
             setAdminError(err instanceof Error ? err.message : 'Unable to create board.');
           }
@@ -1803,7 +1818,7 @@ function AppShell({
             await store.api.adminUpdateForum(forumId, patch);
             await loadForums(true);
             await loadAdminData();
-            store.pushToast('success', 'Board updated.');
+            store.pushToast('success', store.t('toast.boardUpdated'));
           } catch (err) {
             setAdminError(err instanceof Error ? err.message : 'Unable to update board.');
           }
@@ -1812,7 +1827,7 @@ function AppShell({
           try {
             const res = await store.api.modCreateTag(input);
             setComposerTags((prev) => [...prev, res.tag]);
-            store.pushToast('success', `Tag #${res.tag.name} created.`);
+            store.pushToast('success', store.t('toast.tagCreated', { name: res.tag.name }));
           } catch (err) {
             setAdminError(err instanceof Error ? err.message : 'Unable to create tag.');
           }
@@ -1821,7 +1836,7 @@ function AppShell({
           try {
             const res = await store.api.modUpdateTag(id, patch);
             setComposerTags((prev) => prev.map((t) => (t.id === id ? res.tag : t)));
-            store.pushToast('success', `Tag #${res.tag.name} updated.`);
+            store.pushToast('success', store.t('toast.tagUpdated', { name: res.tag.name }));
           } catch (err) {
             setAdminError(err instanceof Error ? err.message : 'Unable to update tag.');
           }
@@ -1830,7 +1845,7 @@ function AppShell({
           try {
             await store.api.modDeleteTag(id);
             setComposerTags((prev) => prev.filter((t) => t.id !== id));
-            store.pushToast('info', 'Tag deleted.');
+            store.pushToast('info', store.t('toast.tagDeleted'));
           } catch (err) {
             setAdminError(err instanceof Error ? err.message : 'Unable to delete tag.');
           }
@@ -1840,7 +1855,7 @@ function AppShell({
             const res = await store.api.modCreateAnnouncement(input);
             setModAnnouncements((prev) => [res.announcement, ...prev]);
             setAnnouncements((prev) => [res.announcement, ...prev]);
-            store.pushToast('success', 'Announcement published.');
+            store.pushToast('success', store.t('toast.announcementPublished'));
           } catch (err) {
             setAdminError(err instanceof Error ? err.message : 'Unable to publish announcement.');
           }
@@ -1850,7 +1865,7 @@ function AppShell({
             const res = await store.api.modUpdateAnnouncement(id, patch);
             setModAnnouncements((prev) => prev.map((a) => (a.id === id ? res.announcement : a)));
             setAnnouncements((prev) => prev.map((a) => (a.id === id ? res.announcement : a)));
-            store.pushToast('success', 'Announcement updated.');
+            store.pushToast('success', store.t('toast.announcementUpdated'));
           } catch (err) {
             setAdminError(err instanceof Error ? err.message : 'Unable to update announcement.');
           }
@@ -1860,7 +1875,7 @@ function AppShell({
             await store.api.modDeleteAnnouncement(id);
             setModAnnouncements((prev) => prev.filter((a) => a.id !== id));
             setAnnouncements((prev) => prev.filter((a) => a.id !== id));
-            store.pushToast('info', 'Announcement deleted.');
+            store.pushToast('info', store.t('toast.announcementDeleted'));
           } catch (err) {
             setAdminError(err instanceof Error ? err.message : 'Unable to delete announcement.');
           }
@@ -1869,7 +1884,7 @@ function AppShell({
           try {
             await store.api.modResolveReport(reportId, { status, resolutionNote });
             setModReports((prev) => prev.filter((r) => r.id !== reportId));
-            store.pushToast('success', `Report ${status}.`);
+            store.pushToast('success', store.t('toast.reportUpdated', { status }));
           } catch (err) {
             setAdminError(err instanceof Error ? err.message : 'Unable to update report.');
           }
@@ -1882,7 +1897,7 @@ function AppShell({
             store.queries.invalidatePrefix('forum:');
             store.queries.invalidatePrefix('guide:');
             void loadForums(true);
-            store.pushToast('success', 'Topic approved.');
+            store.pushToast('success', store.t('toast.topicApproved'));
           } catch (err) {
             setAdminError(err instanceof Error ? err.message : 'Unable to approve topic.');
           }
@@ -1892,7 +1907,7 @@ function AppShell({
             await store.api.deleteThread(threadId);
             setModPendingThreads((prev) => prev.filter((t) => t.id !== threadId));
             store.queries.invalidatePrefix(`thread:${threadId}:`);
-            store.pushToast('info', 'Topic moved to recycle bin.');
+            store.pushToast('info', store.t('toast.topicMovedRecycle'));
           } catch (err) {
             setAdminError(err instanceof Error ? err.message : 'Unable to reject topic.');
           }
@@ -1904,7 +1919,7 @@ function AppShell({
             store.queries.invalidatePrefix('forum:');
             store.queries.invalidatePrefix('guide:');
             void loadForums(true);
-            store.pushToast('success', 'Topic restored.');
+            store.pushToast('success', store.t('toast.topicRestored'));
           } catch (err) {
             setAdminError(err instanceof Error ? err.message : 'Unable to restore topic.');
           }
@@ -1913,7 +1928,7 @@ function AppShell({
           try {
             const res = await store.api.modCreateFilter(input);
             setModFilters((prev) => [res.filter, ...prev]);
-            store.pushToast('success', 'Filter rule added.');
+            store.pushToast('success', store.t('toast.filterAdded'));
           } catch (err) {
             setAdminError(err instanceof Error ? err.message : 'Unable to add filter.');
           }
@@ -1922,7 +1937,7 @@ function AppShell({
           try {
             const res = await store.api.modUpdateFilter(id, patch);
             setModFilters((prev) => prev.map((f) => (f.id === id ? res.filter : f)));
-            store.pushToast('success', 'Filter rule updated.');
+            store.pushToast('success', store.t('toast.filterUpdated'));
           } catch (err) {
             setAdminError(err instanceof Error ? err.message : 'Unable to update filter.');
           }
@@ -1939,7 +1954,7 @@ function AppShell({
           try {
             await store.api.modDeleteFilter(id);
             setModFilters((prev) => prev.filter((f) => f.id !== id));
-            store.pushToast('info', 'Filter deleted.');
+            store.pushToast('info', store.t('toast.filterDeleted'));
           } catch (err) {
             setAdminError(err instanceof Error ? err.message : 'Unable to delete filter.');
           }
@@ -1960,7 +1975,7 @@ function AppShell({
           try {
             await store.api.adminUpdateUserStatus(userId, status);
             setAdminUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, status } : u)));
-            store.pushToast('success', `Member status set to ${status}.`);
+            store.pushToast('success', store.t('toast.memberStatusSet', { status }));
           } catch (err) {
             setAdminError(err instanceof Error ? err.message : 'Unable to update member status.');
           }
@@ -1970,7 +1985,7 @@ function AppShell({
             await store.api.adminSetUserRole(userId, roleSlug);
             const roleSlugs = roleSlug === 'member' ? ['member'] : [roleSlug, 'member'];
             setAdminUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, roleSlugs } : u)));
-            store.pushToast('success', `Member role set to ${roleSlug}.`);
+            store.pushToast('success', store.t('toast.memberRoleSet', { role: roleSlug }));
           } catch (err) {
             setAdminError(err instanceof Error ? err.message : 'Unable to update member role.');
           }
@@ -2104,7 +2119,7 @@ function AppShell({
           try {
             await store.api.modResolveReport(reportId, { status, resolutionNote });
             setModReports((prev) => prev.filter((r) => r.id !== reportId));
-            store.pushToast('success', `Report ${status}.`);
+            store.pushToast('success', store.t('toast.reportUpdated', { status }));
           } catch (err) {
             setModError(err instanceof Error ? err.message : 'Unable to update report.');
           }
@@ -2117,7 +2132,7 @@ function AppShell({
             store.queries.invalidatePrefix('forum:');
             store.queries.invalidatePrefix('guide:');
             void loadForums(true);
-            store.pushToast('success', 'Topic approved and published.');
+            store.pushToast('success', store.t('toast.topicApproved'));
           } catch (err) {
             setModError(err instanceof Error ? err.message : 'Unable to approve topic.');
           }
@@ -2127,7 +2142,7 @@ function AppShell({
             await store.api.deleteThread(threadId);
             setModPendingThreads((prev) => prev.filter((t) => t.id !== threadId));
             store.queries.invalidatePrefix(`thread:${threadId}:`);
-            store.pushToast('info', 'Topic rejected and moved to recycle bin.');
+            store.pushToast('info', store.t('toast.topicMovedRecycle'));
           } catch (err) {
             setModError(err instanceof Error ? err.message : 'Unable to reject topic.');
           }
@@ -2139,7 +2154,7 @@ function AppShell({
             store.queries.invalidatePrefix('forum:');
             store.queries.invalidatePrefix('guide:');
             void loadForums(true);
-            store.pushToast('success', 'Topic restored.');
+            store.pushToast('success', store.t('toast.topicRestored'));
           } catch (err) {
             setModError(err instanceof Error ? err.message : 'Unable to restore topic.');
           }
@@ -2149,7 +2164,7 @@ function AppShell({
             const res = await store.api.modCreateAnnouncement(input);
             setModAnnouncements((prev) => [res.announcement, ...prev]);
             setAnnouncements((prev) => [res.announcement, ...prev]);
-            store.pushToast('success', 'Announcement published.');
+            store.pushToast('success', store.t('toast.announcementPublished'));
           } catch (err) {
             setModError(err instanceof Error ? err.message : 'Unable to publish announcement.');
           }
@@ -2159,7 +2174,7 @@ function AppShell({
             await store.api.modDeleteAnnouncement(id);
             setModAnnouncements((prev) => prev.filter((a) => a.id !== id));
             setAnnouncements((prev) => prev.filter((a) => a.id !== id));
-            store.pushToast('info', 'Announcement deleted.');
+            store.pushToast('info', store.t('toast.announcementDeleted'));
           } catch (err) {
             setModError(err instanceof Error ? err.message : 'Unable to delete announcement.');
           }
@@ -2168,7 +2183,7 @@ function AppShell({
           try {
             const res = await store.api.modCreateFilter(input);
             setModFilters((prev) => [res.filter, ...prev]);
-            store.pushToast('success', 'Content filter added.');
+            store.pushToast('success', store.t('toast.filterAdded'));
           } catch (err) {
             setModError(err instanceof Error ? err.message : 'Unable to add content filter.');
           }
@@ -2185,7 +2200,7 @@ function AppShell({
           try {
             await store.api.modDeleteFilter(id);
             setModFilters((prev) => prev.filter((f) => f.id !== id));
-            store.pushToast('info', 'Content filter deleted.');
+            store.pushToast('info', store.t('toast.filterDeleted'));
           } catch (err) {
             setModError(err instanceof Error ? err.message : 'Unable to delete filter.');
           }

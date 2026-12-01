@@ -1,4 +1,10 @@
-import { type RenderMode, resolveLocale } from '@moiradi/shared';
+import {
+  type MessageKey,
+  type RenderMode,
+  type TranslationParams,
+  createTranslator,
+  resolveLocale,
+} from '@moiradi/shared';
 import type { ThemeAuthView, ThemeBootstrapData, ThemeForumNode } from '@moiradi/theme-sdk';
 import type { AppearanceSettings, MoiradiApiClient } from './api-client.js';
 import { QueryCache } from './query-cache.js';
@@ -155,6 +161,10 @@ export class MoiradiAppStore {
     }
   }
 
+  t(key: MessageKey, params?: TranslationParams): string {
+    return createTranslator(this.state.locale)(key, params);
+  }
+
   async login(input: {
     readonly identifier: string;
     readonly password: string;
@@ -162,7 +172,7 @@ export class MoiradiAppStore {
   }): Promise<void> {
     await this.api.login(input);
     await this.hydrateSession();
-    this.pushToast('success', 'Signed in successfully.');
+    this.pushToast('success', this.t('toast.signedIn'));
   }
 
   async logout(): Promise<void> {
@@ -181,7 +191,7 @@ export class MoiradiAppStore {
       unreadDms: 0,
       appearance: null,
     });
-    this.pushToast('info', 'Signed out.');
+    this.pushToast('info', this.t('toast.signedOut'));
   }
 
   async loadForums(force = false): Promise<readonly ThemeForumNode[]> {
