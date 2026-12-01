@@ -15,6 +15,7 @@
     "@moiradi/kernel": "workspace:*",
     "@moiradi/plugin-admin": "workspace:*",
     "@moiradi/plugin-attachments": "workspace:*",
+    "@moiradi/plugin-checkin": "workspace:*",
     "@moiradi/plugin-credits": "workspace:*",
     "@moiradi/plugin-dm": "workspace:*",
     "@moiradi/plugin-forum": "workspace:*",
