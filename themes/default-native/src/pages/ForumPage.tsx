@@ -92,7 +92,7 @@ export function ForumPage({
         <div role="alert" className="alert alert-error alert-soft">
           <span>{error}</span>
           <button type="button" className="btn btn-sm btn-ghost" onClick={onRetry}>
-            Retry
+            {t('common.retry')}
           </button>
         </div>
       )}
@@ -105,7 +105,7 @@ export function ForumPage({
         </div>
       ) : threads.length === 0 && !error ? (
         <div className="card bg-base-100 border border-base-300 p-10 text-center space-y-3">
-          <p className="text-base-content/65 text-sm">No topics in this board yet.</p>
+          <p className="text-base-content/65 text-sm">{t('forum.boardEmpty')}</p>
           {canCreateThread && (
             <div>
               <a
@@ -113,7 +113,7 @@ export function ForumPage({
                 onClick={handleLink(`/f/${forumId}/new`)}
                 className="btn btn-primary btn-sm"
               >
-                Start the first topic
+                {t('forum.startFirstTopic')}
               </a>
             </div>
           )}
@@ -141,7 +141,9 @@ export function ForumPage({
                       </span>
                     )}
                     {thread.isLocked && (
-                      <span className="badge badge-ghost badge-xs font-medium">Locked</span>
+                      <span className="badge badge-ghost badge-xs font-medium">
+                        {t('forum.locked')}
+                      </span>
                     )}
                     <span className="font-medium text-[0.95rem] text-base-content truncate">
                       {thread.subject}
@@ -151,10 +153,13 @@ export function ForumPage({
                     <span>
                       {thread.author?.displayName ??
                         thread.author?.username ??
-                        (thread.authorId !== null ? `Member #${thread.authorId}` : 'Guest')}
+                        (thread.authorId !== null
+                          ? `${t('common.member')} #${thread.authorId}`
+                          : t('common.guest'))}
                     </span>
                     <span className="sm:hidden">
-                      {thread.repliesCount} replies · {thread.viewsCount} views
+                      {thread.repliesCount} {t('common.replies')} · {thread.viewsCount}{' '}
+                      {t('common.views')}
                     </span>
                     <TimeLabel iso={thread.lastPostAt} className="sm:hidden" />
                   </div>
@@ -163,11 +168,11 @@ export function ForumPage({
                 <div className="hidden sm:flex items-center gap-6 shrink-0 text-right">
                   <div className="w-14">
                     <div className="text-sm font-medium tabular-nums">{thread.repliesCount}</div>
-                    <div className="text-xs text-base-content/55">Replies</div>
+                    <div className="text-xs text-base-content/55">{t('common.repliesLabel')}</div>
                   </div>
                   <div className="w-14">
                     <div className="text-sm font-medium tabular-nums">{thread.viewsCount}</div>
-                    <div className="text-xs text-base-content/55">Views</div>
+                    <div className="text-xs text-base-content/55">{t('common.viewsLabel')}</div>
                   </div>
                   <div className="w-20 text-xs text-base-content/60">
                     <TimeLabel iso={thread.lastPostAt} />

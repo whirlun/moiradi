@@ -48,7 +48,7 @@ export function BookmarksPage({
         </div>
       ) : threads.length === 0 ? (
         <div className="card bg-base-100 border border-base-300 p-10 text-center text-sm text-base-content/60">
-          No bookmarked topics yet.
+          {t('bookmarks.empty')}
         </div>
       ) : (
         <div className="card bg-base-100 border border-base-300 overflow-hidden">
@@ -71,7 +71,9 @@ export function BookmarksPage({
                     {thread.subject}
                   </div>
                   <div className="text-xs text-base-content/55 mt-0.5 flex items-center gap-2">
-                    <span>{thread.repliesCount} replies</span>
+                    <span>
+                      {thread.repliesCount} {t('common.replies')}
+                    </span>
                     <span>·</span>
                     <TimeLabel iso={thread.lastPostAt} />
                   </div>
@@ -81,7 +83,7 @@ export function BookmarksPage({
                   onClick={() => void onRemoveBookmark(thread.id)}
                   className="btn btn-ghost btn-xs shrink-0"
                 >
-                  Remove
+                  {t('common.remove')}
                 </button>
               </div>
             ))}

@@ -82,7 +82,7 @@ export function NotificationsPage({
         <div role="alert" className="alert alert-error alert-soft">
           <span>{error}</span>
           <button type="button" className="btn btn-sm btn-ghost" onClick={onRetry}>
-            Retry
+            {t('common.retry')}
           </button>
         </div>
       )}
@@ -95,7 +95,7 @@ export function NotificationsPage({
         </div>
       ) : items.length === 0 ? (
         <div className="card bg-base-100 border border-base-300 p-10 text-center text-sm text-base-content/60">
-          {unreadOnly ? 'No unread notifications.' : 'No notifications yet.'}
+          {t('notifications.empty')}
         </div>
       ) : (
         <div className="card bg-base-100 border border-base-300 overflow-hidden">
@@ -134,7 +134,7 @@ export function NotificationsPage({
                       onClick={() => onMarkRead(item.id)}
                       className="btn btn-ghost btn-xs shrink-0"
                     >
-                      Mark read
+                      {t('notifications.markRead')}
                     </button>
                   )}
                 </div>

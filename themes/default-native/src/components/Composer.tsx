@@ -4,6 +4,7 @@ import type {
   ThemeUploadedAttachment,
 } from '@moiradi/theme-sdk';
 import { type ReactNode, Suspense, lazy, useRef, useState } from 'react';
+import { useI18n } from '../i18n.js';
 import type { CodeMirrorEditorHandle } from './CodeMirrorEditor.js';
 
 const LazyCodeMirrorEditor = lazy(() => import('./CodeMirrorEditor.js'));
@@ -113,6 +114,7 @@ export function Composer({
   onCancel,
   renderSlot,
 }: ComposerWidgetProps<ReactNode>) {
+  const { t } = useI18n();
   const [subject, setSubject] = useState(initialSubject);
   const [content, setContent] = useState(initialContent);
   const [format, setFormat] = useState<ContentFormat>(
@@ -246,11 +248,11 @@ export function Composer({
     setLocalError(null);
 
     if (mode === 'thread' && !subject.trim()) {
-      setLocalError('Please enter a topic title.');
+      setLocalError(t('composer.enterTitle'));
       return;
     }
     if (!content.trim()) {
-      setLocalError('Please write a message before posting.');
+      setLocalError(t('composer.enterBody'));
       return;
     }
 
@@ -270,9 +272,7 @@ export function Composer({
 
   const displayError = error ?? localError;
   const placeholderText =
-    format === 'bbcode'
-      ? 'Write using BBCode ([b]bold[/b], [quote]...[/quote], [code]...[/code])'
-      : 'Write using Markdown (**bold**, `code`, > quote, tables, task lists)';
+    format === 'bbcode' ? t('composer.bbcodePlaceholder') : t('composer.mdPlaceholder');
 
   const canSubmit =
     !submitting &&
@@ -289,7 +289,7 @@ export function Composer({
         {mode === 'thread' && (
           <div>
             <label htmlFor="mr-composer-subject" className="sr-only">
-              Topic title
+              {t('composer.subjectPlaceholder')}
             </label>
             <input
               id="mr-composer-subject"
@@ -297,7 +297,7 @@ export function Composer({
               maxLength={255}
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
-              placeholder="Topic title"
+              placeholder={t('composer.subjectPlaceholder')}
               disabled={submitting}
               className="input input-bordered w-full text-base font-medium"
             />
@@ -305,7 +305,7 @@ export function Composer({
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-base-200">
-          <div className="join" role="tablist" aria-label="Editor view">
+          <div className="join" role="tablist" aria-label={t('composer.editorView')}>
             <button
               type="button"
               role="tab"
@@ -313,7 +313,7 @@ export function Composer({
               onClick={() => setTab('write')}
               className={`join-item btn btn-xs ${tab === 'write' ? 'btn-neutral' : 'btn-ghost'}`}
             >
-              Write
+              {t('composer.write')}
             </button>
             <button
               type="button"
@@ -322,7 +322,7 @@ export function Composer({
               onClick={() => void handleOpenPreview()}
               className={`join-item btn btn-xs ${tab === 'preview' ? 'btn-neutral' : 'btn-ghost'}`}
             >
-              Preview
+              {t('composer.preview')}
             </button>
           </div>
 
@@ -334,11 +334,11 @@ export function Composer({
                 onClick={() => void handleConvertToMarkdown()}
                 className="btn btn-ghost btn-xs text-primary"
               >
-                {converting ? 'Converting…' : 'Convert to Markdown'}
+                {converting ? t('composer.converting') : t('composer.convertToMd')}
               </button>
             )}
 
-            <div className="join" aria-label="Content format">
+            <div className="join" aria-label={t('composer.contentFormat')}>
               <button
                 type="button"
                 onClick={() => setFormat('markdown')}
@@ -368,7 +368,7 @@ export function Composer({
             <div className="flex flex-wrap items-center gap-0.5">
               <button
                 type="button"
-                title="Heading"
+                title={t('composer.heading')}
                 onClick={() => insertFormat('heading')}
                 className="btn btn-ghost btn-xs font-semibold"
               >
@@ -376,7 +376,7 @@ export function Composer({
               </button>
               <button
                 type="button"
-                title="Bold"
+                title={t('composer.bold')}
                 onClick={() => insertFormat('bold')}
                 className="btn btn-ghost btn-xs font-bold"
               >
@@ -384,7 +384,7 @@ export function Composer({
               </button>
               <button
                 type="button"
-                title="Italic"
+                title={t('composer.italic')}
                 onClick={() => insertFormat('italic')}
                 className="btn btn-ghost btn-xs italic"
               >
@@ -392,7 +392,7 @@ export function Composer({
               </button>
               <button
                 type="button"
-                title="Strikethrough"
+                title={t('composer.strikethrough')}
                 onClick={() => insertFormat('strike')}
                 className="btn btn-ghost btn-xs line-through"
               >
@@ -401,7 +401,7 @@ export function Composer({
               <span className="w-px h-4 bg-base-300 mx-1" aria-hidden="true" />
               <button
                 type="button"
-                title="Inline code"
+                title={t('composer.inlineCode')}
                 onClick={() => insertFormat('code')}
                 className="btn btn-ghost btn-xs font-mono"
               >
@@ -409,43 +409,43 @@ export function Composer({
               </button>
               <button
                 type="button"
-                title="Code block"
+                title={t('composer.code')}
                 onClick={() => insertFormat('codeblock')}
                 className="btn btn-ghost btn-xs font-mono"
               >
-                Code
+                {t('composer.code')}
               </button>
               <button
                 type="button"
-                title="Quote"
+                title={t('composer.quote')}
                 onClick={() => insertFormat('quote')}
                 className="btn btn-ghost btn-xs"
               >
-                Quote
+                {t('composer.quote')}
               </button>
               <button
                 type="button"
-                title="List"
+                title={t('composer.list')}
                 onClick={() => insertFormat('list')}
                 className="btn btn-ghost btn-xs"
               >
-                List
+                {t('composer.list')}
               </button>
               <button
                 type="button"
-                title="Table"
+                title={t('composer.table')}
                 onClick={() => insertFormat('table')}
                 className="btn btn-ghost btn-xs"
               >
-                Table
+                {t('composer.table')}
               </button>
               <button
                 type="button"
-                title="Link"
+                title={t('composer.link')}
                 onClick={() => insertFormat('link')}
                 className="btn btn-ghost btn-xs"
               >
-                Link
+                {t('composer.link')}
               </button>
 
               {onUploadAttachment && (
@@ -463,7 +463,7 @@ export function Composer({
                     onClick={() => fileInputRef.current?.click()}
                     className="btn btn-ghost btn-xs gap-1"
                   >
-                    {uploading ? 'Uploading…' : 'Attach'}
+                    {uploading ? t('composer.uploading') : t('composer.attachFile')}
                   </button>
                 </>
               )}
@@ -479,7 +479,7 @@ export function Composer({
                   onChange={(e) => setContent(e.target.value)}
                   disabled={submitting}
                   placeholder={placeholderText}
-                  aria-label="Message body"
+                  aria-label={t('composer.messageBody')}
                   className="textarea textarea-bordered w-full font-mono text-sm leading-relaxed"
                 />
               }
@@ -509,7 +509,7 @@ export function Composer({
                 dangerouslySetInnerHTML={{ __html: previewHtml }}
               />
             ) : (
-              <p className="text-sm text-base-content/55">Nothing to preview yet.</p>
+              <p className="text-sm text-base-content/55">{t('composer.nothingToPreview')}</p>
             )}
           </div>
         )}
@@ -550,17 +550,17 @@ export function Composer({
               onClick={onCancel}
               className="btn btn-ghost btn-sm"
             >
-              Cancel
+              {t('common.cancel')}
             </button>
           )}
           <button type="submit" disabled={!canSubmit} className="btn btn-primary btn-sm">
             {submitting
               ? mode === 'thread'
-                ? 'Publishing…'
-                : 'Posting…'
+                ? t('composer.publishing')
+                : t('composer.posting')
               : mode === 'thread'
-                ? 'Publish topic'
-                : 'Post reply'}
+                ? t('composer.publish')
+                : t('thread.postReply')}
           </button>
         </div>
       </div>

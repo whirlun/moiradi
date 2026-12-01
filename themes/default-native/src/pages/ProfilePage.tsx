@@ -1,6 +1,7 @@
 import type { ProfilePageProps } from '@moiradi/theme-sdk';
 import { Pagination } from '../components/Pagination.js';
 import { TimeLabel } from '../components/TimeLabel.js';
+import { useI18n } from '../i18n.js';
 
 export function ProfilePage({
   username,
@@ -19,6 +20,7 @@ export function ProfilePage({
   onPageChange,
   onNavigate,
 }: ProfilePageProps) {
+  const { t } = useI18n();
   const handleLink = (path: string) => (e: React.MouseEvent<HTMLAnchorElement>) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
@@ -38,11 +40,11 @@ export function ProfilePage({
   if (error || !profile) {
     return (
       <div className="card bg-base-100 border border-base-300 p-10 text-center space-y-3">
-        <h1 className="text-lg font-semibold">Member not found</h1>
+        <h1 className="text-lg font-semibold">{t('profile.notFound')}</h1>
         <p className="text-sm text-base-content/65">{error ?? `@${username}`}</p>
         <div>
           <a href="/" onClick={handleLink('/')} className="btn btn-ghost btn-sm">
-            Back to Boards
+            {t('common.backToBoards')}
           </a>
         </div>
       </div>
@@ -50,9 +52,9 @@ export function ProfilePage({
   }
 
   const primaryBadge = profile.roleSlugs.includes('admin')
-    ? 'Admin'
+    ? t('common.admin')
     : profile.roleSlugs.includes('moderator') || profile.roleSlugs.includes('super_moderator')
-      ? 'Moderator'
+      ? t('admin.users.moderator')
       : null;
 
   return (
@@ -85,23 +87,27 @@ export function ProfilePage({
                 )}
               </div>
               <div className="text-xs text-base-content/60">
-                @{profile.username} · Joined <TimeLabel iso={profile.createdAt} />
+                @{profile.username} · {t('profile.joined')} <TimeLabel iso={profile.createdAt} />
               </div>
               {profile.bio && (
                 <p className="text-sm text-base-content/80 pt-1 max-w-xl">{profile.bio}</p>
               )}
               <div className="flex flex-wrap items-center gap-4 pt-2 text-xs text-base-content/65">
                 <span>
-                  <strong className="text-base-content">{profile.threadsCount}</strong> topics
+                  <strong className="text-base-content">{profile.threadsCount}</strong>{' '}
+                  {t('common.topics')}
                 </span>
                 <span>
-                  <strong className="text-base-content">{profile.postsCount}</strong> posts
+                  <strong className="text-base-content">{profile.postsCount}</strong>{' '}
+                  {t('common.posts')}
                 </span>
                 <span>
-                  <strong className="text-base-content">{profile.followersCount}</strong> followers
+                  <strong className="text-base-content">{profile.followersCount}</strong>{' '}
+                  {t('profile.follow')}
                 </span>
                 <span>
-                  <strong className="text-base-content">{profile.followingCount}</strong> following
+                  <strong className="text-base-content">{profile.followingCount}</strong>{' '}
+                  {t('profile.following')}
                 </span>
               </div>
             </div>
@@ -114,7 +120,7 @@ export function ProfilePage({
                 onClick={handleLink('/settings/profile')}
                 className="btn btn-ghost btn-sm border border-base-300"
               >
-                Edit profile
+                {t('profile.editProfile')}
               </a>
             ) : canInteract ? (
               <>
@@ -125,21 +131,21 @@ export function ProfilePage({
                     isFollowing ? 'btn-ghost border border-base-300' : 'btn-primary'
                   }`}
                 >
-                  {isFollowing ? 'Following' : 'Follow'}
+                  {isFollowing ? t('profile.following') : t('profile.follow')}
                 </button>
                 <button
                   type="button"
                   onClick={() => void onStartDm(profile.id)}
                   className="btn btn-ghost btn-sm border border-base-300"
                 >
-                  Message
+                  {t('profile.message')}
                 </button>
                 <button
                   type="button"
                   onClick={() => void onToggleBlock()}
                   className={`btn btn-ghost btn-sm ${isBlocked ? 'text-error' : ''}`}
                 >
-                  {isBlocked ? 'Unblock' : 'Block'}
+                  {isBlocked ? t('profile.unblock') : t('profile.block')}
                 </button>
               </>
             ) : null}
@@ -148,10 +154,10 @@ export function ProfilePage({
       </section>
 
       <section className="space-y-3">
-        <h2 className="text-base font-semibold tracking-tight">Recent topics</h2>
+        <h2 className="text-base font-semibold tracking-tight">{t('profile.recentTopics')}</h2>
         {threads.length === 0 ? (
           <div className="card bg-base-100 border border-base-300 p-8 text-center text-sm text-base-content/60">
-            No topics posted yet.
+            {t('profile.noTopics')}
           </div>
         ) : (
           <div className="card bg-base-100 border border-base-300 overflow-hidden">
@@ -173,7 +179,7 @@ export function ProfilePage({
                     />
                   </div>
                   <div className="text-xs text-base-content/60 shrink-0">
-                    {thread.repliesCount} replies
+                    {thread.repliesCount} {t('common.replies')}
                   </div>
                 </a>
               ))}

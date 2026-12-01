@@ -25,14 +25,14 @@ export function MessagesPage({
   if (!authenticated) {
     return (
       <div className="card bg-base-100 border border-base-300 p-8 text-center space-y-3">
-        <p className="text-sm text-base-content/70">Sign in to view direct messages.</p>
+        <p className="text-sm text-base-content/70">{t('messages.signInPrompt')}</p>
         <div>
           <button
             type="button"
             className="btn btn-primary btn-sm"
             onClick={() => onNavigate('/login')}
           >
-            Sign in
+            {t('common.signIn')}
           </button>
         </div>
       </div>
@@ -78,8 +78,8 @@ export function MessagesPage({
               min={1}
               value={targetUserInput}
               onChange={(e) => setTargetUserInput(e.target.value)}
-              placeholder="Member ID"
-              aria-label="Start conversation with member ID"
+              placeholder={t('messages.memberIdPlaceholder')}
+              aria-label={t('messages.startWithMemberAria')}
               className="input input-bordered input-xs flex-1 min-w-0"
             />
             <button
@@ -87,7 +87,7 @@ export function MessagesPage({
               disabled={!targetUserInput.trim()}
               className="btn btn-primary btn-xs shrink-0"
             >
-              New
+              {t('messages.new')}
             </button>
           </form>
 
@@ -98,7 +98,7 @@ export function MessagesPage({
             </div>
           ) : conversations.length === 0 ? (
             <div className="p-6 text-center text-xs text-base-content/55">
-              No conversations yet.
+              {t('messages.empty')}
             </div>
           ) : (
             <div className="divide-y divide-base-200">
@@ -137,12 +137,12 @@ export function MessagesPage({
         <section className="md:col-span-2 card bg-base-100 border border-base-300 flex flex-col min-h-96">
           {!activeConversationId ? (
             <div className="flex-1 flex items-center justify-center p-8 text-sm text-base-content/55">
-              Select a conversation to read messages.
+              {t('messages.selectConversation')}
             </div>
           ) : (
             <>
               <div className="px-4 py-3 border-b border-base-200 font-semibold text-sm">
-                {activeConversation?.subject || `Conversation #${activeConversationId}`}
+                {activeConversation?.subject || `${t('messages.title')} #${activeConversationId}`}
               </div>
 
               <div className="flex-1 p-4 space-y-3 overflow-y-auto max-h-[28rem]">
@@ -152,7 +152,9 @@ export function MessagesPage({
                     <div className="skeleton h-10 w-1/2 ml-auto" />
                   </div>
                 ) : messages.length === 0 ? (
-                  <p className="text-center text-xs text-base-content/55 py-6">No messages yet.</p>
+                  <p className="text-center text-xs text-base-content/55 py-6">
+                    {t('messages.noMessages')}
+                  </p>
                 ) : (
                   messages.map((msg) => {
                     const isSelf = currentUserId !== null && msg.senderId === currentUserId;
@@ -171,7 +173,9 @@ export function MessagesPage({
                           {msg.body}
                         </div>
                         <div className="text-[11px] text-base-content/50 mt-1 flex items-center gap-1.5">
-                          <span>{isSelf ? 'You' : `Member #${msg.senderId}`}</span>
+                          <span>
+                            {isSelf ? t('common.you') : `${t('common.member')} #${msg.senderId}`}
+                          </span>
                           <span>·</span>
                           <TimeLabel iso={msg.createdAt} />
                         </div>
@@ -190,8 +194,8 @@ export function MessagesPage({
                   value={draft}
                   disabled={sending}
                   onChange={(e) => setDraft(e.target.value)}
-                  placeholder="Write a message…"
-                  aria-label="Message"
+                  placeholder={t('messages.writePlaceholder')}
+                  aria-label={t('messages.messageAria')}
                   className="input input-bordered input-sm flex-1"
                 />
                 <button
@@ -199,7 +203,7 @@ export function MessagesPage({
                   disabled={sending || !draft.trim()}
                   className="btn btn-primary btn-sm"
                 >
-                  {sending ? 'Sending…' : 'Send'}
+                  {sending ? t('common.sending') : t('messages.send')}
                 </button>
               </form>
             </>

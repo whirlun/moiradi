@@ -30,9 +30,9 @@ export function LoginPage({
   if (authenticated) {
     return (
       <div className="card bg-base-100 border border-base-300 max-w-sm mx-auto my-10 p-6 text-center space-y-4">
-        <h1 className="text-lg font-semibold">Already signed in</h1>
+        <h1 className="text-lg font-semibold">{t('auth.alreadySignedIn')}</h1>
         <button type="button" className="btn btn-primary btn-sm" onClick={() => onNavigate('/')}>
-          Back to Boards
+          {t('common.backToBoards')}
         </button>
       </div>
     );
@@ -74,7 +74,7 @@ export function LoginPage({
             </label>
 
             <label className="block space-y-1">
-              <span className="text-xs font-medium text-base-content/75">Password</span>
+              <span className="text-xs font-medium text-base-content/75">{t('auth.password')}</span>
               <input
                 type="password"
                 autoComplete="current-password"
@@ -89,10 +89,10 @@ export function LoginPage({
             {requiresSecques && (
               <div className="rounded-box bg-base-200/70 border border-base-300 p-3.5 space-y-3">
                 <p className="text-xs font-medium text-base-content/80">
-                  Security question required for this account
+                  {t('auth.secQuestionRequired')}
                 </p>
                 <label className="block space-y-1">
-                  <span className="text-xs text-base-content/70">Question</span>
+                  <span className="text-xs text-base-content/70">{t('auth.question')}</span>
                   <select
                     value={questionId}
                     disabled={submitting}
@@ -108,7 +108,7 @@ export function LoginPage({
                 </label>
 
                 <label className="block space-y-1">
-                  <span className="text-xs text-base-content/70">Answer</span>
+                  <span className="text-xs text-base-content/70">{t('auth.answer')}</span>
                   <input
                     type="text"
                     required
@@ -133,7 +133,7 @@ export function LoginPage({
             disabled={submitting || !identifier.trim() || !password}
             className="btn btn-primary btn-sm w-full"
           >
-            {submitting ? 'Signing in…' : 'Sign in'}
+            {submitting ? t('auth.signingIn') : t('common.signIn')}
           </button>
 
           <div className="flex items-center justify-between text-xs text-base-content/65 pt-1">
@@ -146,7 +146,7 @@ export function LoginPage({
               }}
               className="link link-primary font-medium"
             >
-              Create an account
+              {t('auth.createAnAccount')}
             </a>
             <a
               href="/password-reset"
@@ -157,7 +157,7 @@ export function LoginPage({
               }}
               className="link link-hover"
             >
-              Forgot password?
+              {t('auth.forgotPassword')}
             </a>
           </div>
         </form>

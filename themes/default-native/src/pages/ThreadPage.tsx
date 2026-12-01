@@ -89,11 +89,13 @@ export function ThreadPage({
           ) : thread ? (
             <li>
               <a href={`/f/${thread.forumId}`} onClick={handleLink(`/f/${thread.forumId}`)}>
-                Board #{thread.forumId}
+                {t('common.boardNum', { id: thread.forumId })}
               </a>
             </li>
           ) : null}
-          <li className="text-base-content font-medium">Topic #{threadId}</li>
+          <li className="text-base-content font-medium">
+            {t('common.topicNum', { id: threadId })}
+          </li>
         </ul>
       </div>
 
@@ -101,7 +103,7 @@ export function ThreadPage({
         <div role="alert" className="alert alert-error alert-soft">
           <span>{error}</span>
           <button type="button" className="btn btn-sm btn-ghost" onClick={onRetry}>
-            Retry
+            {t('common.retry')}
           </button>
         </div>
       )}
@@ -109,8 +111,7 @@ export function ThreadPage({
       {thread && thread.status === 'pending_review' && (
         <div className="alert alert-warning alert-soft border border-warning/30 py-3 px-4 flex flex-wrap items-center justify-between gap-3 text-sm">
           <span>
-            <strong>Pending moderator review</strong> — this topic is hidden from public board lists
-            until approved.
+            <strong>{t('thread.pendingTitle')}</strong> — {t('thread.pendingDesc')}
           </span>
           {isModerator && onApproveThread && (
             <button
@@ -118,7 +119,7 @@ export function ThreadPage({
               onClick={() => void onApproveThread()}
               className="btn btn-success btn-xs shrink-0"
             >
-              Approve &amp; Publish
+              {t('thread.approveAndPublish')}
             </button>
           )}
         </div>
@@ -133,7 +134,9 @@ export function ThreadPage({
           <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-base-content/65">
             <div className="flex flex-wrap items-center gap-2">
               {thread.status === 'pending_review' && (
-                <span className="badge badge-warning badge-xs font-medium">Pending review</span>
+                <span className="badge badge-warning badge-xs font-medium">
+                  {t('thread.pendingBadge')}
+                </span>
               )}
               {thread.pinScope !== 'none' && (
                 <span className="badge badge-primary badge-soft badge-xs font-medium">
@@ -164,9 +167,13 @@ export function ThreadPage({
                   </span>
                 ),
               )}
-              <span>{thread.repliesCount} replies</span>
+              <span>
+                {thread.repliesCount} {t('common.replies')}
+              </span>
               <span>·</span>
-              <span>{thread.viewsCount} views</span>
+              <span>
+                {thread.viewsCount} {t('common.views')}
+              </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
@@ -181,21 +188,21 @@ export function ThreadPage({
                     }
                     className="btn btn-ghost btn-xs border border-base-300"
                   >
-                    {thread.pinScope === 'none' ? 'Pin' : 'Unpin'}
+                    {thread.pinScope === 'none' ? t('thread.pin') : t('thread.unpin')}
                   </button>
                   <button
                     type="button"
                     onClick={() => void onModerateThread({ isFeatured: !thread.isFeatured })}
                     className="btn btn-ghost btn-xs border border-base-300"
                   >
-                    {thread.isFeatured ? 'Unfeature' : 'Feature'}
+                    {thread.isFeatured ? t('thread.unfeature') : t('thread.feature')}
                   </button>
                   <button
                     type="button"
                     onClick={() => void onModerateThread({ isLocked: !thread.isLocked })}
                     className="btn btn-ghost btn-xs border border-base-300"
                   >
-                    {thread.isLocked ? 'Unlock' : 'Lock'}
+                    {thread.isLocked ? t('thread.unlock') : t('thread.lock')}
                   </button>
                 </>
               )}
@@ -218,7 +225,7 @@ export function ThreadPage({
                       }}
                       className="btn btn-error btn-xs"
                     >
-                      {deletingThread ? 'Deleting…' : 'Confirm delete'}
+                      {deletingThread ? t('common.deleting') : t('thread.confirmDelete')}
                     </button>
                     <button
                       type="button"
@@ -226,7 +233,7 @@ export function ThreadPage({
                       onClick={() => setConfirmDeleteThread(false)}
                       className="btn btn-ghost btn-xs border border-base-300"
                     >
-                      Cancel
+                      {t('common.cancel')}
                     </button>
                   </span>
                 ) : (
@@ -235,7 +242,7 @@ export function ThreadPage({
                     onClick={() => setConfirmDeleteThread(true)}
                     className="btn btn-ghost btn-xs border border-error/40 text-error hover:bg-error/10"
                   >
-                    Delete
+                    {t('common.delete')}
                   </button>
                 ))}
 
@@ -258,7 +265,7 @@ export function ThreadPage({
                   >
                     <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
                   </svg>
-                  {bookmarked ? 'Bookmarked' : 'Bookmark'}
+                  {bookmarked ? t('thread.bookmarked') : t('thread.bookmark')}
                 </button>
               )}
             </div>
@@ -285,13 +292,15 @@ export function ThreadPage({
             const authorLabel =
               author?.displayName ??
               author?.username ??
-              (post.authorId !== null ? `Member #${post.authorId}` : 'Guest');
+              (post.authorId !== null
+                ? `${t('common.member')} #${post.authorId}`
+                : t('common.guest'));
             const monogram = authorLabel.slice(0, 1).toUpperCase();
             const roleBadge = author?.roleSlugs.includes('admin')
-              ? 'Admin'
+              ? t('common.admin')
               : author?.roleSlugs.includes('moderator') ||
                   author?.roleSlugs.includes('super_moderator')
-                ? 'Mod'
+                ? t('common.mod')
                 : null;
             const canModify =
               isModerator || (currentUserId !== null && post.authorId === currentUserId);
@@ -362,7 +371,7 @@ export function ThreadPage({
                         value={editDraft}
                         disabled={editSaving}
                         onChange={(e) => setEditDraft(e.target.value)}
-                        aria-label="Edit post content"
+                        aria-label={t('thread.editContentAria')}
                         className="textarea textarea-bordered w-full font-mono text-sm"
                       />
                       <div className="flex justify-end gap-2">
@@ -375,7 +384,7 @@ export function ThreadPage({
                           }}
                           className="btn btn-ghost btn-xs"
                         >
-                          Cancel
+                          {t('common.cancel')}
                         </button>
                         <button
                           type="button"
@@ -383,7 +392,7 @@ export function ThreadPage({
                           onClick={() => void handleSaveEdit(post.id)}
                           className="btn btn-primary btn-xs"
                         >
-                          {editSaving ? 'Saving…' : 'Save'}
+                          {editSaving ? t('common.saving') : t('common.save')}
                         </button>
                       </div>
                     </div>
@@ -424,7 +433,7 @@ export function ThreadPage({
                         >
                           <path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3" />
                         </svg>
-                        {isLiked ? 'Liked' : 'Like'}
+                        {isLiked ? t('thread.liked') : t('thread.like')}
                       </button>
                     )}
 
@@ -440,7 +449,7 @@ export function ThreadPage({
                         }}
                         className="btn btn-ghost btn-xs"
                       >
-                        Quote
+                        {t('thread.quote')}
                       </button>
                     )}
 
@@ -453,7 +462,7 @@ export function ThreadPage({
                         }}
                         className="btn btn-ghost btn-xs"
                       >
-                        Edit
+                        {t('common.edit')}
                       </button>
                     )}
 
@@ -466,7 +475,7 @@ export function ThreadPage({
                         }}
                         className="btn btn-ghost btn-xs text-base-content/60"
                       >
-                        Report
+                        {t('thread.report')}
                       </button>
                     )}
 
@@ -476,7 +485,7 @@ export function ThreadPage({
                         onClick={() => void onDeletePost(post.id)}
                         className="btn btn-ghost btn-xs text-error"
                       >
-                        Delete
+                        {t('common.delete')}
                       </button>
                     )}
                   </div>
@@ -507,7 +516,7 @@ export function ThreadPage({
                       disabled={reportSubmitting}
                       value={reportReason}
                       onChange={(e) => setReportReason(e.target.value)}
-                      placeholder="Reason for reporting this post…"
+                      placeholder={t('thread.reportPlaceholder')}
                       className="input input-bordered input-xs flex-1 min-w-52"
                     />
                     <button
@@ -515,7 +524,7 @@ export function ThreadPage({
                       disabled={reportSubmitting || reportReason.trim().length < 3}
                       className="btn btn-warning btn-xs"
                     >
-                      {reportSubmitting ? 'Sending…' : 'Submit report'}
+                      {reportSubmitting ? t('common.sending') : t('thread.submitReport')}
                     </button>
                     <button
                       type="button"
@@ -523,7 +532,7 @@ export function ThreadPage({
                       onClick={() => setReportingPostId(null)}
                       className="btn btn-ghost btn-xs"
                     >
-                      Cancel
+                      {t('common.cancel')}
                     </button>
                   </form>
                 )}
@@ -537,11 +546,11 @@ export function ThreadPage({
 
       {thread?.isLocked ? (
         <div className="card bg-base-100 border border-base-300 px-5 py-4 text-sm text-base-content/60">
-          This topic is locked.
+          {t('thread.lockedNotice')}
         </div>
       ) : canInteract && thread && onSubmitReply && onPreviewContent ? (
         <section className="space-y-3 pt-2">
-          <h2 className="text-base font-semibold tracking-tight">Reply</h2>
+          <h2 className="text-base font-semibold tracking-tight">{t('thread.reply')}</h2>
           <Composer
             key={quoteSeed.key}
             mode="reply"

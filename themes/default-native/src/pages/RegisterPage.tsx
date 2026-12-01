@@ -22,9 +22,9 @@ export function RegisterPage({
   if (authenticated) {
     return (
       <div className="card bg-base-100 border border-base-300 max-w-sm mx-auto my-10 p-6 text-center space-y-4">
-        <h1 className="text-lg font-semibold">Already signed in</h1>
+        <h1 className="text-lg font-semibold">{t('auth.alreadySignedIn')}</h1>
         <button type="button" className="btn btn-primary btn-sm" onClick={() => onNavigate('/')}>
-          Back to Boards
+          {t('common.backToBoards')}
         </button>
       </div>
     );
@@ -68,14 +68,16 @@ export function RegisterPage({
                 className="btn btn-primary btn-sm w-full"
                 onClick={() => onNavigate('/login')}
               >
-                Go to Sign in
+                {t('auth.goToSignIn')}
               </button>
             </div>
           ) : (
             <>
               <div className="space-y-3">
                 <label className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-base-content/75">Username</span>
+                  <span className="text-xs font-medium text-base-content/75">
+                    {t('auth.username')}
+                  </span>
                   <input
                     type="text"
                     required
@@ -85,13 +87,15 @@ export function RegisterPage({
                     disabled={submitting}
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    placeholder="letters, numbers, _ or -"
+                    placeholder={t('auth.usernamePlaceholder')}
                     className="input input-bordered w-full input-sm"
                   />
                 </label>
 
                 <label className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-base-content/75">Email</span>
+                  <span className="text-xs font-medium text-base-content/75">
+                    {t('auth.email')}
+                  </span>
                   <input
                     type="email"
                     required
@@ -105,7 +109,7 @@ export function RegisterPage({
 
                 <label className="flex flex-col gap-1">
                   <span className="text-xs font-medium text-base-content/75">
-                    Display name (optional)
+                    {t('auth.displayName')}
                   </span>
                   <input
                     type="text"
@@ -118,7 +122,9 @@ export function RegisterPage({
                 </label>
 
                 <label className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-base-content/75">Password</span>
+                  <span className="text-xs font-medium text-base-content/75">
+                    {t('auth.password')}
+                  </span>
                   <input
                     type="password"
                     required
@@ -132,7 +138,9 @@ export function RegisterPage({
                 </label>
 
                 <label className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-base-content/75">Confirm password</span>
+                  <span className="text-xs font-medium text-base-content/75">
+                    {t('auth.confirmPassword')}
+                  </span>
                   <input
                     type="password"
                     required
@@ -157,11 +165,11 @@ export function RegisterPage({
                 disabled={submitting || !username.trim() || !email.trim() || !password}
                 className="btn btn-primary btn-sm w-full"
               >
-                {submitting ? 'Creating account…' : 'Create account'}
+                {submitting ? t('auth.creatingAccount') : t('auth.createAccount')}
               </button>
 
               <p className="text-center text-xs text-base-content/65 pt-1">
-                Already have an account?{' '}
+                {t('auth.alreadyHaveAccount')}{' '}
                 <a
                   href="/login"
                   onClick={(e) => {
@@ -171,7 +179,7 @@ export function RegisterPage({
                   }}
                   className="link link-primary font-medium"
                 >
-                  Sign in
+                  {t('common.signIn')}
                 </a>
               </p>
             </>

@@ -35,7 +35,7 @@ export function Pagination({ pagination, onPageChange }: PaginationProps) {
   const pages = buildPageList(pagination.page, totalPages);
 
   return (
-    <nav className="flex justify-center pt-4" aria-label="Pagination">
+    <nav className="flex justify-center pt-4" aria-label={t('nav.pagination')}>
       <div className="join">
         <button
           type="button"

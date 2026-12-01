@@ -44,7 +44,7 @@ function BoardRow({
             </h3>
             {board.todayPostsCount > 0 && (
               <span className="badge badge-primary badge-soft badge-xs font-medium">
-                +{board.todayPostsCount} today
+                +{board.todayPostsCount} {t('common.today')}
               </span>
             )}
           </div>
@@ -92,7 +92,9 @@ export function HomePage({
               key={a.id}
               className="alert alert-info alert-soft border border-info/20 py-2.5 px-4 text-sm flex items-start gap-2"
             >
-              <span className="badge badge-info badge-xs mt-0.5 shrink-0">Notice</span>
+              <span className="badge badge-info badge-xs mt-0.5 shrink-0">
+                {t('common.notice')}
+              </span>
               <div className="min-w-0">
                 <span className="font-semibold">{a.title}</span>
                 {a.content && <span className="text-base-content/80"> — {a.content}</span>}
@@ -127,7 +129,7 @@ export function HomePage({
         </div>
       ) : forums.length === 0 && !error ? (
         <div className="card bg-base-100 border border-base-300 p-10 text-center text-base-content/60">
-          No boards available yet.
+          {t('home.empty')}
         </div>
       ) : (
         <div className="space-y-5">
@@ -159,7 +161,7 @@ export function HomePage({
                 </div>
               ) : (
                 <div className="px-5 py-6 text-sm text-base-content/55">
-                  No boards in this category.
+                  {t('home.categoryEmpty')}
                 </div>
               )}
             </section>

@@ -24,7 +24,7 @@ export function GuidePage({
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl font-bold tracking-tight">{t('guide.title')}</h1>
-        <div className="join" role="tablist" aria-label="Feed filter">
+        <div className="join" role="tablist" aria-label={t('guide.feedFilter')}>
           {(
             [
               { id: 'latest', label: t('guide.latest') },
@@ -61,7 +61,7 @@ export function GuidePage({
         </div>
       ) : threads.length === 0 ? (
         <div className="card bg-base-100 border border-base-300 p-10 text-center text-sm text-base-content/60">
-          No topics found.
+          {t('guide.empty')}
         </div>
       ) : (
         <div className="card bg-base-100 border border-base-300 overflow-hidden">
@@ -70,7 +70,9 @@ export function GuidePage({
               const authorLabel =
                 thread.author?.displayName ??
                 thread.author?.username ??
-                (thread.authorId !== null ? `Member #${thread.authorId}` : 'Guest');
+                (thread.authorId !== null
+                  ? `${t('common.member')} #${thread.authorId}`
+                  : t('common.guest'));
               return (
                 <a
                   key={thread.id}
@@ -82,11 +84,13 @@ export function GuidePage({
                     <div className="flex items-center gap-2 flex-wrap">
                       {thread.isFeatured && (
                         <span className="badge badge-warning badge-soft badge-xs font-medium">
-                          Featured
+                          {t('forum.featured')}
                         </span>
                       )}
                       {thread.isLocked && (
-                        <span className="badge badge-ghost badge-xs font-medium">Locked</span>
+                        <span className="badge badge-ghost badge-xs font-medium">
+                          {t('forum.locked')}
+                        </span>
                       )}
                       <span className="font-medium text-[0.95rem] text-base-content truncate">
                         {thread.subject}
@@ -101,11 +105,11 @@ export function GuidePage({
                   <div className="hidden sm:flex items-center gap-6 shrink-0 text-right">
                     <div className="w-14">
                       <div className="text-sm font-medium tabular-nums">{thread.repliesCount}</div>
-                      <div className="text-xs text-base-content/55">Replies</div>
+                      <div className="text-xs text-base-content/55">{t('common.repliesLabel')}</div>
                     </div>
                     <div className="w-14">
                       <div className="text-sm font-medium tabular-nums">{thread.viewsCount}</div>
-                      <div className="text-xs text-base-content/55">Views</div>
+                      <div className="text-xs text-base-content/55">{t('common.viewsLabel')}</div>
                     </div>
                   </div>
                 </a>

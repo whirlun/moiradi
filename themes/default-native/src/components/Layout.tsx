@@ -76,7 +76,7 @@ function LayoutInner({
               <span className="truncate">{siteName}</span>
             </a>
 
-            <nav aria-label="Primary" className="hidden sm:flex items-center gap-1">
+            <nav aria-label={t('nav.primaryNav')} className="hidden sm:flex items-center gap-1">
               <a
                 href="/"
                 onClick={handleLink('/')}
@@ -135,13 +135,16 @@ function LayoutInner({
             {renderSlot('header.actions')}
 
             {authLoading ? (
-              <span className="skeleton h-8 w-20 rounded-btn" aria-label="Loading account" />
+              <span
+                className="skeleton h-8 w-20 rounded-btn"
+                aria-label={t('nav.loadingAccount')}
+              />
             ) : auth?.authenticated ? (
               <>
                 <a
                   href="/notifications"
                   onClick={handleLink('/notifications')}
-                  aria-label="Notifications"
+                  aria-label={t('nav.notifications')}
                   className={`btn btn-ghost btn-sm gap-1.5 ${
                     activeRoute === 'notifications' ? 'btn-active' : ''
                   }`}
@@ -165,7 +168,7 @@ function LayoutInner({
                 <a
                   href="/messages"
                   onClick={handleLink('/messages')}
-                  aria-label="Messages"
+                  aria-label={t('nav.messages')}
                   className={`btn btn-ghost btn-sm gap-1.5 ${
                     activeRoute === 'messages' ? 'btn-active' : ''
                   }`}
@@ -254,8 +257,8 @@ function LayoutInner({
             <button
               type="button"
               onClick={onToggleColorScheme}
-              aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-              title={isDark ? 'Light mode' : 'Dark mode'}
+              aria-label={isDark ? t('nav.switchToLight') : t('nav.switchToDark')}
+              title={isDark ? t('nav.lightMode') : t('nav.darkMode')}
               className="btn btn-ghost btn-sm btn-square"
             >
               {isDark ? (
@@ -289,24 +292,24 @@ function LayoutInner({
 
       {toasts.length > 0 && (
         <aside className="toast toast-bottom toast-end z-50" aria-live="polite">
-          {toasts.map((t) => {
+          {toasts.map((toast) => {
             const alertClass =
-              t.kind === 'error'
+              toast.kind === 'error'
                 ? 'alert-error alert-soft'
-                : t.kind === 'success'
+                : toast.kind === 'success'
                   ? 'alert-success alert-soft'
                   : 'alert-info alert-soft';
             return (
               <div
-                key={t.id}
+                key={toast.id}
                 className={`alert ${alertClass} border border-base-300 py-2.5 px-3.5 text-sm shadow-md`}
               >
-                <span>{t.message}</span>
+                <span>{toast.message}</span>
                 <button
                   type="button"
-                  aria-label="Dismiss notification"
+                  aria-label={t('nav.dismissNotification')}
                   className="btn btn-ghost btn-xs btn-square"
-                  onClick={() => onDismissToast(t.id)}
+                  onClick={() => onDismissToast(toast.id)}
                 >
                   ×
                 </button>

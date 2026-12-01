@@ -109,14 +109,14 @@ export function SettingsPage({
   if (!authenticated) {
     return (
       <div className="card bg-base-100 border border-base-300 p-8 text-center space-y-3">
-        <p className="text-sm text-base-content/70">Sign in to manage your settings.</p>
+        <p className="text-sm text-base-content/70">{t('settings.signInPrompt')}</p>
         <div>
           <button
             type="button"
             className="btn btn-primary btn-sm"
             onClick={() => onNavigate('/login')}
           >
-            Sign in
+            {t('common.signIn')}
           </button>
         </div>
       </div>
@@ -225,7 +225,7 @@ export function SettingsPage({
       <h1 className="text-xl font-bold tracking-tight">{t('settings.title')}</h1>
 
       <div className="grid grid-cols-1 md:grid-cols-4 gap-6 items-start">
-        <aside aria-label="Settings sections" className="md:col-span-1">
+        <aside aria-label={t('settings.sectionsAria')} className="md:col-span-1">
           <ul className="menu bg-base-100 border border-base-300 rounded-box p-2 w-full">
             {SETTINGS_NAV.map((item) => (
               <li key={item.id}>
@@ -254,7 +254,9 @@ export function SettingsPage({
             >
               <div className="card-body p-6 space-y-4">
                 <div className="flex items-center justify-between gap-3">
-                  <h2 className="text-base font-semibold tracking-tight">Profile</h2>
+                  <h2 className="text-base font-semibold tracking-tight">
+                    {t('settings.profile')}
+                  </h2>
                   {profile?.username && (
                     <a
                       href={`/u/${encodeURIComponent(profile.username)}`}
@@ -267,7 +269,7 @@ export function SettingsPage({
                       }}
                       className="link link-primary text-xs"
                     >
-                      View public profile
+                      {t('settings.viewPublicProfile')}
                     </a>
                   )}
                 </div>
@@ -298,7 +300,9 @@ export function SettingsPage({
                         <div className="flex flex-wrap items-center gap-2">
                           {onUploadAvatar && (
                             <label className="btn btn-outline btn-xs cursor-pointer">
-                              <span>{saving ? 'Uploading…' : 'Upload avatar'}</span>
+                              <span>
+                                {saving ? t('composer.uploading') : t('settings.uploadAvatar')}
+                              </span>
                               <input
                                 type="file"
                                 accept="image/png,image/jpeg,image/gif,image/webp"
@@ -315,19 +319,19 @@ export function SettingsPage({
                               onClick={() => void onRemoveAvatar()}
                               className="btn btn-ghost btn-xs text-error"
                             >
-                              Remove
+                              {t('common.remove')}
                             </button>
                           )}
                         </div>
-                        <p className="text-xs text-base-content/60">
-                          PNG, JPEG, GIF, or WebP up to 5 MB. Hosted directly on this site.
-                        </p>
+                        <p className="text-xs text-base-content/60">{t('settings.avatarHelp')}</p>
                         {avatarError && <p className="text-xs text-error">{avatarError}</p>}
                       </div>
                     </div>
 
                     <label className="flex flex-col gap-1.5">
-                      <span className="text-xs font-medium text-base-content/75">Display name</span>
+                      <span className="text-xs font-medium text-base-content/75">
+                        {t('settings.displayName')}
+                      </span>
                       <input
                         type="text"
                         required
@@ -342,7 +346,9 @@ export function SettingsPage({
                     </label>
 
                     <label className="block space-y-1.5">
-                      <span className="text-xs font-medium text-base-content/75">Bio</span>
+                      <span className="text-xs font-medium text-base-content/75">
+                        {t('settings.bio')}
+                      </span>
                       <textarea
                         rows={3}
                         maxLength={1000}
@@ -351,14 +357,16 @@ export function SettingsPage({
                         onChange={(e) =>
                           setProfileDraft((prev) => ({ ...prev, bio: e.target.value }))
                         }
-                        placeholder="Tell the community a bit about yourself…"
+                        placeholder={t('settings.bioPlaceholder')}
                         className="textarea textarea-bordered textarea-sm w-full"
                       />
                     </label>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <label className="block space-y-1.5">
-                        <span className="text-xs font-medium text-base-content/75">Location</span>
+                        <span className="text-xs font-medium text-base-content/75">
+                          {t('settings.location')}
+                        </span>
                         <input
                           type="text"
                           maxLength={128}
@@ -367,13 +375,15 @@ export function SettingsPage({
                           onChange={(e) =>
                             setProfileDraft((prev) => ({ ...prev, location: e.target.value }))
                           }
-                          placeholder="City, Country"
+                          placeholder={t('settings.locationPlaceholder')}
                           className="input input-bordered input-sm w-full"
                         />
                       </label>
 
                       <label className="block space-y-1.5">
-                        <span className="text-xs font-medium text-base-content/75">Website</span>
+                        <span className="text-xs font-medium text-base-content/75">
+                          {t('settings.website')}
+                        </span>
                         <input
                           type="url"
                           maxLength={255}
@@ -382,7 +392,7 @@ export function SettingsPage({
                           onChange={(e) =>
                             setProfileDraft((prev) => ({ ...prev, website: e.target.value }))
                           }
-                          placeholder="https://yoursite.example"
+                          placeholder={t('settings.websitePlaceholder')}
                           className="input input-bordered input-sm w-full"
                         />
                       </label>
@@ -390,7 +400,7 @@ export function SettingsPage({
 
                     <label className="block space-y-1.5">
                       <span className="text-xs font-medium text-base-content/75">
-                        Post signature
+                        {t('settings.signature')}
                       </span>
                       <textarea
                         rows={2}
@@ -400,7 +410,7 @@ export function SettingsPage({
                         onChange={(e) =>
                           setProfileDraft((prev) => ({ ...prev, signatureRaw: e.target.value }))
                         }
-                        placeholder="Displayed beneath your forum posts"
+                        placeholder={t('settings.signaturePlaceholder')}
                         className="textarea textarea-bordered textarea-sm w-full"
                       />
                     </label>
@@ -413,7 +423,7 @@ export function SettingsPage({
 
                     <div className="flex justify-end pt-1">
                       <button type="submit" disabled={saving} className="btn btn-primary btn-sm">
-                        {saving ? 'Saving…' : 'Save profile'}
+                        {saving ? t('common.saving') : t('settings.saveProfile')}
                       </button>
                     </div>
                   </>
@@ -486,7 +496,9 @@ export function SettingsPage({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <label className="block space-y-1.5">
-                    <span className="text-xs font-medium text-base-content/75">Desktop theme</span>
+                    <span className="text-xs font-medium text-base-content/75">
+                      {t('settings.desktopTheme')}
+                    </span>
                     <select
                       value={desktopThemeId}
                       disabled={saving}
@@ -495,17 +507,19 @@ export function SettingsPage({
                       }
                       className="select select-bordered select-sm w-full"
                     >
-                      <option value="">Site default ({activeThemeId})</option>
-                      {desktopThemes.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name} ({t.version})
+                      <option value="">{t('settings.siteDefault', { name: activeThemeId })}</option>
+                      {desktopThemes.map((theme) => (
+                        <option key={theme.id} value={theme.id}>
+                          {theme.name} ({theme.version})
                         </option>
                       ))}
                     </select>
                   </label>
 
                   <label className="block space-y-1.5">
-                    <span className="text-xs font-medium text-base-content/75">Mobile theme</span>
+                    <span className="text-xs font-medium text-base-content/75">
+                      {t('settings.mobileTheme')}
+                    </span>
                     <select
                       value={mobileThemeId}
                       disabled={saving}
@@ -514,10 +528,10 @@ export function SettingsPage({
                       }
                       className="select select-bordered select-sm w-full"
                     >
-                      <option value="">Site default ({activeThemeId})</option>
-                      {mobileThemes.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name} ({t.version})
+                      <option value="">{t('settings.siteDefault', { name: activeThemeId })}</option>
+                      {mobileThemes.map((theme) => (
+                        <option key={theme.id} value={theme.id}>
+                          {theme.name} ({theme.version})
                         </option>
                       ))}
                     </select>
@@ -532,7 +546,7 @@ export function SettingsPage({
 
                 <div className="flex justify-end pt-1">
                   <button type="submit" disabled={saving} className="btn btn-primary btn-sm">
-                    {saving ? 'Saving…' : 'Save preferences'}
+                    {saving ? t('common.saving') : t('settings.savePreferences')}
                   </button>
                 </div>
               </div>
@@ -546,11 +560,13 @@ export function SettingsPage({
                 className="card bg-base-100 border border-base-300"
               >
                 <div className="card-body p-6 space-y-4">
-                  <h2 className="text-base font-semibold tracking-tight">Change password</h2>
+                  <h2 className="text-base font-semibold tracking-tight">
+                    {t('settings.changePassword')}
+                  </h2>
 
                   <label className="flex flex-col gap-1.5">
                     <span className="text-xs font-medium text-base-content/75">
-                      Current password
+                      {t('settings.currentPassword')}
                     </span>
                     <input
                       type="password"
@@ -565,7 +581,9 @@ export function SettingsPage({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <label className="flex flex-col gap-1.5">
-                      <span className="text-xs font-medium text-base-content/75">New password</span>
+                      <span className="text-xs font-medium text-base-content/75">
+                        {t('auth.newPassword')}
+                      </span>
                       <input
                         type="password"
                         required
@@ -580,7 +598,7 @@ export function SettingsPage({
 
                     <label className="flex flex-col gap-1.5">
                       <span className="text-xs font-medium text-base-content/75">
-                        Confirm new password
+                        {t('auth.confirmNewPassword')}
                       </span>
                       <input
                         type="password"
@@ -603,7 +621,7 @@ export function SettingsPage({
 
                   <div className="flex justify-end pt-1">
                     <button type="submit" disabled={saving} className="btn btn-primary btn-sm">
-                      {saving ? 'Updating…' : 'Update password'}
+                      {saving ? t('settings.updating') : t('settings.updatePassword')}
                     </button>
                   </div>
                 </div>
@@ -611,12 +629,14 @@ export function SettingsPage({
 
               <div className="card bg-base-100 border border-base-300">
                 <div className="card-body p-6 space-y-4">
-                  <h2 className="text-base font-semibold tracking-tight">Active sessions</h2>
+                  <h2 className="text-base font-semibold tracking-tight">
+                    {t('settings.activeSessions')}
+                  </h2>
 
                   {loadingSection && sessions.length === 0 ? (
                     <div className="skeleton h-16 w-full" />
                   ) : sessions.length === 0 ? (
-                    <p className="text-sm text-base-content/60">No active sessions found.</p>
+                    <p className="text-sm text-base-content/60">{t('settings.noActiveSessions')}</p>
                   ) : (
                     <ul className="divide-y divide-base-200">
                       {sessions.map((s) => (
@@ -627,19 +647,21 @@ export function SettingsPage({
                           <div className="min-w-0">
                             <div className="flex items-center gap-2 text-sm font-medium">
                               <span className="truncate">
-                                {s.deviceLabel || s.userAgent || 'Browser session'}
+                                {s.deviceLabel || s.userAgent || t('settings.browserSession')}
                               </span>
                               {s.isCurrent && (
                                 <span className="badge badge-success badge-soft badge-xs">
-                                  Current
+                                  {t('settings.current')}
                                 </span>
                               )}
                             </div>
                             <div className="text-xs text-base-content/60 mt-0.5 flex flex-wrap gap-2">
-                              <span>IP: {s.ip || 'unknown'}</span>
+                              <span>
+                                {t('settings.ip')} {s.ip || '—'}
+                              </span>
                               <span>·</span>
                               <span>
-                                Last active <TimeLabel iso={s.lastActiveAt} />
+                                {t('settings.lastActive')} <TimeLabel iso={s.lastActiveAt} />
                               </span>
                             </div>
                           </div>
@@ -649,7 +671,7 @@ export function SettingsPage({
                               onClick={() => void onRevokeSession(s.id)}
                               className="btn btn-ghost btn-xs border border-error/40 text-error shrink-0"
                             >
-                              Revoke
+                              {t('settings.revoke')}
                             </button>
                           )}
                         </li>
@@ -666,9 +688,13 @@ export function SettingsPage({
               <div className="card bg-base-100 border border-base-300">
                 <div className="card-body p-6 space-y-4">
                   <div className="flex items-center justify-between">
-                    <h2 className="text-base font-semibold tracking-tight">Credit balances</h2>
+                    <h2 className="text-base font-semibold tracking-tight">
+                      {t('settings.creditBalances')}
+                    </h2>
                     {!creditsEnabled && (
-                      <span className="badge badge-ghost badge-sm">Credits disabled</span>
+                      <span className="badge badge-ghost badge-sm">
+                        {t('settings.creditsDisabled')}
+                      </span>
                     )}
                   </div>
 
@@ -678,7 +704,7 @@ export function SettingsPage({
                       <div className="skeleton h-20 w-full" />
                     </div>
                   ) : creditBalances.length === 0 ? (
-                    <p className="text-sm text-base-content/60">No currencies configured.</p>
+                    <p className="text-sm text-base-content/60">{t('settings.noCurrencies')}</p>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                       {creditBalances.map((b) => (
@@ -702,7 +728,9 @@ export function SettingsPage({
 
               <div className="card bg-base-100 border border-base-300">
                 <div className="card-body p-6 space-y-4">
-                  <h2 className="text-base font-semibold tracking-tight">Transaction ledger</h2>
+                  <h2 className="text-base font-semibold tracking-tight">
+                    {t('settings.transactionLedger')}
+                  </h2>
 
                   {error && (
                     <div role="alert" className="alert alert-error alert-soft py-2 text-xs">
@@ -711,17 +739,17 @@ export function SettingsPage({
                   )}
 
                   {creditLedger.length === 0 ? (
-                    <p className="text-sm text-base-content/60">No transactions yet.</p>
+                    <p className="text-sm text-base-content/60">{t('settings.noTransactions')}</p>
                   ) : (
                     <div className="overflow-x-auto">
                       <table className="table table-sm">
                         <thead>
                           <tr>
-                            <th>When</th>
-                            <th>Currency</th>
-                            <th>Reason</th>
-                            <th className="text-right">Change</th>
-                            <th className="text-right">Balance</th>
+                            <th>{t('settings.when')}</th>
+                            <th>{t('settings.currency')}</th>
+                            <th>{t('settings.reason')}</th>
+                            <th className="text-right">{t('settings.change')}</th>
+                            <th className="text-right">{t('settings.balance')}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -761,7 +789,9 @@ export function SettingsPage({
               className="card bg-base-100 border border-base-300"
             >
               <div className="card-body p-6 space-y-5">
-                <h2 className="text-base font-semibold tracking-tight">Notification preferences</h2>
+                <h2 className="text-base font-semibold tracking-tight">
+                  {t('settings.notificationPrefs')}
+                </h2>
 
                 {loadingSection && !notificationPrefs ? (
                   <div className="skeleton h-32 w-full" />
@@ -798,7 +828,7 @@ export function SettingsPage({
 
                 <div className="flex justify-end pt-1">
                   <button type="submit" disabled={saving} className="btn btn-primary btn-sm">
-                    {saving ? 'Saving…' : 'Save preferences'}
+                    {saving ? t('common.saving') : t('settings.savePreferences')}
                   </button>
                 </div>
               </div>

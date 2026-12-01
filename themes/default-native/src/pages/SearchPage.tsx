@@ -36,7 +36,7 @@ export function SearchPage({
           value={inputValue}
           onChange={(e) => setDraftQuery(e.target.value)}
           placeholder={t('search.placeholder')}
-          aria-label="Search topics"
+          aria-label={t('search.ariaLabel')}
           className="input input-bordered input-sm flex-1 bg-base-100"
         />
         <button
@@ -61,7 +61,7 @@ export function SearchPage({
         </div>
       ) : query && items.length === 0 && !error ? (
         <div className="card bg-base-100 border border-base-300 p-10 text-center text-sm text-base-content/60">
-          No results found for “{query}”.
+          {t('search.noResultsFor', { query })}
         </div>
       ) : items.length > 0 ? (
         <div className="card bg-base-100 border border-base-300 overflow-hidden">
@@ -82,9 +82,13 @@ export function SearchPage({
                   <p className="text-sm text-base-content/70 line-clamp-2">{hit.snippet}</p>
                 )}
                 <div className="text-xs text-base-content/55 flex items-center gap-2 pt-0.5">
-                  <span>{hit.repliesCount} replies</span>
+                  <span>
+                    {hit.repliesCount} {t('common.replies')}
+                  </span>
                   <span>·</span>
-                  <span>{hit.viewsCount} views</span>
+                  <span>
+                    {hit.viewsCount} {t('common.views')}
+                  </span>
                   <span>·</span>
                   <TimeLabel iso={hit.lastPostAt} />
                 </div>

@@ -1,5 +1,6 @@
 import type { PasswordResetPageProps } from '@moiradi/theme-sdk';
 import { useState } from 'react';
+import { useI18n } from '../i18n.js';
 
 export function PasswordResetPage({
   siteName,
@@ -13,6 +14,7 @@ export function PasswordResetPage({
   onConfirmReset,
   onNavigate,
 }: PasswordResetPageProps) {
+  const { t } = useI18n();
   const [identifier, setIdentifier] = useState('');
   const [tokenDraft, setTokenDraft] = useState(initialToken);
   const [newPassword, setNewPassword] = useState('');
@@ -53,33 +55,35 @@ export function PasswordResetPage({
       <div className="card bg-base-100 border border-base-300">
         <div className="card-body p-6 space-y-4">
           <div className="space-y-1">
-            <h1 className="text-xl font-bold tracking-tight">Reset password</h1>
+            <h1 className="text-xl font-bold tracking-tight">{t('auth.resetPasswordTitle')}</h1>
             <p className="text-xs text-base-content/60">{siteName}</p>
           </div>
 
           {resetCompleted ? (
             <div className="space-y-3">
               <output className="alert alert-success alert-soft text-xs">
-                <span>Your password has been updated. Please sign in with your new password.</span>
+                <span>{t('auth.passwordUpdated')}</span>
               </output>
               <button
                 type="button"
                 className="btn btn-primary btn-sm w-full"
                 onClick={() => onNavigate('/login')}
               >
-                Sign in
+                {t('common.signIn')}
               </button>
             </div>
           ) : isConfirmMode ? (
             <form onSubmit={handleConfirmSubmit} className="space-y-3">
               {devResetToken && requestSent && (
                 <div className="alert alert-info alert-soft text-xs">
-                  <span>Dev preview: reset token generated and pre-filled below.</span>
+                  <span>{t('auth.devResetTokenNote')}</span>
                 </div>
               )}
 
               <label className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-base-content/75">Reset token</span>
+                <span className="text-xs font-medium text-base-content/75">
+                  {t('auth.resetToken')}
+                </span>
                 <input
                   type="text"
                   required
@@ -91,7 +95,9 @@ export function PasswordResetPage({
               </label>
 
               <label className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-base-content/75">New password</span>
+                <span className="text-xs font-medium text-base-content/75">
+                  {t('auth.newPassword')}
+                </span>
                 <input
                   type="password"
                   required
@@ -106,7 +112,7 @@ export function PasswordResetPage({
 
               <label className="flex flex-col gap-1">
                 <span className="text-xs font-medium text-base-content/75">
-                  Confirm new password
+                  {t('auth.confirmNewPassword')}
                 </span>
                 <input
                   type="password"
@@ -127,33 +133,30 @@ export function PasswordResetPage({
               )}
 
               <button type="submit" disabled={submitting} className="btn btn-primary btn-sm w-full">
-                {submitting ? 'Resetting…' : 'Set new password'}
+                {submitting ? t('auth.resetting') : t('auth.setNewPassword')}
               </button>
             </form>
           ) : requestSent ? (
             <div className="space-y-3">
               <output className="alert alert-success alert-soft text-xs">
-                <span>
-                  If an account matches that username or email, password reset instructions have
-                  been sent.
-                </span>
+                <span>{t('auth.resetInstructionsSent')}</span>
               </output>
               <button
                 type="button"
                 className="btn btn-ghost btn-sm w-full border border-base-300"
                 onClick={() => onNavigate('/login')}
               >
-                Back to Sign in
+                {t('auth.backToSignIn')}
               </button>
             </div>
           ) : (
             <form onSubmit={handleRequestSubmit} className="space-y-3">
-              <p className="text-xs text-base-content/70">
-                Enter your username or email address to receive a single-use password reset link.
-              </p>
+              <p className="text-xs text-base-content/70">{t('auth.resetPrompt')}</p>
 
               <label className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-base-content/75">Username or email</span>
+                <span className="text-xs font-medium text-base-content/75">
+                  {t('auth.usernameOrEmail')}
+                </span>
                 <input
                   type="text"
                   required
@@ -175,11 +178,11 @@ export function PasswordResetPage({
                 disabled={submitting || !identifier.trim()}
                 className="btn btn-primary btn-sm w-full"
               >
-                {submitting ? 'Sending…' : 'Send reset link'}
+                {submitting ? t('common.sending') : t('auth.sendResetLink')}
               </button>
 
               <p className="text-center text-xs text-base-content/65 pt-1">
-                Remembered it?{' '}
+                {t('auth.rememberedIt')}{' '}
                 <a
                   href="/login"
                   onClick={(e) => {
@@ -189,7 +192,7 @@ export function PasswordResetPage({
                   }}
                   className="link link-primary font-medium"
                 >
-                  Sign in
+                  {t('common.signIn')}
                 </a>
               </p>
             </form>

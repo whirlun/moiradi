@@ -56,7 +56,7 @@ export function TagPage({
           </div>
         ) : allTags.length === 0 ? (
           <div className="card bg-base-100 border border-base-300 p-10 text-center text-sm text-base-content/60">
-            No tags have been created yet.
+            {t('tags.empty')}
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
@@ -95,12 +95,12 @@ export function TagPage({
         <ul>
           <li>
             <a href="/" onClick={handleLink('/')}>
-              Boards
+              {t('nav.boards')}
             </a>
           </li>
           <li>
             <a href="/tags" onClick={handleLink('/tags')}>
-              Tags
+              {t('nav.tags')}
             </a>
           </li>
           <li className="text-base-content/90 font-medium">#{tag?.name ?? slug}</li>
@@ -115,7 +115,9 @@ export function TagPage({
           >
             #{tag?.name ?? slug}
           </span>
-          <span className="text-xs text-base-content/60">{pagination.total} topics</span>
+          <span className="text-xs text-base-content/60">
+            {pagination.total} {t('common.topics')}
+          </span>
         </div>
       </header>
 
@@ -135,53 +137,59 @@ export function TagPage({
         </div>
       ) : threads.length === 0 ? (
         <div className="card bg-base-100 border border-base-300 p-10 text-center space-y-2">
-          <p className="text-sm text-base-content/70">No topics found with this tag.</p>
+          <p className="text-sm text-base-content/70">{t('tags.noTopics')}</p>
           <div>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate('/')}>
-              Back to Boards
+              {t('common.backToBoards')}
             </button>
           </div>
         </div>
       ) : (
         <div className="card bg-base-100 border border-base-300 divide-y divide-base-200">
-          {threads.map((t) => {
+          {threads.map((thread) => {
             const authorName =
-              t.author?.displayName ??
-              t.author?.username ??
-              (t.authorId !== null ? `Member #${t.authorId}` : 'Guest');
+              thread.author?.displayName ??
+              thread.author?.username ??
+              (thread.authorId !== null
+                ? `${t('common.member')} #${thread.authorId}`
+                : t('common.guest'));
             return (
               <div
-                key={t.id}
+                key={thread.id}
                 className="px-4 py-3.5 flex items-center justify-between gap-4 hover:bg-base-200/40 transition-colors"
               >
                 <div className="min-w-0 space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
-                    {t.pinScope !== 'none' && (
-                      <span className="badge badge-primary badge-soft badge-xs">Pinned</span>
+                    {thread.pinScope !== 'none' && (
+                      <span className="badge badge-primary badge-soft badge-xs">
+                        {t('forum.pinned')}
+                      </span>
                     )}
-                    {t.isFeatured && (
-                      <span className="badge badge-warning badge-soft badge-xs">Featured</span>
+                    {thread.isFeatured && (
+                      <span className="badge badge-warning badge-soft badge-xs">
+                        {t('forum.featured')}
+                      </span>
                     )}
                     <a
-                      href={`/t/${t.id}`}
-                      onClick={handleLink(`/t/${t.id}`)}
+                      href={`/t/${thread.id}`}
+                      onClick={handleLink(`/t/${thread.id}`)}
                       className="text-sm font-semibold text-base-content hover:text-primary truncate"
                     >
-                      {t.subject}
+                      {thread.subject}
                     </a>
                   </div>
                   <div className="text-xs text-base-content/60">
-                    {authorName} · <TimeLabel iso={t.lastPostAt} />
+                    {authorName} · <TimeLabel iso={thread.lastPostAt} />
                   </div>
                 </div>
                 <div className="flex items-center gap-5 shrink-0 text-xs text-base-content/60 tabular-nums">
                   <div className="text-right">
-                    <div className="font-semibold text-base-content">{t.repliesCount}</div>
-                    <div>Replies</div>
+                    <div className="font-semibold text-base-content">{thread.repliesCount}</div>
+                    <div>{t('common.repliesLabel')}</div>
                   </div>
                   <div className="text-right">
-                    <div className="font-semibold text-base-content">{t.viewsCount}</div>
-                    <div>Views</div>
+                    <div className="font-semibold text-base-content">{thread.viewsCount}</div>
+                    <div>{t('common.viewsLabel')}</div>
                   </div>
                 </div>
               </div>
