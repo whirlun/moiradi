@@ -2068,6 +2068,21 @@ function AppShell({
             setAdminError(err instanceof Error ? err.message : 'Unable to filter audit log.');
           }
         }}
+        onTogglePlugin={async (pluginId, enable) => {
+          try {
+            const res = enable
+              ? await store.api.adminEnablePlugin(pluginId)
+              : await store.api.adminDisablePlugin(pluginId);
+            setAdminPlugins(res.kernel.plugins);
+            void refreshDynamicSlots();
+            store.pushToast(
+              enable ? 'success' : 'info',
+              enable ? store.t('toast.pluginEnabled') : store.t('toast.pluginDisabled'),
+            );
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : store.t('toast.actionFailed'));
+          }
+        }}
         onNavigate={handleNavigate}
       />
     );

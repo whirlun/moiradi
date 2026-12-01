@@ -661,6 +661,8 @@ export interface ThemeAdminPluginItem {
   readonly version: string;
   readonly ring: number;
   readonly state: string;
+  readonly canToggle?: boolean;
+  readonly settings?: Readonly<Record<string, unknown>>;
 }
 
 export interface ThemeAdminSettingItem {
@@ -917,6 +919,7 @@ export interface AdminPageProps {
     roleSlug: 'admin' | 'moderator' | 'member',
   ) => Promise<void> | void;
   readonly onFilterAudit?: (action: string, targetType: string) => Promise<void> | void;
+  readonly onTogglePlugin?: (pluginId: string, enable: boolean) => Promise<void> | void;
   readonly onNavigate: (path: string) => void;
 }
 

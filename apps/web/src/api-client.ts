@@ -416,6 +416,30 @@ export class MoiradiApiClient {
     return this.request('GET', '/admin/plugins');
   }
 
+  async adminEnablePlugin(pluginId: string): Promise<{
+    readonly ok: boolean;
+    readonly kernel: { readonly plugins: readonly ThemeAdminPluginItem[] };
+  }> {
+    return this.request('POST', '/admin/plugins/enable', { pluginId });
+  }
+
+  async adminDisablePlugin(pluginId: string): Promise<{
+    readonly ok: boolean;
+    readonly kernel: { readonly plugins: readonly ThemeAdminPluginItem[] };
+  }> {
+    return this.request('POST', '/admin/plugins/disable', { pluginId });
+  }
+
+  async adminUpdatePluginSettings(
+    pluginId: string,
+    settings: Readonly<Record<string, unknown>>,
+  ): Promise<{
+    readonly ok: boolean;
+    readonly kernel: { readonly plugins: readonly ThemeAdminPluginItem[] };
+  }> {
+    return this.request('PATCH', '/admin/plugins/settings', { pluginId, settings });
+  }
+
   async adminListSettings(): Promise<{ readonly settings: readonly ThemeAdminSettingItem[] }> {
     return this.request('GET', '/admin/settings');
   }

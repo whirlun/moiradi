@@ -1627,6 +1627,102 @@ export function registerCoreApiRoutes(
       return { kernel: kernel.getStatus() };
     });
 
+    api.post(
+      '/api/v1/admin/plugins/enable',
+      {
+        schema: {
+          body: z.object({ pluginId: z.string().min(1).max(128) }),
+        },
+      },
+      async (request, reply) => {
+        const actor = getAdminActor(request, reply);
+        if (!actor) return;
+        if (!actor.isAdmin) {
+          return reply
+            .code(403)
+            .send({ error: 'FORBIDDEN', message: 'Administrator privileges are required.' });
+        }
+        try {
+          await kernel.enablePlugin(request.body.pluginId);
+          await adminService.recordAudit({
+            actorUserId: actor.userId,
+            action: 'plugin.enable',
+            targetType: 'plugin',
+            targetId: request.body.pluginId,
+            ip: actor.ip,
+          });
+          return { ok: true, kernel: kernel.getStatus() };
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
+    api.post(
+      '/api/v1/admin/plugins/disable',
+      {
+        schema: {
+          body: z.object({ pluginId: z.string().min(1).max(128) }),
+        },
+      },
+      async (request, reply) => {
+        const actor = getAdminActor(request, reply);
+        if (!actor) return;
+        if (!actor.isAdmin) {
+          return reply
+            .code(403)
+            .send({ error: 'FORBIDDEN', message: 'Administrator privileges are required.' });
+        }
+        try {
+          await kernel.disablePlugin(request.body.pluginId);
+          await adminService.recordAudit({
+            actorUserId: actor.userId,
+            action: 'plugin.disable',
+            targetType: 'plugin',
+            targetId: request.body.pluginId,
+            ip: actor.ip,
+          });
+          return { ok: true, kernel: kernel.getStatus() };
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
+    api.patch(
+      '/api/v1/admin/plugins/settings',
+      {
+        schema: {
+          body: z.object({
+            pluginId: z.string().min(1).max(128),
+            settings: z.record(z.string(), z.unknown()),
+          }),
+        },
+      },
+      async (request, reply) => {
+        const actor = getAdminActor(request, reply);
+        if (!actor) return;
+        if (!actor.isAdmin) {
+          return reply
+            .code(403)
+            .send({ error: 'FORBIDDEN', message: 'Administrator privileges are required.' });
+        }
+        try {
+          kernel.updatePluginSettings(request.body.pluginId, request.body.settings);
+          await adminService.recordAudit({
+            actorUserId: actor.userId,
+            action: 'plugin.settings_update',
+            targetType: 'plugin',
+            targetId: request.body.pluginId,
+            ip: actor.ip,
+          });
+          return { ok: true, kernel: kernel.getStatus() };
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
     if (extra?.themeRegistry) {
       const registry = extra.themeRegistry;
       api.get('/api/v1/admin/themes', async (request, reply) => {

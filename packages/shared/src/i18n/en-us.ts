@@ -520,6 +520,11 @@ export const EN_US_MESSAGES = {
   'admin.plugins.type': 'Type',
   'admin.plugins.version': 'Version',
   'admin.plugins.status': 'Status',
+  'admin.plugins.enable': 'Enable',
+  'admin.plugins.disable': 'Disable',
+  'admin.plugins.active': 'Active',
+  'admin.plugins.disabled': 'Disabled',
+  'admin.plugins.failed': 'Failed',
   'admin.audit.filterActionAria': 'Filter by action',
   'admin.audit.filterTypeAria': 'Filter by type',
   'admin.health.loading': 'Loading system health…',
@@ -541,6 +546,9 @@ export const EN_US_MESSAGES = {
   'admin.audit.act.themeActivate': 'Activated theme',
   'admin.audit.act.themeCheckpoint': 'Saved snapshot',
   'admin.audit.act.themeRollback': 'Restored snapshot',
+  'admin.audit.act.pluginEnable': 'Enabled plugin',
+  'admin.audit.act.pluginDisable': 'Disabled plugin',
+  'admin.audit.act.pluginSettings': 'Updated plugin settings',
 
   // Notification preference items
   'settings.notif.reply': 'Topic replies',
@@ -600,6 +608,8 @@ export const EN_US_MESSAGES = {
   'toast.filterDeleted': 'Filter deleted.',
   'toast.memberStatusSet': 'Member status set to {{status}}.',
   'toast.memberRoleSet': 'Member role set to {{role}}.',
+  'toast.pluginEnabled': 'Plugin enabled.',
+  'toast.pluginDisabled': 'Plugin disabled.',
   'toast.actionFailed': 'Action failed. Please try again.',
 } as const;
 

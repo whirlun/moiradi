@@ -520,6 +520,11 @@ export const ZH_CN_MESSAGES: Record<MessageKey, string> = {
   'admin.plugins.type': '类型',
   'admin.plugins.version': '版本',
   'admin.plugins.status': '状态',
+  'admin.plugins.enable': '启用',
+  'admin.plugins.disable': '禁用',
+  'admin.plugins.active': '已启用',
+  'admin.plugins.disabled': '已禁用',
+  'admin.plugins.failed': '异常',
   'admin.audit.filterActionAria': '按操作筛选',
   'admin.audit.filterTypeAria': '按类型筛选',
   'admin.health.loading': '正在加载系统健康状态…',
@@ -541,6 +546,9 @@ export const ZH_CN_MESSAGES: Record<MessageKey, string> = {
   'admin.audit.act.themeActivate': '启用主题',
   'admin.audit.act.themeCheckpoint': '保存快照',
   'admin.audit.act.themeRollback': '还原快照',
+  'admin.audit.act.pluginEnable': '启用插件',
+  'admin.audit.act.pluginDisable': '禁用插件',
+  'admin.audit.act.pluginSettings': '更新插件配置',
 
   // Notification preference items
   'settings.notif.reply': '主题回复',
@@ -600,5 +608,7 @@ export const ZH_CN_MESSAGES: Record<MessageKey, string> = {
   'toast.filterDeleted': '过滤规则已删除。',
   'toast.memberStatusSet': '成员状态已设为 {{status}}。',
   'toast.memberRoleSet': '成员角色已设为 {{role}}。',
+  'toast.pluginEnabled': '插件已启用。',
+  'toast.pluginDisabled': '插件已禁用。',
   'toast.actionFailed': '操作失败，请重试。',
 };

@@ -113,6 +113,9 @@ const AUDIT_ACTION_LABEL_KEYS: Record<string, MessageKey> = {
   'theme.activate': 'admin.audit.act.themeActivate',
   'theme.checkpoint': 'admin.audit.act.themeCheckpoint',
   'theme.rollback': 'admin.audit.act.themeRollback',
+  'plugin.enable': 'admin.audit.act.pluginEnable',
+  'plugin.disable': 'admin.audit.act.pluginDisable',
+  'plugin.settings_update': 'admin.audit.act.pluginSettings',
 };
 
 function formatSettingValue(key: string, val: unknown): string {
@@ -416,6 +419,7 @@ export function AdminPage({
   onUpdateUserStatus,
   onSetUserRole,
   onFilterAudit,
+  onTogglePlugin,
   onNavigate,
 }: AdminPageProps) {
   const { t } = useI18n();
@@ -2712,25 +2716,61 @@ export function AdminPage({
                     <th>{t('admin.plugins.type')}</th>
                     <th>{t('admin.plugins.version')}</th>
                     <th>{t('admin.plugins.status')}</th>
+                    <th />
                   </tr>
                 </thead>
                 <tbody>
-                  {plugins.map((p) => (
-                    <tr key={p.id}>
-                      <td className="font-medium">{formatPluginDisplayName(p.id)}</td>
-                      <td>
-                        <span className="badge badge-ghost badge-xs">
-                          {p.ring <= 1 ? t('admin.health.builtIn') : t('admin.health.extension')}
-                        </span>
-                      </td>
-                      <td className="font-mono text-xs">{p.version}</td>
-                      <td>
-                        <span className="badge badge-success badge-soft badge-xs capitalize">
-                          {p.state}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
+                  {plugins.map((p) => {
+                    const isActive = p.state === 'active';
+                    const isDisabled = p.state === 'disabled';
+                    const toggleable = (p.canToggle ?? p.ring > 1) && Boolean(onTogglePlugin);
+                    const stateLabel = isActive
+                      ? t('admin.plugins.active')
+                      : isDisabled
+                        ? t('admin.plugins.disabled')
+                        : p.state === 'failed'
+                          ? t('admin.plugins.failed')
+                          : p.state;
+                    return (
+                      <tr key={p.id}>
+                        <td className="font-medium">{p.name || formatPluginDisplayName(p.id)}</td>
+                        <td>
+                          <span className="badge badge-ghost badge-xs">
+                            {p.ring <= 1 ? t('admin.health.builtIn') : t('admin.health.extension')}
+                          </span>
+                        </td>
+                        <td className="font-mono text-xs">{p.version}</td>
+                        <td>
+                          <span
+                            className={`badge badge-xs ${
+                              isActive
+                                ? 'badge-success badge-soft'
+                                : isDisabled
+                                  ? 'badge-ghost'
+                                  : 'badge-warning badge-soft'
+                            }`}
+                          >
+                            {stateLabel}
+                          </span>
+                        </td>
+                        <td className="text-right whitespace-nowrap">
+                          {toggleable && onTogglePlugin && (
+                            <button
+                              type="button"
+                              onClick={() => void onTogglePlugin(p.id, !isActive)}
+                              className={`btn btn-xs ${
+                                isActive
+                                  ? 'btn-ghost border border-base-300 text-error'
+                                  : 'btn-primary'
+                              }`}
+                            >
+                              {isActive ? t('admin.plugins.disable') : t('admin.plugins.enable')}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
