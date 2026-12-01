@@ -299,3 +299,16 @@ export const pgMrContentFilters = pgTable(
   },
   (t) => [index('idx_mr_filters_enabled').on(t.isEnabled)],
 );
+
+export const pgMrSearchLogs = pgTable(
+  'mr_search_logs',
+  {
+    id: serial('id').primaryKey(),
+    queryNormalized: varchar('query_normalized', { length: 128 }).notNull(),
+    userId: integer('user_id'),
+    visitorKey: varchar('visitor_key', { length: 64 }).notNull(),
+    resultsCount: integer('results_count').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [index('idx_mr_search_logs_created_query').on(t.createdAt, t.queryNormalized)],
+);

@@ -317,3 +317,11 @@ export const mrAuditLog = mysqlTable(
     index('idx_mr_audit_created').on(t.createdAt),
   ],
 );
+
+export const mrDailyPageviews = mysqlTable('mr_daily_pageviews', {
+  statDate: varchar('stat_date', { length: 10 }).primaryKey(),
+  loggedInViews: int('logged_in_views', { unsigned: true }).notNull().default(0),
+  anonymousViews: int('anonymous_views', { unsigned: true }).notNull().default(0),
+  crawlerViews: int('crawler_views', { unsigned: true }).notNull().default(0),
+  updatedAt: datetime('updated_at').notNull(),
+});

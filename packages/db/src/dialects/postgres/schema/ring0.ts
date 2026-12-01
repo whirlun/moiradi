@@ -298,3 +298,11 @@ export const pgMrAuditLog = pgTable(
     index('idx_mr_audit_created').on(t.createdAt),
   ],
 );
+
+export const pgMrDailyPageviews = pgTable('mr_daily_pageviews', {
+  statDate: varchar('stat_date', { length: 10 }).primaryKey(),
+  loggedInViews: integer('logged_in_views').notNull().default(0),
+  anonymousViews: integer('anonymous_views').notNull().default(0),
+  crawlerViews: integer('crawler_views').notNull().default(0),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+});

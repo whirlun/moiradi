@@ -323,3 +323,16 @@ export const mrContentFilters = mysqlTable(
   },
   (t) => [index('idx_mr_filters_enabled').on(t.isEnabled)],
 );
+
+export const mrSearchLogs = mysqlTable(
+  'mr_search_logs',
+  {
+    id: int('id', { unsigned: true }).autoincrement().primaryKey(),
+    queryNormalized: varchar('query_normalized', { length: 128 }).notNull(),
+    userId: int('user_id', { unsigned: true }),
+    visitorKey: varchar('visitor_key', { length: 64 }).notNull(),
+    resultsCount: int('results_count', { unsigned: true }).notNull().default(0),
+    createdAt: datetime('created_at').notNull(),
+  },
+  (t) => [index('idx_mr_search_logs_created_query').on(t.createdAt, t.queryNormalized)],
+);
