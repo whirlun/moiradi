@@ -1,4 +1,4 @@
-import type { RenderMode } from '@moiradi/shared';
+import { type RenderMode, resolveLocale } from '@moiradi/shared';
 import type { ThemeAuthView, ThemeBootstrapData, ThemeForumNode } from '@moiradi/theme-sdk';
 import type { AppearanceSettings, MoiradiApiClient } from './api-client.js';
 import { QueryCache } from './query-cache.js';
@@ -17,6 +17,7 @@ export interface AppState {
   readonly authLoading: boolean;
   readonly activeThemeId: string;
   readonly colorScheme: string;
+  readonly locale: string;
   readonly renderMode: RenderMode;
   readonly appearance: AppearanceSettings | null;
   readonly forums: readonly ThemeForumNode[];
@@ -52,6 +53,16 @@ export class MoiradiAppStore {
         ? `${window.location.pathname}${window.location.search}`
         : '/');
 
+    let savedUserLocale: string | null = null;
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        savedUserLocale = window.localStorage.getItem('moiradi:locale');
+      }
+    } catch {
+      // Ignore storage access errors in restricted contexts
+    }
+    const initialLocale = resolveLocale(savedUserLocale ?? deps.bootstrap.locale);
+
     this.state = {
       siteName: deps.bootstrap.siteName,
       route: parseAppRoute(initialUrl),
@@ -59,6 +70,7 @@ export class MoiradiAppStore {
       authLoading: true,
       activeThemeId: deps.bootstrap.activeThemeId,
       colorScheme: deps.bootstrap.colorScheme,
+      locale: initialLocale,
       renderMode: deps.bootstrap.renderMode,
       appearance: null,
       forums: [],
@@ -225,6 +237,34 @@ export class MoiradiAppStore {
       } catch {
         // Keep local toggle responsive even if persistence is unavailable
       }
+    }
+  }
+
+  setLocale(locale: string, persistUserPref = true): void {
+    const resolved = resolveLocale(locale);
+    this.setState({ locale: resolved });
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = resolved;
+    }
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        if (persistUserPref) {
+          window.localStorage.setItem('moiradi:locale', resolved);
+        } else {
+          window.localStorage.removeItem('moiradi:locale');
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  setSiteName(siteName: string): void {
+    const trimmed = siteName.trim();
+    if (!trimmed) return;
+    this.setState({ siteName: trimmed });
+    if (typeof document !== 'undefined') {
+      document.title = trimmed;
     }
   }
 

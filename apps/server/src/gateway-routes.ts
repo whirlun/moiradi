@@ -1,4 +1,4 @@
-import type { ThemeStore } from '@moiradi/db';
+import type { AdminStore, ThemeStore } from '@moiradi/db';
 import {
   type MoiradiKernel,
   type RequestAuthContext,
@@ -24,6 +24,7 @@ export interface StranglerGatewayOptions {
   readonly kernel: MoiradiKernel;
   readonly themeRegistry: ThemeRegistry;
   readonly themeStore?: ThemeStore;
+  readonly adminStore?: AdminStore;
   readonly phpHostClient?: PhpHostClient;
   readonly vendorImportMap?: Readonly<Record<string, string>>;
   readonly onInvalidateCache?: (cacheKey: string) => void | Promise<void>;
@@ -185,10 +186,26 @@ export function registerStranglerGateway(
       });
     }
 
+    const [siteNameSetting, siteLocaleSetting] = options.adminStore
+      ? await Promise.all([
+          options.adminStore.getSetting('site.name').catch(() => null),
+          options.adminStore.getSetting('site.locale').catch(() => null),
+        ])
+      : [null, null];
+    const siteName =
+      typeof siteNameSetting?.valueJson === 'string' && siteNameSetting.valueJson.trim()
+        ? siteNameSetting.valueJson.trim()
+        : 'Moiradi';
+    const siteLocale =
+      typeof siteLocaleSetting?.valueJson === 'string' && siteLocaleSetting.valueJson.trim()
+        ? siteLocaleSetting.valueJson.trim()
+        : 'en-US';
+
     const html = renderNativeShellHtml({
-      title: 'Moiradi',
+      title: siteName,
       theme: activeTheme,
       colorScheme: appearance?.colorScheme ?? 'light',
+      locale: siteLocale,
       renderMode: options.renderMode,
       ...(options.vendorImportMap ? { extraImportMap: options.vendorImportMap } : {}),
       bootstrap: { initialPath: canonicalNativePath },

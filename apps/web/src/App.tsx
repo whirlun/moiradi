@@ -130,6 +130,7 @@ function AppShell({
   const unreadNotifications = useStoreSelector((s) => s.unreadNotifications);
   const unreadDms = useStoreSelector((s) => s.unreadDms);
   const colorScheme = useStoreSelector((s) => s.colorScheme);
+  const locale = useStoreSelector((s) => s.locale);
   const activeThemeId = useStoreSelector((s) => s.activeThemeId);
   const appearance = useStoreSelector((s) => s.appearance);
   const toasts = useStoreSelector((s) => s.toasts);
@@ -1757,6 +1758,12 @@ function AppShell({
         onUpdateSetting={async (key, value) => {
           try {
             await store.api.adminUpdateSetting(key, value);
+            if (key === 'site.locale' && typeof value === 'string') {
+              store.setLocale(value, false);
+            }
+            if (key === 'site.name' && typeof value === 'string') {
+              store.setSiteName(value);
+            }
             await loadAdminData();
             store.pushToast('success', 'Setting saved.');
           } catch (err) {
@@ -1768,6 +1775,12 @@ function AppShell({
           try {
             for (const { key, value } of updates) {
               await store.api.adminUpdateSetting(key, value);
+              if (key === 'site.locale' && typeof value === 'string') {
+                store.setLocale(value, false);
+              }
+              if (key === 'site.name' && typeof value === 'string') {
+                store.setSiteName(value);
+              }
             }
             await loadAdminData();
             store.pushToast('success', 'Settings saved.');
@@ -2191,11 +2204,13 @@ function AppShell({
       auth={auth}
       authLoading={authLoading}
       colorScheme={colorScheme}
+      locale={locale}
       unreadNotifications={unreadNotifications}
       unreadDms={unreadDms}
       toasts={toasts}
       onNavigate={handleNavigate}
       onToggleColorScheme={handleToggleColorScheme}
+      onChangeLocale={(nextLocale) => store.setLocale(nextLocale, true)}
       onLogout={handleLogout}
       onDismissToast={handleDismissToast}
       renderSlot={renderSlot}

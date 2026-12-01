@@ -5,6 +5,7 @@ const DEFAULT_BOOTSTRAP: ThemeBootstrapData = {
   renderMode: 'hybrid',
   activeThemeId: 'default-native',
   colorScheme: 'light',
+  locale: 'en-US',
   apiBaseUrl: '/api/v1',
 };
 
@@ -25,6 +26,7 @@ export function readBootstrapData(
       renderMode: parsed.renderMode ?? DEFAULT_BOOTSTRAP.renderMode,
       activeThemeId: parsed.activeThemeId ?? DEFAULT_BOOTSTRAP.activeThemeId,
       colorScheme: parsed.colorScheme ?? DEFAULT_BOOTSTRAP.colorScheme,
+      locale: parsed.locale ?? DEFAULT_BOOTSTRAP.locale ?? 'en-US',
       apiBaseUrl: parsed.apiBaseUrl ?? DEFAULT_BOOTSTRAP.apiBaseUrl,
       ...(Array.isArray(parsed.slots) ? { slots: parsed.slots } : {}),
     };

@@ -303,6 +303,7 @@ export async function createServer(options: CreateServerOptions = {}) {
     kernel,
     themeRegistry,
     ...(themeStore !== undefined ? { themeStore } : {}),
+    ...(adminStore !== undefined ? { adminStore } : {}),
     ...(options.phpHostClient !== undefined ? { phpHostClient: options.phpHostClient } : {}),
     ...(vendorImportMap !== undefined ? { vendorImportMap } : {}),
     ...(options.onInvalidateCache !== undefined
