@@ -11,6 +11,7 @@ import {
   type ForumStore,
   type ModerationStore,
   type NotificationStore,
+  type PluginKvStore,
   type SearchStore,
   type ThemeStore,
   type UserProfileStore,
@@ -24,6 +25,7 @@ import {
   createForumStore,
   createModerationStore,
   createNotificationStore,
+  createPluginKvStore,
   createSearchStore,
   createThemeStore,
   createUserProfileStore,
@@ -65,6 +67,7 @@ import { registerCoreApiRoutes } from './api-routes.js';
 import { registerAuthMiddlewareAndRoutes } from './auth-routes.js';
 import { registerCsrfGuard } from './csrf-guard.js';
 import { registerStranglerGateway } from './gateway-routes.js';
+import { registerPluginRoutes } from './plugin-routes.js';
 import { registerSlotRoutes } from './slot-routes.js';
 import { type StaticAssetsOptions, registerStaticAssetRoutes } from './static-assets.js';
 
@@ -86,6 +89,7 @@ export interface CreateServerOptions {
   readonly userProfileStore?: UserProfileStore;
   readonly moderationStore?: ModerationStore;
   readonly analyticsStore?: AnalyticsStore;
+  readonly pluginKvStore?: PluginKvStore;
   readonly themeRegistry?: ThemeRegistry;
   readonly userLookup?: UserLookupPort;
   readonly sessionSecret?: string;
@@ -144,6 +148,8 @@ export async function createServer(options: CreateServerOptions = {}) {
     options.moderationStore ?? (dbHandle ? createModerationStore(dbHandle) : undefined);
   const analyticsStore =
     options.analyticsStore ?? (dbHandle ? createAnalyticsStore(dbHandle) : undefined);
+  const pluginKvStore =
+    options.pluginKvStore ?? (dbHandle ? createPluginKvStore(dbHandle) : undefined);
 
   const themeRegistry = options.themeRegistry ?? new ThemeRegistry();
   if (!themeRegistry.get('default-native')) {
@@ -175,7 +181,9 @@ export async function createServer(options: CreateServerOptions = {}) {
         }
       : undefined);
 
-  const kernel = new MoiradiKernel();
+  const kernel = new MoiradiKernel({
+    ...(pluginKvStore !== undefined ? { pluginStorage: pluginKvStore } : {}),
+  });
 
   // Provide Ring-1 stores to plugins via kernel DI without leaking DB drivers
   const storeProviderPlugin = definePlugin({
@@ -274,6 +282,9 @@ export async function createServer(options: CreateServerOptions = {}) {
   });
   registerSlotRoutes(app, kernel, {
     ...(forumStore !== undefined ? { forumStore } : {}),
+    ...(adminStore !== undefined ? { adminStore } : {}),
+  });
+  registerPluginRoutes(app, kernel, {
     ...(adminStore !== undefined ? { adminStore } : {}),
   });
   if (options.staticAssets) {

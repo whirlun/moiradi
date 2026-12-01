@@ -1,0 +1,99 @@
+import type { AdminStore } from '@moiradi/db';
+import type { MoiradiKernel } from '@moiradi/kernel';
+import type { PluginHttpMethod } from '@moiradi/plugin-sdk';
+import { negotiateAcceptLanguage } from '@moiradi/shared';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+
+export interface PluginRoutesOptions {
+  readonly adminStore?: AdminStore;
+}
+
+const SUPPORTED_METHODS: readonly PluginHttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+
+function normalizeHeaders(
+  raw: FastifyRequest['headers'],
+): Readonly<Record<string, string | undefined>> {
+  const normalized: Record<string, string | undefined> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (Array.isArray(value)) {
+      normalized[key] = value.join(',');
+    } else if (typeof value === 'string') {
+      normalized[key] = value;
+    } else {
+      normalized[key] = undefined;
+    }
+  }
+  return normalized;
+}
+
+/**
+ * Registers the single generic `/api/v1/plugins/:pluginSlug/*` HTTP dispatcher.
+ * Plugins declare their own endpoints via `ctx.routes.get/post/put/patch/delete(...)`
+ * so the API server never hardcodes plugin-specific routes.
+ */
+export function registerPluginRoutes(
+  app: FastifyInstance,
+  kernel: MoiradiKernel,
+  options: PluginRoutesOptions = {},
+): void {
+  const handleDispatch = async (request: FastifyRequest, reply: FastifyReply) => {
+    const method = request.method.toUpperCase() as PluginHttpMethod;
+    if (!SUPPORTED_METHODS.includes(method)) {
+      return reply.code(405).send({
+        error: 'METHOD_NOT_ALLOWED',
+        message: `HTTP method "${request.method}" is not supported for plugin routes.`,
+      });
+    }
+
+    const params = (request.params ?? {}) as Record<string, string | undefined>;
+    const { pluginSlug = '' } = params;
+    const wildcard = params['*'] ?? '';
+    const subPath = wildcard ? `/${wildcard}` : '/';
+
+    const headers = normalizeHeaders(request.headers);
+    const siteLocale = options.adminStore
+      ? ((await options.adminStore.getSetting('site.locale')) as string | null)
+      : null;
+    const locale = negotiateAcceptLanguage(headers['accept-language'], siteLocale ?? undefined);
+
+    const response = await kernel.dispatchPluginRoute(pluginSlug, method, subPath, {
+      query: (request.query ?? {}) as Readonly<Record<string, unknown>>,
+      body: request.body,
+      headers,
+      auth: {
+        userId: request.auth?.userId ?? null,
+        username: request.auth?.username ?? null,
+        roleSlugs: request.auth?.roleSlugs ?? [],
+      },
+      locale,
+    });
+
+    if (!response) {
+      return reply.code(404).send({
+        error: 'NOT_FOUND',
+        message: 'Plugin route not found.',
+      });
+    }
+
+    if (response.headers) {
+      for (const [key, value] of Object.entries(response.headers)) {
+        void reply.header(key, value);
+      }
+    }
+
+    return reply.code(response.status ?? 200).send(response.body);
+  };
+
+  for (const method of SUPPORTED_METHODS) {
+    app.route({
+      method,
+      url: '/api/v1/plugins/:pluginSlug',
+      handler: handleDispatch,
+    });
+    app.route({
+      method,
+      url: '/api/v1/plugins/:pluginSlug/*',
+      handler: handleDispatch,
+    });
+  }
+}
