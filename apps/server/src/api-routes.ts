@@ -1,4 +1,6 @@
 import {
+  type AnalyticsStore,
+  type DailyPageviewDelta,
   type ModerationStore,
   type PublicUserProfile,
   type ThemeStore,
@@ -203,6 +205,11 @@ const adminAuditQuerySchema = paginationQuerySchema.extend({
 
 const adminStatsQuerySchema = z.object({
   days: z.coerce.number().int().min(7).max(90).default(30),
+});
+
+const adminStatsExportQuerySchema = z.object({
+  days: z.coerce.number().int().min(7).max(90).default(30),
+  format: z.enum(['csv', 'json']).default('csv'),
 });
 
 const adminThemeIdParamsSchema = z.object({
@@ -469,17 +476,56 @@ export function registerCoreApiRoutes(
     readonly themeStore?: ThemeStore;
     readonly userProfileStore?: UserProfileStore;
     readonly moderationStore?: ModerationStore;
+    readonly analyticsStore?: AnalyticsStore;
   },
 ): void {
   const api = app.withTypeProvider<ZodTypeProvider>();
+  const analyticsStore = extra?.analyticsStore;
 
-  // Lightweight daily pageview tracker for Admin Dashboard (logged-in / anonymous / crawlers)
+  // Buffered daily pageview tracker (flushed atomically to AnalyticsStore every 30s & on shutdown)
   const CRAWLER_UA_RE = /bot|crawl|spider|slurp|bingpreview|lighthouse|headless/i;
   const pageviewBuckets = new Map<
     string,
     { loggedIn: number; anonymous: number; crawlers: number }
   >();
-  let totalPageviews = 0;
+  let totalPageviewsFallback = 0;
+
+  const flushPageviewsNow = async (): Promise<void> => {
+    if (!analyticsStore || pageviewBuckets.size === 0) return;
+    const deltas: DailyPageviewDelta[] = [];
+    for (const [statDate, b] of pageviewBuckets.entries()) {
+      deltas.push({
+        statDate,
+        loggedIn: b.loggedIn,
+        anonymous: b.anonymous,
+        crawlers: b.crawlers,
+      });
+    }
+    pageviewBuckets.clear();
+    try {
+      await analyticsStore.flushDailyPageviews(deltas, new Date());
+    } catch {
+      // Restore deltas on transient DB failure so counts aren't lost
+      for (const d of deltas) {
+        const cur = pageviewBuckets.get(d.statDate) ?? { loggedIn: 0, anonymous: 0, crawlers: 0 };
+        cur.loggedIn += d.loggedIn;
+        cur.anonymous += d.anonymous;
+        cur.crawlers += d.crawlers;
+        pageviewBuckets.set(d.statDate, cur);
+      }
+    }
+  };
+
+  if (analyticsStore) {
+    const flushTimer = setInterval(() => {
+      void flushPageviewsNow();
+    }, 30_000);
+    flushTimer.unref();
+    app.addHook('onClose', async () => {
+      clearInterval(flushTimer);
+      await flushPageviewsNow();
+    });
+  }
 
   app.addHook('onResponse', async (request, reply) => {
     if (request.method !== 'GET' || reply.statusCode >= 400) return;
@@ -515,7 +561,7 @@ export function registerCoreApiRoutes(
     } else {
       bucket.anonymous += 1;
     }
-    totalPageviews += 1;
+    totalPageviewsFallback += 1;
   });
   const forumService = tryGetService<ForumService>(kernel, FORUM_SERVICE_TOKEN);
   const creditService = tryGetService<CreditService>(kernel, CREDIT_SERVICE_TOKEN);
@@ -1196,13 +1242,27 @@ export function registerCoreApiRoutes(
       { schema: { querystring: searchQuerySchema } },
       async (request, reply) => {
         try {
-          return await searchService.search({
+          const result = await searchService.search({
             query: request.query.q,
             ...(request.query.forumId !== undefined ? { forumId: request.query.forumId } : {}),
             ...(request.query.authorId !== undefined ? { authorId: request.query.authorId } : {}),
             ...(request.query.page !== undefined ? { page: request.query.page } : {}),
             ...(request.query.pageSize !== undefined ? { pageSize: request.query.pageSize } : {}),
           });
+          if (analyticsStore && request.query.q.trim()) {
+            const uid = request.auth?.userId ?? null;
+            const visitorKey = uid !== null ? `u:${uid}` : `ip:${request.ip}`;
+            void analyticsStore
+              .recordSearchQuery({
+                query: request.query.q,
+                userId: uid,
+                visitorKey,
+                resultsCount: result.total,
+                now: new Date(),
+              })
+              .catch(() => {});
+          }
+          return result;
         } catch (err) {
           return sendDomainError(reply, err);
         }
@@ -1350,6 +1410,107 @@ export function registerCoreApiRoutes(
       },
     );
 
+    const buildAdminStatsPayload = async (
+      actor: NonNullable<ReturnType<typeof getAdminActor>>,
+      days: number,
+    ) => {
+      await flushPageviewsNow();
+      const now = new Date();
+      const [base, persistedPv, persistedTotalPv, topSearches, communityHealth] = await Promise.all(
+        [
+          adminService.getDashboardStats(actor, days),
+          analyticsStore
+            ? analyticsStore.listDailyPageviews(Math.max(days, 30), now)
+            : Promise.resolve([]),
+          analyticsStore ? analyticsStore.getTotalPageviews() : Promise.resolve(0),
+          analyticsStore ? analyticsStore.listTopSearchQueries(days, 10, now) : Promise.resolve([]),
+          analyticsStore
+            ? analyticsStore.getCommunityHealthExtras(now)
+            : Promise.resolve({
+                dau: 0,
+                mau: 0,
+                unansweredTopics: 0,
+                uploadsCount: 0,
+                uploadsBytes: 0,
+              }),
+        ],
+      );
+
+      const mergedPv = new Map<string, { loggedIn: number; anonymous: number; crawlers: number }>();
+      for (const row of persistedPv) {
+        mergedPv.set(row.date, {
+          loggedIn: row.loggedIn,
+          anonymous: row.anonymous,
+          crawlers: row.crawlers,
+        });
+      }
+      let unflushedTotal = 0;
+      for (const [date, b] of pageviewBuckets.entries()) {
+        const cur = mergedPv.get(date) ?? { loggedIn: 0, anonymous: 0, crawlers: 0 };
+        cur.loggedIn += b.loggedIn;
+        cur.anonymous += b.anonymous;
+        cur.crawlers += b.crawlers;
+        mergedPv.set(date, cur);
+        unflushedTotal += b.loggedIn + b.anonymous + b.crawlers;
+      }
+
+      const todayKey = toUtcDayKey(now);
+      const dayKeys: string[] = [];
+      for (let i = days - 1; i >= 0; i--) {
+        dayKeys.push(toUtcDayKey(new Date(now.getTime() - i * 86_400_000)));
+      }
+      let pvToday = 0;
+      let pv7d = 0;
+      let pv30d = 0;
+      for (let i = 0; i < 30; i++) {
+        const k = toUtcDayKey(new Date(now.getTime() - i * 86_400_000));
+        const b = mergedPv.get(k);
+        if (!b) continue;
+        const sum = b.loggedIn + b.anonymous + b.crawlers;
+        if (k === todayKey) pvToday = sum;
+        if (i < 7) pv7d += sum;
+        pv30d += sum;
+      }
+      const pageviewsSeries = dayKeys.map((date) => {
+        const b = mergedPv.get(date);
+        return {
+          date,
+          loggedIn: b?.loggedIn ?? 0,
+          anonymous: b?.anonymous ?? 0,
+          crawlers: b?.crawlers ?? 0,
+        };
+      });
+      const emptyRow = { today: 0, last7d: 0, last30d: 0, total: 0 };
+      const totalPv = analyticsStore ? persistedTotalPv + unflushedTotal : totalPageviewsFallback;
+
+      return {
+        days,
+        pageviews: pageviewsSeries,
+        daily:
+          base?.daily ?? dayKeys.map((date) => ({ date, newUsers: 0, newTopics: 0, newPosts: 0 })),
+        metrics: {
+          pageviews: {
+            today: pvToday,
+            last7d: pv7d,
+            last30d: pv30d,
+            total: totalPv,
+          },
+          newUsers: base?.metrics.newUsers ?? emptyRow,
+          newTopics: base?.metrics.newTopics ?? emptyRow,
+          newPosts: base?.metrics.newPosts ?? emptyRow,
+        },
+        memberBreakdown: base?.memberBreakdown ?? {
+          admins: 0,
+          moderators: 0,
+          active: 0,
+          suspended: 0,
+          banned: 0,
+        },
+        topSearches,
+        communityHealth,
+      };
+    };
+
     api.get(
       '/api/v1/admin/stats',
       { schema: { querystring: adminStatsQuerySchema } },
@@ -1357,61 +1518,46 @@ export function registerCoreApiRoutes(
         const actor = getAdminActor(request, reply);
         if (!actor) return;
         try {
-          const days = request.query.days;
-          const now = new Date();
-          const base = await adminService.getDashboardStats(actor, days);
-          const todayKey = toUtcDayKey(now);
-          const dayKeys: string[] = [];
-          for (let i = days - 1; i >= 0; i--) {
-            dayKeys.push(toUtcDayKey(new Date(now.getTime() - i * 86_400_000)));
+          return await buildAdminStatsPayload(actor, request.query.days);
+        } catch (err) {
+          return sendDomainError(reply, err);
+        }
+      },
+    );
+
+    api.get(
+      '/api/v1/admin/stats/export',
+      { schema: { querystring: adminStatsExportQuerySchema } },
+      async (request, reply) => {
+        const actor = getAdminActor(request, reply);
+        if (!actor) return;
+        try {
+          const payload = await buildAdminStatsPayload(actor, request.query.days);
+          if (request.query.format === 'json') {
+            return reply
+              .header('Content-Type', 'application/json; charset=utf-8')
+              .header(
+                'Content-Disposition',
+                `attachment; filename="moiradi-stats-${payload.days}d.json"`,
+              )
+              .send(JSON.stringify(payload, null, 2));
           }
-          let pvToday = 0;
-          let pv7d = 0;
-          let pv30d = 0;
-          for (let i = 0; i < 30; i++) {
-            const k = toUtcDayKey(new Date(now.getTime() - i * 86_400_000));
-            const b = pageviewBuckets.get(k);
-            if (!b) continue;
-            const sum = b.loggedIn + b.anonymous + b.crawlers;
-            if (k === todayKey) pvToday = sum;
-            if (i < 7) pv7d += sum;
-            pv30d += sum;
-          }
-          const pageviewsSeries = dayKeys.map((date) => {
-            const b = pageviewBuckets.get(date);
-            return {
-              date,
-              loggedIn: b?.loggedIn ?? 0,
-              anonymous: b?.anonymous ?? 0,
-              crawlers: b?.crawlers ?? 0,
-            };
-          });
-          const emptyRow = { today: 0, last7d: 0, last30d: 0, total: 0 };
-          return {
-            days,
-            pageviews: pageviewsSeries,
-            daily:
-              base?.daily ??
-              dayKeys.map((date) => ({ date, newUsers: 0, newTopics: 0, newPosts: 0 })),
-            metrics: {
-              pageviews: {
-                today: pvToday,
-                last7d: pv7d,
-                last30d: pv30d,
-                total: totalPageviews,
-              },
-              newUsers: base?.metrics.newUsers ?? emptyRow,
-              newTopics: base?.metrics.newTopics ?? emptyRow,
-              newPosts: base?.metrics.newPosts ?? emptyRow,
-            },
-            memberBreakdown: base?.memberBreakdown ?? {
-              admins: 0,
-              moderators: 0,
-              active: 0,
-              suspended: 0,
-              banned: 0,
-            },
-          };
+          const dailyByDate = new Map(payload.daily.map((d) => [d.date, d]));
+          const lines = [
+            'date,logged_in_views,anonymous_views,crawler_views,total_views,new_members,new_topics,new_posts',
+            ...payload.pageviews.map((p) => {
+              const act = dailyByDate.get(p.date);
+              const total = p.loggedIn + p.anonymous + p.crawlers;
+              return `${p.date},${p.loggedIn},${p.anonymous},${p.crawlers},${total},${act?.newUsers ?? 0},${act?.newTopics ?? 0},${act?.newPosts ?? 0}`;
+            }),
+          ];
+          return reply
+            .header('Content-Type', 'text/csv; charset=utf-8')
+            .header(
+              'Content-Disposition',
+              `attachment; filename="moiradi-stats-${payload.days}d.csv"`,
+            )
+            .send(lines.join('\n'));
         } catch (err) {
           return sendDomainError(reply, err);
         }

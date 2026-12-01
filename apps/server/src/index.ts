@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   type AdminStore,
+  type AnalyticsStore,
   type AttachmentStore,
   type CreditStore,
   type DbHandle,
@@ -14,6 +15,7 @@ import {
   type ThemeStore,
   type UserProfileStore,
   createAdminStore,
+  createAnalyticsStore,
   createAttachmentStore,
   createAuthStore,
   createCreditStore,
@@ -82,6 +84,7 @@ export interface CreateServerOptions {
   readonly themeStore?: ThemeStore;
   readonly userProfileStore?: UserProfileStore;
   readonly moderationStore?: ModerationStore;
+  readonly analyticsStore?: AnalyticsStore;
   readonly themeRegistry?: ThemeRegistry;
   readonly userLookup?: UserLookupPort;
   readonly sessionSecret?: string;
@@ -137,6 +140,8 @@ export async function createServer(options: CreateServerOptions = {}) {
     options.userProfileStore ?? (dbHandle ? createUserProfileStore(dbHandle) : undefined);
   const moderationStore =
     options.moderationStore ?? (dbHandle ? createModerationStore(dbHandle) : undefined);
+  const analyticsStore =
+    options.analyticsStore ?? (dbHandle ? createAnalyticsStore(dbHandle) : undefined);
 
   const themeRegistry = options.themeRegistry ?? new ThemeRegistry();
   if (!themeRegistry.get('default-native')) {
@@ -258,6 +263,7 @@ export async function createServer(options: CreateServerOptions = {}) {
     ...(themeStore !== undefined ? { themeStore } : {}),
     ...(userProfileStore !== undefined ? { userProfileStore } : {}),
     ...(moderationStore !== undefined ? { moderationStore } : {}),
+    ...(analyticsStore !== undefined ? { analyticsStore } : {}),
   });
   if (options.staticAssets) {
     registerStaticAssetRoutes(app, options.staticAssets);

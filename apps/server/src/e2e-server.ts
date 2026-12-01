@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   type AdminStore,
+  type AnalyticsStore,
   type AnnouncementRecord,
   type AttachmentRecord,
   type AttachmentStore,
@@ -35,6 +36,7 @@ import {
   type UserNotificationPrefs,
   type UserProfileStore,
   buildAdminDashboardStats,
+  toUtcDayKey,
 } from '@moiradi/db';
 import {
   type AuthSessionRecord,
@@ -1582,6 +1584,105 @@ async function main() {
     },
   };
 
+  const dailyPageviewsMap = new Map<
+    string,
+    { loggedIn: number; anonymous: number; crawlers: number }
+  >();
+  const searchLogsList: {
+    readonly term: string;
+    readonly visitorKey: string;
+    readonly createdAt: Date;
+  }[] = [];
+
+  const analyticsStore: AnalyticsStore = {
+    async flushDailyPageviews(deltas) {
+      for (const d of deltas) {
+        const cur = dailyPageviewsMap.get(d.statDate) ?? {
+          loggedIn: 0,
+          anonymous: 0,
+          crawlers: 0,
+        };
+        cur.loggedIn += d.loggedIn;
+        cur.anonymous += d.anonymous;
+        cur.crawlers += d.crawlers;
+        dailyPageviewsMap.set(d.statDate, cur);
+      }
+    },
+    async listDailyPageviews(days, nowDate) {
+      const since = toUtcDayKey(new Date(nowDate.getTime() - (Math.max(1, days) - 1) * 86_400_000));
+      return [...dailyPageviewsMap.entries()]
+        .filter(([date]) => date >= since)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([date, b]) => ({ date, ...b }));
+    },
+    async getTotalPageviews() {
+      let total = 0;
+      for (const b of dailyPageviewsMap.values()) {
+        total += b.loggedIn + b.anonymous + b.crawlers;
+      }
+      return total;
+    },
+    async recordSearchQuery(input) {
+      const term = input.query.trim().toLowerCase().slice(0, 128);
+      if (!term) return;
+      searchLogsList.push({ term, visitorKey: input.visitorKey, createdAt: input.now });
+    },
+    async listTopSearchQueries(days, limit, nowDate) {
+      const since = nowDate.getTime() - Math.max(1, days) * 86_400_000;
+      const byTerm = new Map<string, { searches: number; visitors: Set<string> }>();
+      for (const row of searchLogsList) {
+        if (row.createdAt.getTime() < since) continue;
+        const cur = byTerm.get(row.term) ?? { searches: 0, visitors: new Set<string>() };
+        cur.searches += 1;
+        cur.visitors.add(row.visitorKey);
+        byTerm.set(row.term, cur);
+      }
+      return [...byTerm.entries()]
+        .map(([term, v]) => ({ term, searches: v.searches, uniqueUsers: v.visitors.size }))
+        .sort((a, b) => b.searches - a.searches)
+        .slice(0, limit);
+    },
+    async getCommunityHealthExtras(nowDate) {
+      const since1d = nowDate.getTime() - 86_400_000;
+      const since30d = nowDate.getTime() - 30 * 86_400_000;
+      const dauUsers = new Set<number>();
+      const mauUsers = new Set<number>();
+      for (const p of posts.values()) {
+        if (p.authorId === null) continue;
+        const ms = p.createdAt.getTime();
+        if (ms >= since1d) dauUsers.add(p.authorId);
+        if (ms >= since30d) mauUsers.add(p.authorId);
+      }
+      let unansweredTopics = 0;
+      for (const th of threads.values()) {
+        if (th.status === 'published' && th.repliesCount === 0) unansweredTopics += 1;
+      }
+      let uploadsBytes = 0;
+      for (const a of attachments.values()) {
+        uploadsBytes += a.fileSize;
+      }
+      return {
+        dau: dauUsers.size,
+        mau: mauUsers.size,
+        unansweredTopics,
+        uploadsCount: attachments.size,
+        uploadsBytes,
+      };
+    },
+    async pruneOldAnalytics(retentionDays, nowDate) {
+      const cutoff = nowDate.getTime() - Math.max(7, retentionDays) * 86_400_000;
+      const cutoffKey = toUtcDayKey(new Date(cutoff));
+      let deletedRows = 0;
+      for (const key of dailyPageviewsMap.keys()) {
+        if (key < cutoffKey) {
+          dailyPageviewsMap.delete(key);
+          deletedRows += 1;
+        }
+      }
+      return { deletedRows };
+    },
+  };
+
   const { app } = await createServer({
     autoConnectDb: false,
     renderMode: 'all-native',
@@ -1598,6 +1699,7 @@ async function main() {
     themeStore,
     userProfileStore,
     moderationStore,
+    analyticsStore,
     themeRegistry,
     staticAssets: {
       themesRootDir: path.resolve(repoRoot, 'themes'),
