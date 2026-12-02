@@ -21,6 +21,7 @@
     "@moiradi/plugin-forum": "workspace:*",
     "@moiradi/plugin-notifications": "workspace:*",
     "@moiradi/plugin-php-compat": "workspace:*",
+    "@moiradi/plugin-polls": "workspace:*",
     "@moiradi/plugin-sdk": "workspace:*",
     "@moiradi/plugin-search": "workspace:*",
     "@moiradi/shared": "workspace:*",

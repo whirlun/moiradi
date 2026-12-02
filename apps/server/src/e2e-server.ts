@@ -48,6 +48,7 @@ import {
 } from '@moiradi/kernel';
 import { MemoryStorageDriver } from '@moiradi/plugin-attachments';
 import { checkinPlugin } from '@moiradi/plugin-checkin';
+import { pollsPlugin } from '@moiradi/plugin-polls';
 import { createServer } from './index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1702,7 +1703,7 @@ async function main() {
     moderationStore,
     analyticsStore,
     themeRegistry,
-    extraPlugins: [checkinPlugin],
+    extraPlugins: [checkinPlugin, pollsPlugin],
     staticAssets: {
       themesRootDir: path.resolve(repoRoot, 'themes'),
       webDistDir: path.resolve(repoRoot, 'apps/web/dist'),
