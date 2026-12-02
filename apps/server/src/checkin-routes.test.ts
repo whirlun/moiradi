@@ -130,7 +130,23 @@ describe('/api/v1/plugins/checkin/* endpoints & live slot transition', () => {
       });
       expect(afterBody.slots['forum.top']).toEqual([]);
 
-      // Disabling plugin gates endpoints with 503 PLUGIN_DISABLED
+      // Standalone plugin page /p/checkin resolves status card + leaderboard list
+      const pageRes = await app.inject({
+        method: 'GET',
+        url: '/api/v1/plugin-pages/checkin',
+        headers: { cookie: cookieHeader, 'x-moiradi-locale': 'zh-CN' },
+      });
+      expect(pageRes.statusCode).toBe(200);
+      const pageBody = pageRes.json() as {
+        slug: string;
+        title: string;
+        nodes: Array<{ kind: string }>;
+      };
+      expect(pageBody.slug).toBe('checkin');
+      expect(pageBody.title).toContain('每日签到');
+      expect(pageBody.nodes.some((n) => n.kind === 'list')).toBe(true);
+
+      // Disabling plugin gates endpoints with 503 PLUGIN_DISABLED and tears down /p/checkin
       await kernel.disablePlugin(CHECKIN_PLUGIN_ID);
       const disabledRes = await app.inject({
         method: 'GET',
@@ -139,6 +155,13 @@ describe('/api/v1/plugins/checkin/* endpoints & live slot transition', () => {
       });
       expect(disabledRes.statusCode).toBe(503);
       expect(disabledRes.json()).toMatchObject({ error: 'PLUGIN_DISABLED' });
+
+      const disabledPageRes = await app.inject({
+        method: 'GET',
+        url: '/api/v1/plugin-pages/checkin',
+        headers: { cookie: cookieHeader },
+      });
+      expect(disabledPageRes.statusCode).toBe(404);
     } finally {
       await app.close();
     }

@@ -99,6 +99,25 @@ describe('/api/v1/plugins/polls/* endpoints & thread.above_posts slot lifecycle'
       const alice = await loginAs('alice');
       const bob = await loginAs('bob');
 
+      // Before creating a poll: thread.above_posts exposes a collapsible "Add Poll" form
+      const emptySlotRes = await app.inject({
+        method: 'GET',
+        url: '/api/v1/slots?names=thread.above_posts&threadId=55',
+        headers: { cookie: alice.cookie, 'x-moiradi-locale': 'zh-CN' },
+      });
+      expect(emptySlotRes.statusCode).toBe(200);
+      const emptyItems =
+        (
+          emptySlotRes.json() as {
+            slots: Record<string, Array<{ kind: string; collapsible?: boolean }>>;
+          }
+        ).slots['thread.above_posts'] ?? [];
+      expect(emptyItems[0]).toMatchObject({ kind: 'form', collapsible: true });
+
+      // Kernel status exposes auto-introspected settingsFields for AdminCP
+      const pluginStatus = kernel.getStatus().plugins.find((p) => p.id === POLLS_PLUGIN_ID);
+      expect(pluginStatus?.settingsFields.some((f) => f.key === 'maxOptions')).toBe(true);
+
       // Alice creates a poll on thread #55 with hidden pre-vote results
       const createRes = await app.inject({
         method: 'POST',
@@ -179,7 +198,7 @@ describe('/api/v1/plugins/polls/* endpoints & thread.above_posts slot lifecycle'
       });
       expect(dupRes.statusCode).toBe(409);
 
-      // After voting: thread.above_posts shows only the summary card (no vote buttons)
+      // After voting: thread.above_posts shows the visual progress bar results (no vote buttons)
       const slotAfter = await app.inject({
         method: 'GET',
         url: '/api/v1/slots?names=thread.above_posts&threadId=55',
@@ -190,7 +209,7 @@ describe('/api/v1/plugins/polls/* endpoints & thread.above_posts slot lifecycle'
           'thread.above_posts'
         ] ?? [];
       expect(itemsAfter).toHaveLength(1);
-      expect(itemsAfter[0]?.kind).toBe('card');
+      expect(itemsAfter[0]?.kind).toBe('progress');
 
       // Alice closes the poll
       const closeRes = await app.inject({

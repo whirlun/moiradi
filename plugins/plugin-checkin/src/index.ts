@@ -15,6 +15,19 @@ export const CHECKIN_CATALOGS: ScopedLocaleCatalogs = {
     cardTitle: 'Keep your community streak going!',
     cardBody: 'Claim +{{pts}} points today using the Check in button in the header.',
     toastClaimed: 'Checked in! Day {{streak}} streak (+{{pts}} pts).',
+    pageTitle: 'Daily Check-in & Leaderboard',
+    pageDesc: 'Build your daily streak and earn community points.',
+    statusCheckedInTitle: 'You are checked in today!',
+    statusCheckedInBody:
+      'Current streak: {{streak}} days · Total check-ins: {{total}} · Total points: {{pts}}',
+    statusNotCheckedInTitle: 'Ready to claim today’s check-in?',
+    statusNotCheckedInBody: 'Claim +{{pts}} points now to extend your streak.',
+    leaderboardTitle: 'Top Streaks',
+    leaderboardBadge: 'Leaderboard',
+    leaderboardEmpty: 'No check-ins recorded yet. Be the first!',
+    memberLabel: 'Member #{{id}}',
+    memberMeta: 'Longest {{longest}}d · Total {{total}}',
+    streakMetric: '{{streak}}d streak',
   },
   'zh-CN': {
     btnClaim: '每日签到 (+{{pts}})',
@@ -23,6 +36,18 @@ export const CHECKIN_CATALOGS: ScopedLocaleCatalogs = {
     cardTitle: '今日还未签到',
     cardBody: '点击顶部“每日签到”按钮即可领取 +{{pts}} 积分奖励。',
     toastClaimed: '签到成功！已连续签到 {{streak}} 天（+{{pts}} 积分）。',
+    pageTitle: '每日签到与排行榜',
+    pageDesc: '坚持每日签到，累计连续天数赢取社区积分。',
+    statusCheckedInTitle: '今日已完成签到！',
+    statusCheckedInBody: '当前连续 {{streak}} 天 · 累计签到 {{total}} 次 · 共获 {{pts}} 积分',
+    statusNotCheckedInTitle: '今日尚未签到',
+    statusNotCheckedInBody: '立即签到即可领取 +{{pts}} 积分奖励。',
+    leaderboardTitle: '连续签到榜',
+    leaderboardBadge: '排行榜',
+    leaderboardEmpty: '暂无签到记录，快来成为第一位吧！',
+    memberLabel: '成员 #{{id}}',
+    memberMeta: '最高连续 {{longest}} 天 · 累计 {{total}} 次',
+    streakMetric: '连续 {{streak}} 天',
   },
 };
 
@@ -124,6 +149,7 @@ export const checkinPlugin = definePlugin({
             id: 'checkin-done',
             label: t('badgeCheckedIn', { streak: status.currentStreak }),
             tone: 'success',
+            href: '/p/checkin',
           };
         }
         return {
@@ -159,6 +185,80 @@ export const checkinPlugin = definePlugin({
           title: t('cardTitle'),
           body: t('cardBody', { pts: status.nextPoints }),
           tone: 'primary',
+          ctaLabel: t('leaderboardBadge'),
+          ctaHref: '/p/checkin',
+        };
+      },
+    });
+
+    ctx.pages.register({
+      slug: 'checkin',
+      resolve: async (viewer) => {
+        const t = ctx.i18n.createTranslator(viewer.locale, CHECKIN_CATALOGS);
+        const [status, leaders] = await Promise.all([
+          viewer.userId !== null ? service.getStatus(viewer.userId) : Promise.resolve(null),
+          service.getLeaderboard(20),
+        ]);
+
+        const nodes = [];
+        if (status) {
+          if (status.checkedInToday) {
+            nodes.push({
+              kind: 'card' as const,
+              id: 'checkin-page-status',
+              badge: t('cardBadge'),
+              title: t('statusCheckedInTitle'),
+              body: t('statusCheckedInBody', {
+                streak: status.currentStreak,
+                total: status.totalCheckins,
+                pts: status.totalPointsAwarded,
+              }),
+              tone: 'success' as const,
+            });
+          } else {
+            nodes.push(
+              {
+                kind: 'card' as const,
+                id: 'checkin-page-status',
+                badge: t('cardBadge'),
+                title: t('statusNotCheckedInTitle'),
+                body: t('statusNotCheckedInBody', { pts: status.nextPoints }),
+                tone: 'primary' as const,
+              },
+              {
+                kind: 'action' as const,
+                id: 'checkin-page-claim',
+                label: t('btnClaim', { pts: status.nextPoints }),
+                actionEndpoint: '/api/v1/plugins/checkin/claim',
+                method: 'POST' as const,
+                tone: 'primary' as const,
+              },
+            );
+          }
+        }
+
+        nodes.push({
+          kind: 'list' as const,
+          id: 'checkin-page-leaderboard',
+          title: t('leaderboardTitle'),
+          badge: t('leaderboardBadge'),
+          emptyLabel: t('leaderboardEmpty'),
+          items: leaders.map((entry, idx) => ({
+            id: `u-${entry.userId}`,
+            rank: idx + 1,
+            primary: t('memberLabel', { id: entry.userId }),
+            secondary: t('memberMeta', {
+              longest: entry.longestStreak,
+              total: entry.totalCheckins,
+            }),
+            metric: t('streakMetric', { streak: entry.currentStreak }),
+          })),
+        });
+
+        return {
+          title: t('pageTitle'),
+          description: t('pageDesc'),
+          nodes,
         };
       },
     });
