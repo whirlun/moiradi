@@ -73,6 +73,25 @@ export interface SlotRegistryView {
   register(slotName: string, registration: SlotRegistration): void;
 }
 
+export interface PluginPageRegistration {
+  readonly slug: string;
+  readonly resolve: (context: SlotViewerContext) =>
+    | {
+        readonly title: string;
+        readonly description?: string;
+        readonly nodes: readonly SlotNode[];
+      }
+    | Promise<{
+        readonly title: string;
+        readonly description?: string;
+        readonly nodes: readonly SlotNode[];
+      }>;
+}
+
+export interface PluginPageRegistryView {
+  register(page: PluginPageRegistration): void;
+}
+
 export interface PluginI18nView {
   createTranslator(locale?: string | null, customCatalogs?: ScopedLocaleCatalogs): Translator;
   registerLocale(descriptor: LocaleDescriptor, messages?: Readonly<Record<string, string>>): void;
@@ -157,6 +176,7 @@ export interface PluginContext<TSettings = Record<string, unknown>> {
   readonly events: EventRegistryView;
   readonly hooks: HookRegistryView;
   readonly slots: SlotRegistryView;
+  readonly pages: PluginPageRegistryView;
   readonly routes: PluginRouteRegistryView;
   readonly storage: PluginStorageView;
   readonly i18n: PluginI18nView;

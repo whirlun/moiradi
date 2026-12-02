@@ -52,13 +52,96 @@ export interface SlotCardNode {
   readonly ctaHref?: string;
 }
 
+export interface SlotFormFieldOption {
+  readonly value: string;
+  readonly label: string;
+}
+
+export interface SlotFormField {
+  readonly name: string;
+  readonly kind: 'text' | 'textarea' | 'number' | 'checkbox' | 'select' | 'checkbox_group';
+  readonly label: string;
+  readonly placeholder?: string;
+  readonly required?: boolean;
+  readonly defaultValue?: string | number | boolean | readonly string[];
+  readonly min?: number;
+  readonly max?: number;
+  readonly maxLength?: number;
+  readonly rows?: number;
+  /** For `textarea`: splits non-empty trimmed lines into a `string[]` payload field. */
+  readonly splitLines?: boolean;
+  /** For `select` and `checkbox_group`. */
+  readonly options?: readonly SlotFormFieldOption[];
+  /** For `checkbox_group`: maximum selectable items. */
+  readonly maxSelect?: number;
+}
+
+export interface SlotFormNode {
+  readonly kind: 'form';
+  readonly id?: string;
+  readonly title: string;
+  readonly description?: string;
+  readonly collapsible?: boolean;
+  readonly toggleLabel?: string;
+  readonly submitLabel: string;
+  readonly actionEndpoint: string;
+  readonly method?: 'POST';
+  readonly tone?: SlotTone;
+  readonly fields: readonly SlotFormField[];
+}
+
+export interface SlotProgressItem {
+  readonly id?: string;
+  readonly label: string;
+  readonly value: number;
+  readonly max: number;
+  readonly caption?: string;
+  readonly highlight?: boolean;
+}
+
+export interface SlotProgressNode {
+  readonly kind: 'progress';
+  readonly id?: string;
+  readonly title: string;
+  readonly badge?: string;
+  readonly description?: string;
+  readonly tone?: SlotTone;
+  readonly items: readonly SlotProgressItem[];
+}
+
+export interface SlotListItem {
+  readonly id?: string;
+  readonly rank?: number;
+  readonly primary: string;
+  readonly secondary?: string;
+  readonly metric?: string;
+  readonly href?: string;
+}
+
+export interface SlotListNode {
+  readonly kind: 'list';
+  readonly id?: string;
+  readonly title: string;
+  readonly badge?: string;
+  readonly emptyLabel?: string;
+  readonly items: readonly SlotListItem[];
+}
+
 export interface SlotHtmlNode {
   readonly kind: 'html';
   readonly id?: string;
   readonly html: string;
 }
 
-export type SlotNode = SlotBadgeNode | SlotLinkNode | SlotActionNode | SlotCardNode | SlotHtmlNode;
+export type SlotNode =
+  | SlotBadgeNode
+  | SlotLinkNode
+  | SlotActionNode
+  | SlotCardNode
+  | SlotFormNode
+  | SlotProgressNode
+  | SlotListNode
+  | SlotHtmlNode;
 
 export type ResolvedSlotItem = SlotNode & {
   readonly pluginId: string;
@@ -66,6 +149,25 @@ export type ResolvedSlotItem = SlotNode & {
 
 export interface SlotsApiResponse {
   readonly slots: Readonly<Record<string, readonly ResolvedSlotItem[]>>;
+}
+
+export interface PluginPageApiResponse {
+  readonly slug: string;
+  readonly pluginId: string;
+  readonly title: string;
+  readonly description?: string;
+  readonly nodes: readonly ResolvedSlotItem[];
+}
+
+export interface PluginSettingFieldDescriptor {
+  readonly key: string;
+  readonly kind: 'string' | 'number' | 'boolean' | 'enum';
+  readonly label: string;
+  readonly required: boolean;
+  readonly defaultValue?: unknown;
+  readonly min?: number;
+  readonly max?: number;
+  readonly options?: readonly string[];
 }
 
 function sanitizeSafeActionEndpoint(endpoint: string): string | null {
@@ -136,6 +238,84 @@ export function sanitizeSlotNode(node: SlotNode): SlotNode | null {
         ...(node.ctaLabel && safeHref ? { ctaLabel: node.ctaLabel, ctaHref: safeHref } : {}),
       };
     }
+    case 'form': {
+      const title = node.title.trim();
+      const submitLabel = node.submitLabel.trim();
+      const safeEndpoint = sanitizeSafeActionEndpoint(node.actionEndpoint);
+      if (!title || !submitLabel || !safeEndpoint || node.fields.length === 0) return null;
+      const safeFields: SlotFormField[] = [];
+      for (const field of node.fields) {
+        const name = field.name.trim();
+        const label = field.label.trim();
+        if (!name || !label || !/^[a-zA-Z0-9_.-]+$/.test(name)) continue;
+        safeFields.push({
+          ...field,
+          name,
+          label,
+        });
+      }
+      if (safeFields.length === 0) return null;
+      return {
+        kind: 'form',
+        ...(node.id ? { id: node.id } : {}),
+        title,
+        ...(node.description ? { description: node.description } : {}),
+        ...(node.collapsible !== undefined ? { collapsible: node.collapsible } : {}),
+        ...(node.toggleLabel ? { toggleLabel: node.toggleLabel } : {}),
+        submitLabel,
+        actionEndpoint: safeEndpoint,
+        method: 'POST',
+        ...(node.tone ? { tone: node.tone } : {}),
+        fields: safeFields,
+      };
+    }
+    case 'progress': {
+      const title = node.title.trim();
+      if (!title) return null;
+      const safeItems = node.items
+        .map((item) => ({
+          ...item,
+          label: item.label.trim(),
+          value: Number.isFinite(item.value) ? Math.max(0, item.value) : 0,
+          max: Number.isFinite(item.max) && item.max > 0 ? item.max : 100,
+        }))
+        .filter((item) => item.label.length > 0);
+      return {
+        kind: 'progress',
+        ...(node.id ? { id: node.id } : {}),
+        title,
+        ...(node.badge ? { badge: node.badge } : {}),
+        ...(node.description ? { description: node.description } : {}),
+        ...(node.tone ? { tone: node.tone } : {}),
+        items: safeItems,
+      };
+    }
+    case 'list': {
+      const title = node.title.trim();
+      if (!title) return null;
+      const safeItems: SlotListItem[] = [];
+      for (const item of node.items) {
+        const primary = item.primary.trim();
+        if (!primary) continue;
+        const safeHref = item.href ? (sanitizeUrl(item.href) ?? undefined) : undefined;
+        safeItems.push({
+          ...(item.id ? { id: item.id } : {}),
+          ...(item.rank !== undefined ? { rank: item.rank } : {}),
+          primary,
+          ...(item.secondary ? { secondary: item.secondary } : {}),
+          ...(item.metric ? { metric: item.metric } : {}),
+          ...(safeHref ? { href: safeHref } : {}),
+        });
+      }
+      return {
+        kind: 'list',
+        ...(node.id ? { id: node.id } : {}),
+        title,
+        ...(node.badge ? { badge: node.badge } : {}),
+        ...(node.emptyLabel ? { emptyLabel: node.emptyLabel } : {}),
+        items: safeItems,
+      };
+    }
     case 'html': {
       const safeHtml = sanitizeSlotHtml(node.html);
       if (!safeHtml) return null;
@@ -175,6 +355,24 @@ export function renderSlotNodeToSafeHtml(node: SlotNode): string {
           ? ` <a href="${escapeHtml(safe.ctaHref)}">${escapeHtml(safe.ctaLabel)}</a>`
           : '';
       return `<div class="mr-slot-card"><strong>${badgeHtml}${escapeHtml(safe.title)}</strong>${bodyHtml}${ctaHtml}</div>`;
+    }
+    case 'form':
+      return `<div class="mr-slot-form"><strong>${escapeHtml(safe.title)}</strong></div>`;
+    case 'progress': {
+      const rows = safe.items
+        .map(
+          (i) => `<li>${escapeHtml(i.label)}${i.caption ? ` (${escapeHtml(i.caption)})` : ''}</li>`,
+        )
+        .join('');
+      return `<div class="mr-slot-progress"><strong>${escapeHtml(safe.title)}</strong><ul>${rows}</ul></div>`;
+    }
+    case 'list': {
+      const rows = safe.items
+        .map(
+          (i) => `<li>${escapeHtml(i.primary)}${i.metric ? ` — ${escapeHtml(i.metric)}` : ''}</li>`,
+        )
+        .join('');
+      return `<div class="mr-slot-list"><strong>${escapeHtml(safe.title)}</strong><ul>${rows}</ul></div>`;
     }
     case 'html':
       return safe.html;

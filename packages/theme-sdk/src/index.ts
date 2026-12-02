@@ -59,7 +59,8 @@ export type ThemeRouteName =
   | 'bookmarks'
   | 'profile'
   | 'tag'
-  | 'mod';
+  | 'mod'
+  | 'plugin_page';
 
 export interface ThemePackAssetManifest {
   readonly themeId: string;
@@ -655,6 +656,17 @@ export interface ThemeAdminCheckpoint {
   readonly createdAt: string;
 }
 
+export interface ThemeAdminPluginSettingField {
+  readonly key: string;
+  readonly kind: 'string' | 'number' | 'boolean' | 'enum';
+  readonly label: string;
+  readonly required: boolean;
+  readonly defaultValue?: unknown;
+  readonly min?: number;
+  readonly max?: number;
+  readonly options?: readonly string[];
+}
+
 export interface ThemeAdminPluginItem {
   readonly id: string;
   readonly name: string;
@@ -663,6 +675,7 @@ export interface ThemeAdminPluginItem {
   readonly state: string;
   readonly canToggle?: boolean;
   readonly settings?: Readonly<Record<string, unknown>>;
+  readonly settingsFields?: readonly ThemeAdminPluginSettingField[];
 }
 
 export interface ThemeAdminSettingItem {
@@ -920,6 +933,10 @@ export interface AdminPageProps {
   ) => Promise<void> | void;
   readonly onFilterAudit?: (action: string, targetType: string) => Promise<void> | void;
   readonly onTogglePlugin?: (pluginId: string, enable: boolean) => Promise<void> | void;
+  readonly onUpdatePluginSettings?: (
+    pluginId: string,
+    settings: Readonly<Record<string, unknown>>,
+  ) => Promise<void> | void;
   readonly onNavigate: (path: string) => void;
 }
 

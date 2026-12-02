@@ -6,6 +6,7 @@ import type {
   PluginDefinition,
   PluginHttpMethod,
   PluginLogger,
+  PluginPageRegistration,
   PluginRouteHandler,
   PluginRouteRequest,
   PluginRouteResponse,
@@ -17,6 +18,8 @@ import type {
 import {
   MoiradiError,
   type PluginLifecycleState,
+  type PluginPageApiResponse,
+  type PluginSettingFieldDescriptor,
   type ResolvedSlotItem,
   type SlotViewerContext,
   createTranslator,
@@ -91,6 +94,111 @@ interface RegisteredPluginRoute {
   readonly pattern: string;
   readonly segments: readonly string[];
   readonly handler: PluginRouteHandler;
+}
+
+interface RegisteredPluginPage {
+  readonly pluginId: string;
+  readonly registration: PluginPageRegistration;
+}
+
+function formatSettingLabel(key: string): string {
+  return key
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_.-]+/g, ' ')
+    .replace(/^\w/, (c) => c.toUpperCase());
+}
+
+/**
+ * Introspects a Zod object `settingsSchema` into declarative field descriptors
+ * so AdminCP can auto-generate live configuration forms for every Ring-2 plugin.
+ */
+function introspectSettingsSchema(schema: unknown): readonly PluginSettingFieldDescriptor[] {
+  if (!schema || typeof schema !== 'object') return [];
+  const def = (
+    schema as {
+      _def?: {
+        typeName?: string;
+        shape?: (() => Record<string, unknown>) | Record<string, unknown>;
+      };
+    }
+  )._def;
+  if (!def || def.typeName !== 'ZodObject' || !def.shape) return [];
+  const shape = typeof def.shape === 'function' ? def.shape() : def.shape;
+  const fields: PluginSettingFieldDescriptor[] = [];
+
+  for (const [key, rawField] of Object.entries(shape)) {
+    let cur = rawField as {
+      _def?: {
+        typeName?: string;
+        innerType?: unknown;
+        defaultValue?: () => unknown;
+        checks?: ReadonlyArray<{ kind?: string; value?: number }>;
+        values?: readonly string[];
+      };
+    };
+    let required = true;
+    let defaultValue: unknown;
+
+    // Unwrap ZodDefault / ZodOptional
+    for (let i = 0; i < 4; i++) {
+      const t = cur?._def?.typeName;
+      if (t === 'ZodDefault') {
+        required = false;
+        if (typeof cur._def?.defaultValue === 'function') {
+          defaultValue = cur._def.defaultValue();
+        }
+        cur = cur._def?.innerType as typeof cur;
+      } else if (t === 'ZodOptional') {
+        required = false;
+        cur = cur._def?.innerType as typeof cur;
+      } else {
+        break;
+      }
+    }
+
+    const typeName = cur?._def?.typeName;
+    if (typeName === 'ZodBoolean') {
+      fields.push({
+        key,
+        kind: 'boolean',
+        label: formatSettingLabel(key),
+        required,
+        ...(defaultValue !== undefined ? { defaultValue } : {}),
+      });
+    } else if (typeName === 'ZodNumber') {
+      const checks = cur._def?.checks ?? [];
+      const min = checks.find((c) => c.kind === 'min')?.value;
+      const max = checks.find((c) => c.kind === 'max')?.value;
+      fields.push({
+        key,
+        kind: 'number',
+        label: formatSettingLabel(key),
+        required,
+        ...(defaultValue !== undefined ? { defaultValue } : {}),
+        ...(min !== undefined ? { min } : {}),
+        ...(max !== undefined ? { max } : {}),
+      });
+    } else if (typeName === 'ZodEnum' && Array.isArray(cur._def?.values)) {
+      fields.push({
+        key,
+        kind: 'enum',
+        label: formatSettingLabel(key),
+        required,
+        ...(defaultValue !== undefined ? { defaultValue } : {}),
+        options: [...cur._def.values],
+      });
+    } else if (typeName === 'ZodString') {
+      fields.push({
+        key,
+        kind: 'string',
+        label: formatSettingLabel(key),
+        required,
+        ...(defaultValue !== undefined ? { defaultValue } : {}),
+      });
+    }
+  }
+
+  return fields;
 }
 
 function derivePluginRoutePrefix(pluginId: string, explicit?: string): string {
@@ -274,6 +382,7 @@ export class MoiradiKernel {
   private readonly events = new Map<string, RegisteredEventHandler[]>();
   private readonly hooks = new Map<string, RegisteredHook[]>();
   private readonly slots = new Map<string, RegisteredSlot[]>();
+  private readonly pluginPages = new Map<string, RegisteredPluginPage>();
   private readonly pluginRoutes = new Map<string, RegisteredPluginRoute[]>();
   private readonly routePrefixOwners = new Map<string, string>();
   private readonly checkpoints = new Map<string, KernelCheckpoint>();
@@ -577,6 +686,12 @@ export class MoiradiKernel {
       else this.pluginRoutes.set(prefix, kept);
     }
 
+    for (const [slug, entry] of this.pluginPages.entries()) {
+      if (entry.pluginId === pluginId) {
+        this.pluginPages.delete(slug);
+      }
+    }
+
     unregisterLocaleOwner(pluginId);
   }
 
@@ -804,6 +919,41 @@ export class MoiradiKernel {
     return chunks.join('');
   }
 
+  public async resolvePluginPage(
+    slug: string,
+    context: SlotViewerContext,
+  ): Promise<PluginPageApiResponse | null> {
+    const normalized = slug.trim().toLowerCase();
+    const entry = this.pluginPages.get(normalized);
+    if (!entry) return null;
+    const owner = this.plugins.get(entry.pluginId);
+    if (!owner || owner.state !== 'active') return null;
+    try {
+      const resolved = await entry.registration.resolve(context);
+      const nodes: ResolvedSlotItem[] = [];
+      for (const node of resolved.nodes) {
+        const safe = sanitizeSlotNode(node);
+        if (safe) {
+          nodes.push({ ...safe, pluginId: entry.pluginId });
+        }
+      }
+      return {
+        slug: normalized,
+        pluginId: entry.pluginId,
+        title: resolved.title,
+        ...(resolved.description ? { description: resolved.description } : {}),
+        nodes,
+      };
+    } catch (err) {
+      this.logger.error(`Plugin "${entry.pluginId}" failed resolving page "/p/${normalized}"`, {
+        pluginId: entry.pluginId,
+        slug: normalized,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return null;
+    }
+  }
+
   public getStatus(): {
     readonly plugins: ReadonlyArray<{
       readonly id: string;
@@ -813,6 +963,7 @@ export class MoiradiKernel {
       readonly state: PluginLifecycleState;
       readonly canToggle: boolean;
       readonly settings: Record<string, unknown>;
+      readonly settingsFields: readonly PluginSettingFieldDescriptor[];
     }>;
     readonly checkpoints: number;
   } {
@@ -826,6 +977,7 @@ export class MoiradiKernel {
         state: record.state,
         canToggle: ring > 1,
         settings: structuredClone(record.settings),
+        settingsFields: introspectSettingsSchema(record.definition.settingsSchema),
       };
     });
     return {
@@ -1004,6 +1156,25 @@ export class MoiradiKernel {
           const list = this.slots.get(slotName) ?? [];
           list.push({ pluginId, registration });
           this.slots.set(slotName, list);
+        },
+      },
+      pages: {
+        register: (page) => {
+          const normalized = page.slug
+            .trim()
+            .toLowerCase()
+            .replace(/^\/+|\/+$/g, '')
+            .replace(/[^a-z0-9_-]/g, '-');
+          if (!normalized) return;
+          const existing = this.pluginPages.get(normalized);
+          if (existing && existing.pluginId !== pluginId) {
+            throw new MoiradiError(
+              'PLUGIN_PAGE_CONFLICT',
+              `Plugin page "/p/${normalized}" is already owned by "${existing.pluginId}".`,
+              409,
+            );
+          }
+          this.pluginPages.set(normalized, { pluginId, registration: page });
         },
       },
       routes: {
