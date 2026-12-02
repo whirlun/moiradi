@@ -420,9 +420,12 @@ export function AdminPage({
   onSetUserRole,
   onFilterAudit,
   onTogglePlugin,
+  onUpdatePluginSettings,
   onNavigate,
 }: AdminPageProps) {
   const { t } = useI18n();
+  const [editingPluginId, setEditingPluginId] = useState<string | null>(null);
+  const [pluginDraftSettings, setPluginDraftSettings] = useState<Record<string, unknown>>({});
   // Boards form state
   const [boardName, setBoardName] = useState('');
   const [boardSlug, setBoardSlug] = useState('');
@@ -2753,7 +2756,25 @@ export function AdminPage({
                             {stateLabel}
                           </span>
                         </td>
-                        <td className="text-right whitespace-nowrap">
+                        <td className="text-right whitespace-nowrap space-x-2">
+                          {p.settingsFields &&
+                            p.settingsFields.length > 0 &&
+                            onUpdatePluginSettings && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (editingPluginId === p.id) {
+                                    setEditingPluginId(null);
+                                  } else {
+                                    setEditingPluginId(p.id);
+                                    setPluginDraftSettings({ ...(p.settings ?? {}) });
+                                  }
+                                }}
+                                className="btn btn-xs btn-ghost border border-base-300"
+                              >
+                                {t('common.edit')}
+                              </button>
+                            )}
                           {toggleable && onTogglePlugin && (
                             <button
                               type="button"
@@ -2774,6 +2795,131 @@ export function AdminPage({
                 </tbody>
               </table>
             </div>
+            {editingPluginId &&
+              onUpdatePluginSettings &&
+              (() => {
+                const target = plugins.find((p) => p.id === editingPluginId);
+                if (!target || !target.settingsFields || target.settingsFields.length === 0) {
+                  return null;
+                }
+                return (
+                  <form
+                    className="card bg-base-100 border border-base-300 p-4 space-y-3"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const coerced: Record<string, unknown> = {};
+                      for (const field of target.settingsFields ?? []) {
+                        const raw = pluginDraftSettings[field.key];
+                        if (field.kind === 'boolean') {
+                          coerced[field.key] = Boolean(raw);
+                        } else if (field.kind === 'number') {
+                          const num = typeof raw === 'number' ? raw : Number(raw);
+                          coerced[field.key] = Number.isFinite(num)
+                            ? num
+                            : Number(field.defaultValue ?? 0);
+                        } else {
+                          coerced[field.key] = String(raw ?? field.defaultValue ?? '');
+                        }
+                      }
+                      void Promise.resolve(onUpdatePluginSettings(target.id, coerced)).then(() => {
+                        setEditingPluginId(null);
+                      });
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="font-semibold text-sm">
+                        {target.name || formatPluginDisplayName(target.id)}
+                      </h2>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-ghost"
+                        onClick={() => setEditingPluginId(null)}
+                      >
+                        {t('common.cancel')}
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {target.settingsFields.map((field) => {
+                        const val = pluginDraftSettings[field.key] ?? field.defaultValue;
+                        if (field.kind === 'boolean') {
+                          return (
+                            <label
+                              key={field.key}
+                              className="flex items-center gap-2 text-xs cursor-pointer pt-2"
+                            >
+                              <input
+                                type="checkbox"
+                                className="checkbox checkbox-xs checkbox-primary"
+                                checked={Boolean(val)}
+                                onChange={(e) =>
+                                  setPluginDraftSettings((prev) => ({
+                                    ...prev,
+                                    [field.key]: e.target.checked,
+                                  }))
+                                }
+                              />
+                              <span>{field.label}</span>
+                            </label>
+                          );
+                        }
+                        if (field.kind === 'enum' && field.options) {
+                          return (
+                            <label key={field.key} className="block space-y-1">
+                              <span className="text-xs font-medium">{field.label}</span>
+                              <select
+                                className="select select-bordered select-sm w-full"
+                                value={String(val ?? field.options[0] ?? '')}
+                                onChange={(e) =>
+                                  setPluginDraftSettings((prev) => ({
+                                    ...prev,
+                                    [field.key]: e.target.value,
+                                  }))
+                                }
+                              >
+                                {field.options.map((opt) => (
+                                  <option key={opt} value={opt}>
+                                    {opt}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          );
+                        }
+                        return (
+                          <label key={field.key} className="block space-y-1">
+                            <span className="text-xs font-medium">{field.label}</span>
+                            <input
+                              type={field.kind === 'number' ? 'number' : 'text'}
+                              className="input input-bordered input-sm w-full"
+                              min={field.min}
+                              max={field.max}
+                              value={String(val ?? '')}
+                              onChange={(e) =>
+                                setPluginDraftSettings((prev) => ({
+                                  ...prev,
+                                  [field.key]: e.target.value,
+                                }))
+                              }
+                            />
+                          </label>
+                        );
+                      })}
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        onClick={() => setEditingPluginId(null)}
+                      >
+                        {t('common.cancel')}
+                      </button>
+                      <button type="submit" className="btn btn-sm btn-primary">
+                        {t('common.save')}
+                      </button>
+                    </div>
+                  </form>
+                );
+              })()}
           </div>
         )}
 

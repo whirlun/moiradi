@@ -37,6 +37,7 @@ export type AppRoute =
   | { readonly name: 'profile'; readonly username: string; readonly page: number }
   | { readonly name: 'tag'; readonly slug: string; readonly page: number }
   | { readonly name: 'mod'; readonly tab: 'reports' | 'pending' | 'recycle' | 'manage' }
+  | { readonly name: 'plugin_page'; readonly slug: string }
   | { readonly name: 'not_found'; readonly path: string };
 
 function parseSafePositiveId(raw: string | undefined): number | null {
@@ -189,6 +190,11 @@ export function parseAppRoute(rawUrl: string): AppRoute {
     return id !== null
       ? { name: 'thread', threadId: id, page }
       : { name: 'not_found', path: pathname };
+  }
+
+  const pluginPageMatch = /^\/p\/([a-z0-9_-]+)$/i.exec(pathname);
+  if (pluginPageMatch?.[1]) {
+    return { name: 'plugin_page', slug: pluginPageMatch[1].toLowerCase() };
   }
 
   return { name: 'not_found', path: pathname };

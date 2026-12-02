@@ -1,4 +1,9 @@
-import type { ContentFormat, ResolvedSlotItem, SlotActionNode } from '@moiradi/shared';
+import type {
+  ContentFormat,
+  PluginPageApiResponse,
+  ResolvedSlotItem,
+  SlotActionNode,
+} from '@moiradi/shared';
 import { defaultNativeTheme } from '@moiradi/theme-default-native';
 import type {
   AdminPageProps,
@@ -900,8 +905,36 @@ function AppShell({
   const [dynamicSlots, setDynamicSlots] = useState<
     Readonly<Record<string, readonly ResolvedSlotItem[]>>
   >({});
+  const [pluginPageData, setPluginPageData] = useState<PluginPageApiResponse | null>(null);
+  const [pluginPageLoading, setPluginPageLoading] = useState(false);
+  const [pluginPageError, setPluginPageError] = useState<string | null>(null);
 
   const viewerUserId = auth?.userId ?? null;
+  const pluginPageSlug = route.name === 'plugin_page' ? route.slug : null;
+  const refreshPluginPage = useCallback(async () => {
+    if (!pluginPageSlug) {
+      setPluginPageData(null);
+      setPluginPageError(null);
+      return;
+    }
+    setPluginPageLoading(true);
+    setPluginPageError(null);
+    try {
+      const page = await store.api.getPluginPage(pluginPageSlug);
+      setPluginPageData(page);
+    } catch (err) {
+      setPluginPageData(null);
+      setPluginPageError(err instanceof Error ? err.message : 'Plugin page not found.');
+    } finally {
+      setPluginPageLoading(false);
+    }
+  }, [store, pluginPageSlug]);
+
+  useEffect(() => {
+    void viewerUserId;
+    void locale;
+    void refreshPluginPage();
+  }, [refreshPluginPage, viewerUserId, locale]);
   const refreshDynamicSlots = useCallback(async () => {
     const names: string[] = ['header.actions', 'footer'];
     let forumId: number | undefined;
@@ -944,7 +977,7 @@ function AppShell({
         if (typeof res.message === 'string' && res.message.trim()) {
           store.pushToast('success', res.message);
         }
-        await refreshDynamicSlots();
+        await Promise.all([refreshDynamicSlots(), refreshPluginPage()]);
       } catch (err) {
         store.pushToast(
           'error',
@@ -952,7 +985,7 @@ function AppShell({
         );
       }
     },
-    [store, refreshDynamicSlots],
+    [store, refreshDynamicSlots, refreshPluginPage],
   );
 
   const slots = bootstrap.slots ?? [];
@@ -2083,6 +2116,16 @@ function AppShell({
             setAdminError(err instanceof Error ? err.message : store.t('toast.actionFailed'));
           }
         }}
+        onUpdatePluginSettings={async (pluginId, settings) => {
+          try {
+            const res = await store.api.adminUpdatePluginSettings(pluginId, settings);
+            setAdminPlugins(res.kernel.plugins);
+            void refreshDynamicSlots();
+            store.pushToast('success', store.t('toast.settingsSaved'));
+          } catch (err) {
+            setAdminError(err instanceof Error ? err.message : store.t('toast.actionFailed'));
+          }
+        }}
         onNavigate={handleNavigate}
       />
     );
@@ -2288,6 +2331,34 @@ function AppShell({
         }}
         onNavigate={handleNavigate}
       />
+    );
+  } else if (route.name === 'plugin_page') {
+    pageNode = (
+      <div className="max-w-3xl mx-auto space-y-4">
+        {pluginPageLoading ? (
+          <div className="card bg-base-100 border border-base-300 p-6 flex items-center justify-center">
+            <span className="loading loading-spinner loading-md text-primary" />
+          </div>
+        ) : pluginPageError || !pluginPageData ? (
+          <NotFoundComponent path={`/p/${route.slug}`} onNavigate={handleNavigate} />
+        ) : (
+          <>
+            <div className="space-y-1">
+              <h1 className="text-xl font-bold tracking-tight">{pluginPageData.title}</h1>
+              {pluginPageData.description && (
+                <p className="text-sm text-base-content/70">{pluginPageData.description}</p>
+              )}
+            </div>
+            <SlotOutlet
+              name="forum.top"
+              slots={[]}
+              resolvedItems={pluginPageData.nodes}
+              onNavigate={handleNavigate}
+              onAction={handleSlotAction}
+            />
+          </>
+        )}
+      </div>
     );
   } else {
     pageNode = <NotFoundComponent path={route.path} onNavigate={handleNavigate} />;

@@ -104,4 +104,41 @@ export function registerPluginRoutes(
       handler: handleDispatch,
     });
   }
+
+  app.get('/api/v1/plugin-pages/:slug', async (request, reply) => {
+    const params = (request.params ?? {}) as Record<string, string | undefined>;
+    const { slug = '' } = params;
+    const headers = normalizeHeaders(request.headers);
+    const siteLocaleSetting = options.adminStore
+      ? await options.adminStore.getSetting('site.locale').catch(() => null)
+      : null;
+    const siteLocale =
+      typeof siteLocaleSetting?.valueJson === 'string' && siteLocaleSetting.valueJson.trim()
+        ? siteLocaleSetting.valueJson.trim()
+        : undefined;
+    const explicitLocale = headers['x-moiradi-locale']?.trim();
+    const locale = negotiateAcceptLanguage(
+      explicitLocale || headers['accept-language'],
+      siteLocale,
+    );
+
+    reply.header('cache-control', 'private, no-store');
+    reply.header('vary', 'Cookie, Accept-Language, X-Moiradi-Locale');
+
+    const page = await kernel.resolvePluginPage(slug, {
+      userId: request.auth?.userId ?? null,
+      username: request.auth?.username ?? null,
+      roleSlugs: request.auth?.roleSlugs ?? ['guest'],
+      locale,
+      path: `/p/${slug}`,
+    });
+
+    if (!page) {
+      return reply.code(404).send({
+        error: 'PLUGIN_PAGE_NOT_FOUND',
+        message: `Plugin page "/p/${slug}" not found.`,
+      });
+    }
+    return reply.code(200).send(page);
+  });
 }

@@ -1,4 +1,9 @@
-import type { ContentFormat, RenderMode, SlotsApiResponse } from '@moiradi/shared';
+import type {
+  ContentFormat,
+  PluginPageApiResponse,
+  RenderMode,
+  SlotsApiResponse,
+} from '@moiradi/shared';
 import type {
   ThemeAdminAuditItem,
   ThemeAdminCheckpoint,
@@ -858,5 +863,9 @@ export class MoiradiApiClient {
       ? actionEndpoint.slice('/api/v1'.length)
       : actionEndpoint;
     return this.request('POST', normalized, payload ?? {});
+  }
+
+  async getPluginPage(slug: string): Promise<PluginPageApiResponse> {
+    return this.request('GET', `/plugin-pages/${encodeURIComponent(slug)}`);
   }
 }
