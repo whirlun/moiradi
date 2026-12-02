@@ -51,10 +51,18 @@ export function registerPluginRoutes(
     const subPath = wildcard ? `/${wildcard}` : '/';
 
     const headers = normalizeHeaders(request.headers);
-    const siteLocale = options.adminStore
-      ? ((await options.adminStore.getSetting('site.locale')) as string | null)
+    const siteLocaleSetting = options.adminStore
+      ? await options.adminStore.getSetting('site.locale').catch(() => null)
       : null;
-    const locale = negotiateAcceptLanguage(headers['accept-language'], siteLocale ?? undefined);
+    const siteLocale =
+      typeof siteLocaleSetting?.valueJson === 'string' && siteLocaleSetting.valueJson.trim()
+        ? siteLocaleSetting.valueJson.trim()
+        : undefined;
+    const explicitLocale = headers['x-moiradi-locale']?.trim();
+    const locale = negotiateAcceptLanguage(
+      explicitLocale || headers['accept-language'],
+      siteLocale,
+    );
 
     const response = await kernel.dispatchPluginRoute(pluginSlug, method, subPath, {
       query: (request.query ?? {}) as Readonly<Record<string, unknown>>,

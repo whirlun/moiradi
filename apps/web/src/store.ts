@@ -60,14 +60,25 @@ export class MoiradiAppStore {
         : '/');
 
     let savedUserLocale: string | null = null;
+    let savedColorScheme: string | null = null;
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
         savedUserLocale = window.localStorage.getItem('moiradi:locale');
+        const rawScheme = window.localStorage.getItem('moiradi:color-scheme');
+        if (rawScheme && /^[a-z0-9-]+$/i.test(rawScheme)) {
+          savedColorScheme = rawScheme;
+        }
       }
     } catch {
       // Ignore storage access errors in restricted contexts
     }
     const initialLocale = resolveLocale(savedUserLocale ?? deps.bootstrap.locale);
+    const initialColorScheme = savedColorScheme ?? deps.bootstrap.colorScheme;
+    this.api.setLocale(initialLocale);
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = initialLocale;
+    }
+    this.applyColorSchemeToDom(initialColorScheme);
 
     this.state = {
       siteName: deps.bootstrap.siteName,
@@ -75,7 +86,7 @@ export class MoiradiAppStore {
       auth: null,
       authLoading: true,
       activeThemeId: deps.bootstrap.activeThemeId,
-      colorScheme: deps.bootstrap.colorScheme,
+      colorScheme: initialColorScheme,
       locale: initialLocale,
       renderMode: deps.bootstrap.renderMode,
       appearance: null,
@@ -171,12 +182,15 @@ export class MoiradiAppStore {
     readonly secques?: { readonly questionId: number; readonly answer: string };
   }): Promise<void> {
     await this.api.login(input);
+    this.queries.clear();
     await this.hydrateSession();
+    void this.loadForums(true).catch(() => {});
     this.pushToast('success', this.t('toast.signedIn'));
   }
 
   async logout(): Promise<void> {
     await this.api.logout();
+    this.api.setCsrfToken('');
     this.queries.clear();
     this.setState({
       auth: {
@@ -187,10 +201,13 @@ export class MoiradiAppStore {
         roleSlugs: ['guest'],
         csrfToken: '',
       },
+      forums: [],
+      forumsLoaded: false,
       unreadNotifications: 0,
       unreadDms: 0,
       appearance: null,
     });
+    void this.loadForums(true).catch(() => {});
     this.pushToast('info', this.t('toast.signedOut'));
   }
 
@@ -240,6 +257,13 @@ export class MoiradiAppStore {
     }
     this.applyColorSchemeToDom(colorScheme);
     this.setState({ colorScheme });
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem('moiradi:color-scheme', colorScheme);
+      }
+    } catch {
+      // Ignore storage errors
+    }
     if (this.state.auth?.authenticated) {
       try {
         const updated = await this.api.updateAppearance({ colorScheme });
@@ -252,6 +276,7 @@ export class MoiradiAppStore {
 
   setLocale(locale: string, persistUserPref = true): void {
     const resolved = resolveLocale(locale);
+    this.api.setLocale(resolved);
     this.setState({ locale: resolved });
     if (typeof document !== 'undefined') {
       document.documentElement.lang = resolved;

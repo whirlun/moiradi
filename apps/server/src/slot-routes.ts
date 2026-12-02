@@ -61,7 +61,7 @@ export function registerSlotRoutes(
     const uniqueNames = [...new Set(requestedNames)].slice(0, MAX_SLOTS_PER_REQUEST);
 
     reply.header('cache-control', 'private, no-store');
-    reply.header('vary', 'Cookie, Accept-Language');
+    reply.header('vary', 'Cookie, Accept-Language, X-Moiradi-Locale');
 
     if (uniqueNames.length === 0) {
       return reply.code(200).send({ slots: {} } satisfies SlotsApiResponse);
@@ -83,7 +83,7 @@ export function registerSlotRoutes(
     const roleSlugs = auth?.roleSlugs ?? ['guest'];
     const isStaff = isModeratorOrAdmin(roleSlugs);
 
-    // Resolve viewer locale via Accept-Language -> site.locale -> default
+    // Resolve viewer locale via explicit X-Moiradi-Locale -> Accept-Language -> site.locale -> default
     const siteLocaleSetting = options.adminStore
       ? await options.adminStore.getSetting('site.locale').catch(() => null)
       : null;
@@ -91,9 +91,16 @@ export function registerSlotRoutes(
       typeof siteLocaleSetting?.valueJson === 'string' && siteLocaleSetting.valueJson.trim()
         ? siteLocaleSetting.valueJson.trim()
         : 'en-US';
+    const rawExplicitLocale = request.headers['x-moiradi-locale'];
+    const explicitLocale = Array.isArray(rawExplicitLocale)
+      ? rawExplicitLocale[0]
+      : rawExplicitLocale;
     const rawAccept = request.headers['accept-language'];
     const acceptHeader = Array.isArray(rawAccept) ? rawAccept.join(',') : rawAccept;
-    const locale = negotiateAcceptLanguage(acceptHeader, siteLocale);
+    const locale = negotiateAcceptLanguage(
+      explicitLocale?.trim() ? explicitLocale : acceptHeader,
+      siteLocale,
+    );
 
     // IDOR guard: authorize forumId / threadId before exposing them to slot resolvers
     let authorizedForumId = parsePositiveInt(forumIdParam);

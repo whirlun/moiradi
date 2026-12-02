@@ -66,6 +66,7 @@ export class MoiradiApiClient {
   private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
   private csrfToken = '';
+  private locale: string | null = null;
 
   constructor(options: ApiClientOptions = {}) {
     this.baseUrl = (options.baseUrl ?? '/api/v1').replace(/\/$/, '');
@@ -80,6 +81,10 @@ export class MoiradiApiClient {
     this.csrfToken = token;
   }
 
+  setLocale(locale: string | null): void {
+    this.locale = locale?.trim() || null;
+  }
+
   private async request<T>(
     method: string,
     path: string,
@@ -89,6 +94,9 @@ export class MoiradiApiClient {
     const headers: Record<string, string> = {
       Accept: 'application/json',
     };
+    if (this.locale) {
+      headers['X-Moiradi-Locale'] = this.locale;
+    }
     if (body !== undefined) {
       headers['Content-Type'] = 'application/json';
     }
