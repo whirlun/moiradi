@@ -89,6 +89,22 @@ export function registerPluginRoutes(
       }
     }
 
+    if (response.cookies && response.cookies.length > 0) {
+      const serialized = response.cookies.map((c) => {
+        const parts = [`${c.name}=${encodeURIComponent(c.value)}`, `Path=${c.path ?? '/'}`];
+        if (c.httpOnly !== false) parts.push('HttpOnly');
+        parts.push(`SameSite=${c.sameSite ?? 'Lax'}`);
+        if (c.maxAgeSeconds !== undefined) parts.push(`Max-Age=${c.maxAgeSeconds}`);
+        if (c.secure) parts.push('Secure');
+        return parts.join('; ');
+      });
+      void reply.header('set-cookie', serialized);
+    }
+
+    if (response.redirect) {
+      return reply.redirect(response.redirect, response.status ?? 302);
+    }
+
     return reply.code(response.status ?? 200).send(response.body);
   };
 

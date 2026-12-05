@@ -11,6 +11,7 @@ import {
   type ForumStore,
   type ModerationStore,
   type NotificationStore,
+  type OAuthAccountStore,
   type PluginKvStore,
   type SearchStore,
   type ThemeStore,
@@ -25,6 +26,7 @@ import {
   createForumStore,
   createModerationStore,
   createNotificationStore,
+  createOAuthAccountStore,
   createPluginKvStore,
   createSearchStore,
   createThemeStore,
@@ -67,6 +69,7 @@ import { registerCoreApiRoutes } from './api-routes.js';
 import { registerAuthMiddlewareAndRoutes } from './auth-routes.js';
 import { registerCsrfGuard } from './csrf-guard.js';
 import { registerStranglerGateway } from './gateway-routes.js';
+import { registerOAuthRoutes } from './oauth-routes.js';
 import { registerPluginRoutes } from './plugin-routes.js';
 import { registerSlotRoutes } from './slot-routes.js';
 import { type StaticAssetsOptions, registerStaticAssetRoutes } from './static-assets.js';
@@ -90,6 +93,11 @@ export interface CreateServerOptions {
   readonly moderationStore?: ModerationStore;
   readonly analyticsStore?: AnalyticsStore;
   readonly pluginKvStore?: PluginKvStore;
+  readonly oauthAccountStore?: OAuthAccountStore;
+  readonly oauthExchangeTokenOverride?: (
+    providerId: string,
+    code: string,
+  ) => Promise<{ readonly accessToken: string }>;
   readonly themeRegistry?: ThemeRegistry;
   readonly userLookup?: UserLookupPort;
   readonly sessionSecret?: string;
@@ -150,6 +158,8 @@ export async function createServer(options: CreateServerOptions = {}) {
     options.analyticsStore ?? (dbHandle ? createAnalyticsStore(dbHandle) : undefined);
   const pluginKvStore =
     options.pluginKvStore ?? (dbHandle ? createPluginKvStore(dbHandle) : undefined);
+  const oauthAccountStore =
+    options.oauthAccountStore ?? (dbHandle ? createOAuthAccountStore(dbHandle) : undefined);
 
   const themeRegistry = options.themeRegistry ?? new ThemeRegistry();
   if (!themeRegistry.get('default-native')) {
@@ -185,7 +195,15 @@ export async function createServer(options: CreateServerOptions = {}) {
     ...(pluginKvStore !== undefined ? { pluginStorage: pluginKvStore } : {}),
   });
 
-  // Provide Ring-1 stores to plugins via kernel DI without leaking DB drivers
+  const authService = authStore
+    ? new AuthService({
+        store: authStore,
+        sessionSecret,
+        applyHook: (name, initialValue, context) => kernel.applyHook(name, initialValue, context),
+      })
+    : undefined;
+
+  // Provide Ring-1 stores & core services to plugins via kernel DI without leaking DB drivers
   const storeProviderPlugin = definePlugin({
     manifest: {
       id: '@moiradi/server-stores',
@@ -194,6 +212,7 @@ export async function createServer(options: CreateServerOptions = {}) {
       ring: 1,
     },
     register(ctx) {
+      if (authService) ctx.services.provide('core.auth.service', authService);
       if (forumStore) ctx.services.provide(FORUM_STORE_TOKEN, forumStore);
       if (creditStore) ctx.services.provide(CREDIT_STORE_TOKEN, creditStore);
       if (attachmentStore) ctx.services.provide(ATTACHMENT_STORE_TOKEN, attachmentStore);
@@ -261,14 +280,18 @@ export async function createServer(options: CreateServerOptions = {}) {
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
 
-  if (authStore) {
-    const authService = new AuthService({
-      store: authStore,
-      sessionSecret,
-      applyHook: (name, initialValue, context) => kernel.applyHook(name, initialValue, context),
-    });
+  if (authService) {
     registerAuthMiddlewareAndRoutes(app, authService, {
       isProduction: env.NODE_ENV === 'production',
+    });
+    await registerOAuthRoutes(app, kernel, {
+      authService,
+      sessionSecret,
+      isProduction: env.NODE_ENV === 'production',
+      ...(oauthAccountStore !== undefined ? { oauthAccountStore } : {}),
+      ...(options.oauthExchangeTokenOverride !== undefined
+        ? { exchangeTokenOverride: options.oauthExchangeTokenOverride }
+        : {}),
     });
   }
 

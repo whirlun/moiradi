@@ -32,6 +32,7 @@ export type CoreThemeSlotName =
   | 'thread.above_posts'
   | 'thread.below_post'
   | 'composer.toolbar'
+  | 'login.providers'
   | 'footer';
 
 export type PluginThemeSlotName = `plugin:${string}:${string}`;
@@ -451,7 +452,7 @@ export interface ThemeAppearancePreferences {
   readonly renderMode: 'site-default' | RenderMode;
 }
 
-export interface LoginPageProps {
+export interface LoginPageProps<TNode = unknown> {
   readonly siteName: string;
   readonly authenticated: boolean;
   readonly submitting: boolean;
@@ -463,6 +464,7 @@ export interface LoginPageProps {
     readonly secques?: { readonly questionId: number; readonly answer: string };
   }) => Promise<void> | void;
   readonly onNavigate: (path: string) => void;
+  readonly renderSlot?: (name: ThemeSlotName) => TNode;
 }
 
 export interface RegisterPageProps {
@@ -661,6 +663,7 @@ export interface ThemeAdminPluginSettingField {
   readonly kind: 'string' | 'number' | 'boolean' | 'enum';
   readonly label: string;
   readonly required: boolean;
+  readonly secret?: boolean;
   readonly defaultValue?: unknown;
   readonly min?: number;
   readonly max?: number;

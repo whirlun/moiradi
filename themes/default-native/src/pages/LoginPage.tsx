@@ -1,5 +1,5 @@
 import type { LoginPageProps } from '@moiradi/theme-sdk';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { useI18n } from '../i18n.js';
 
 const SECURITY_QUESTIONS: readonly { readonly id: number; readonly label: string }[] = [
@@ -20,7 +20,8 @@ export function LoginPage({
   requiresSecques,
   onSubmit,
   onNavigate,
-}: LoginPageProps) {
+  renderSlot,
+}: LoginPageProps<ReactNode>) {
   const { t } = useI18n();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -135,6 +136,8 @@ export function LoginPage({
           >
             {submitting ? t('auth.signingIn') : t('common.signIn')}
           </button>
+
+          {renderSlot && <div className="pt-1">{renderSlot('login.providers')}</div>}
 
           <div className="flex items-center justify-between text-xs text-base-content/65 pt-1">
             <a

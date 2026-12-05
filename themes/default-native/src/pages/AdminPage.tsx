@@ -2889,7 +2889,15 @@ export function AdminPage({
                           <label key={field.key} className="block space-y-1">
                             <span className="text-xs font-medium">{field.label}</span>
                             <input
-                              type={field.kind === 'number' ? 'number' : 'text'}
+                              type={
+                                field.secret
+                                  ? 'password'
+                                  : field.kind === 'number'
+                                    ? 'number'
+                                    : 'text'
+                              }
+                              autoComplete={field.secret ? 'new-password' : undefined}
+                              placeholder={field.secret ? '••••••••' : undefined}
                               className="input input-bordered input-sm w-full"
                               min={field.min}
                               max={field.max}

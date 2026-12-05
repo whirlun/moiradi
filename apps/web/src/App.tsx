@@ -950,6 +950,8 @@ function AppShell({
     } else if (route.name === 'composer') {
       names.push('composer.toolbar');
       forumId = route.forumId;
+    } else if (route.name === 'login') {
+      names.push('login.providers');
     }
     try {
       const currentPath = typeof window !== 'undefined' ? window.location.pathname : '/';
@@ -1537,6 +1539,7 @@ function AppShell({
         requiresSecques={requiresSecques}
         onSubmit={(input) => void handleLogin(input)}
         onNavigate={handleNavigate}
+        renderSlot={renderSlot}
       />
     );
   } else if (route.name === 'register') {

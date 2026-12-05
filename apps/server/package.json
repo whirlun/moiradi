@@ -11,6 +11,8 @@
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/oauth2": "^8.3.2",
     "@moiradi/db": "workspace:*",
     "@moiradi/kernel": "workspace:*",
     "@moiradi/plugin-admin": "workspace:*",
@@ -20,6 +22,7 @@
     "@moiradi/plugin-dm": "workspace:*",
     "@moiradi/plugin-forum": "workspace:*",
     "@moiradi/plugin-notifications": "workspace:*",
+    "@moiradi/plugin-oauth": "workspace:*",
     "@moiradi/plugin-php-compat": "workspace:*",
     "@moiradi/plugin-polls": "workspace:*",
     "@moiradi/plugin-sdk": "workspace:*",

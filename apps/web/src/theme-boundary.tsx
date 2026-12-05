@@ -409,7 +409,7 @@ function renderResolvedSlotItem(
   onAction?: (item: SlotActionNode) => Promise<void> | void,
 ): ReactNode {
   const handleInternalHref = (href: string) => (e: React.MouseEvent<HTMLAnchorElement>) => {
-    if (!onNavigate || !href.startsWith('/')) return;
+    if (!onNavigate || !href.startsWith('/') || href.startsWith('/api/')) return;
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
     onNavigate(href);
