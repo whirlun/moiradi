@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import type { UserStatus } from '@moiradi/shared';
+import { MoiradiError, type UserStatus } from '@moiradi/shared';
 import {
   type LegacySecquesInput,
   type StoredCredential,
@@ -317,6 +317,88 @@ export class AuthService {
       user: found.user,
       upgraded: authResult.upgraded,
     };
+  }
+
+  /**
+   * Mints a verified session for an already-authenticated user (e.g., via OAuth/SSO Ring-2 plugin).
+   */
+  public async createSessionForUser(
+    userId: number,
+    input: { readonly ip: string; readonly userAgent: string; readonly deviceLabel?: string },
+  ): Promise<{
+    readonly rawToken: string;
+    readonly maxAgeSec: number;
+    readonly session: AuthSessionRecord;
+    readonly user: AuthUserSummary;
+  }> {
+    const user = await this.store.findUserById(userId);
+    if (!user) {
+      throw new MoiradiError('USER_NOT_FOUND', 'Account does not exist.', 404);
+    }
+    if (user.status !== 'active') {
+      throw new MoiradiError('ACCOUNT_INACTIVE', `Account is ${user.status}.`, 403);
+    }
+    const now = this.now();
+    const { rawToken, tokenHash } = generateSessionToken();
+    const session: AuthSessionRecord = {
+      id: randomUUID(),
+      userId: user.id,
+      tokenHash,
+      ip: input.ip,
+      userAgent: input.userAgent.slice(0, 512),
+      deviceLabel: input.deviceLabel ?? '',
+      expiresAt: new Date(now.getTime() + this.sessionTtlSec * 1000),
+      lastActiveAt: now,
+      revokedAt: null,
+    };
+    await this.store.createSession(session);
+    return {
+      rawToken,
+      maxAgeSec: this.sessionTtlSec,
+      session,
+      user,
+    };
+  }
+
+  public async findUserByIdentifier(identifier: string): Promise<AuthUserSummary | null> {
+    const found = await this.store.findUserForLogin(identifier.trim());
+    return found?.user ?? null;
+  }
+
+  public async provisionExternalUser(input: {
+    readonly username: string;
+    readonly email: string | null;
+    readonly displayName: string;
+  }): Promise<AuthUserSummary> {
+    if (!this.store.createUser) {
+      throw new MoiradiError(
+        'REGISTRATION_UNAVAILABLE',
+        'Automatic account creation is not supported by the current auth store.',
+        503,
+      );
+    }
+    const base = input.username
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 24)
+      .toLowerCase();
+    const candidate = base.length >= 3 ? base : `user_${randomUUID().slice(0, 8)}`;
+    let username = candidate;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const taken = await this.store.findUserForLogin(username);
+      if (!taken) break;
+      username = `${candidate.slice(0, 20)}_${randomUUID().slice(0, 4)}`;
+    }
+    const randomPass = randomUUID() + randomUUID();
+    const passwordHash = await hashPassword(randomPass);
+    const now = this.now();
+    return this.store.createUser({
+      username,
+      email: input.email ?? `${username}@oauth.local`,
+      displayName: input.displayName.slice(0, 64) || username,
+      passwordHash,
+      status: 'active',
+      now,
+    });
   }
 
   public async resolveSession(

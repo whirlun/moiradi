@@ -115,10 +115,22 @@ export interface PluginRouteRequest {
   readonly locale: string;
 }
 
+export interface PluginRouteCookie {
+  readonly name: string;
+  readonly value: string;
+  readonly path?: string;
+  readonly httpOnly?: boolean;
+  readonly secure?: boolean;
+  readonly sameSite?: 'Lax' | 'Strict' | 'None';
+  readonly maxAgeSeconds?: number;
+}
+
 export interface PluginRouteResponse {
   readonly status?: number;
   readonly headers?: Readonly<Record<string, string>>;
-  readonly body: unknown;
+  readonly cookies?: readonly PluginRouteCookie[];
+  readonly redirect?: string;
+  readonly body?: unknown;
 }
 
 export type PluginRouteHandler = (
@@ -169,6 +181,41 @@ export interface PluginStorageView {
   list<T = unknown>(options?: PluginStorageListOptions): Promise<readonly PluginStorageEntry<T>[]>;
 }
 
+export interface OAuthExternalProfile {
+  readonly providerAccountId: string;
+  readonly email: string | null;
+  /** MUST only be `true` when the OAuth provider explicitly verified ownership of `email`. */
+  readonly emailVerified: boolean;
+  readonly username: string;
+  readonly displayName: string;
+  readonly avatarUrl: string | null;
+}
+
+export interface OAuthProviderConfigSnapshot {
+  readonly enabled: boolean;
+  readonly clientId: string;
+  readonly clientSecret: string;
+  readonly publicBaseUrl: string;
+  readonly allowAutoRegister: boolean;
+}
+
+export interface OAuthProviderRegistration {
+  readonly id: string;
+  readonly displayName: string;
+  readonly authorizeHost: string;
+  readonly authorizePath: string;
+  readonly tokenHost: string;
+  readonly tokenPath: string;
+  readonly scopes: readonly string[];
+  readonly pkce?: 'S256' | false;
+  readonly getConfig: () => Promise<OAuthProviderConfigSnapshot>;
+  readonly fetchProfile: (accessToken: string) => Promise<OAuthExternalProfile>;
+}
+
+export interface PluginAuthRegistryView {
+  registerOAuthProvider(provider: OAuthProviderRegistration): void;
+}
+
 export interface PluginContext<TSettings = Record<string, unknown>> {
   readonly pluginId: string;
   readonly logger: PluginLogger;
@@ -178,6 +225,7 @@ export interface PluginContext<TSettings = Record<string, unknown>> {
   readonly slots: SlotRegistryView;
   readonly pages: PluginPageRegistryView;
   readonly routes: PluginRouteRegistryView;
+  readonly auth: PluginAuthRegistryView;
   readonly storage: PluginStorageView;
   readonly i18n: PluginI18nView;
   readonly getSettings: () => Promise<TSettings>;

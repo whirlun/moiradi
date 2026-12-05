@@ -164,6 +164,7 @@ export interface PluginSettingFieldDescriptor {
   readonly kind: 'string' | 'number' | 'boolean' | 'enum';
   readonly label: string;
   readonly required: boolean;
+  readonly secret?: boolean;
   readonly defaultValue?: unknown;
   readonly min?: number;
   readonly max?: number;

@@ -8,6 +8,7 @@ export * from './dm-store.js';
 export * from './forum-store.js';
 export * from './moderation-store.js';
 export * from './notification-store.js';
+export * from './oauth-account-store.js';
 export * from './plugin-kv-store.js';
 export * from './ports.js';
 export * from './search-store.js';

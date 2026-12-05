@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   EventHandler,
   HookTransform,
+  OAuthProviderRegistration,
   PluginContext,
   PluginDefinition,
   PluginHttpMethod,
@@ -101,6 +102,11 @@ interface RegisteredPluginPage {
   readonly registration: PluginPageRegistration;
 }
 
+interface RegisteredOAuthProvider {
+  readonly pluginId: string;
+  readonly registration: OAuthProviderRegistration;
+}
+
 function formatSettingLabel(key: string): string {
   return key
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
@@ -188,12 +194,14 @@ function introspectSettingsSchema(schema: unknown): readonly PluginSettingFieldD
         options: [...cur._def.values],
       });
     } else if (typeName === 'ZodString') {
+      const isSecret = /(?:secret|password|token|privateKey)$/i.test(key);
       fields.push({
         key,
         kind: 'string',
         label: formatSettingLabel(key),
         required,
-        ...(defaultValue !== undefined ? { defaultValue } : {}),
+        ...(isSecret ? { secret: true } : {}),
+        ...(defaultValue !== undefined && !isSecret ? { defaultValue } : {}),
       });
     }
   }
@@ -383,6 +391,7 @@ export class MoiradiKernel {
   private readonly hooks = new Map<string, RegisteredHook[]>();
   private readonly slots = new Map<string, RegisteredSlot[]>();
   private readonly pluginPages = new Map<string, RegisteredPluginPage>();
+  private readonly oauthProviders = new Map<string, RegisteredOAuthProvider>();
   private readonly pluginRoutes = new Map<string, RegisteredPluginRoute[]>();
   private readonly routePrefixOwners = new Map<string, string>();
   private readonly checkpoints = new Map<string, KernelCheckpoint>();
@@ -539,9 +548,19 @@ export class MoiradiKernel {
 
   public updatePluginSettings(pluginId: string, nextSettings: Record<string, unknown>): void {
     const record = this.getPluginRecordOrThrow(pluginId);
+    const fields = introspectSettingsSchema(record.definition.settingsSchema);
+    const merged: Record<string, unknown> = { ...nextSettings };
+    for (const field of fields) {
+      if (field.secret) {
+        const incoming = merged[field.key];
+        if (incoming === undefined || incoming === '') {
+          merged[field.key] = record.settings[field.key] ?? '';
+        }
+      }
+    }
     record.settings = record.definition.settingsSchema
-      ? (record.definition.settingsSchema.parse(nextSettings) as Record<string, unknown>)
-      : { ...nextSettings };
+      ? (record.definition.settingsSchema.parse(merged) as Record<string, unknown>)
+      : merged;
   }
 
   /**
@@ -689,6 +708,12 @@ export class MoiradiKernel {
     for (const [slug, entry] of this.pluginPages.entries()) {
       if (entry.pluginId === pluginId) {
         this.pluginPages.delete(slug);
+      }
+    }
+
+    for (const [providerId, entry] of this.oauthProviders.entries()) {
+      if (entry.pluginId === pluginId) {
+        this.oauthProviders.delete(providerId);
       }
     }
 
@@ -919,6 +944,26 @@ export class MoiradiKernel {
     return chunks.join('');
   }
 
+  public getOAuthProvider(providerId: string): OAuthProviderRegistration | null {
+    const normalized = providerId.trim().toLowerCase();
+    const entry = this.oauthProviders.get(normalized);
+    if (!entry) return null;
+    const owner = this.plugins.get(entry.pluginId);
+    if (!owner || owner.state !== 'active') return null;
+    return entry.registration;
+  }
+
+  public listOAuthProviders(): readonly OAuthProviderRegistration[] {
+    const out: OAuthProviderRegistration[] = [];
+    for (const entry of this.oauthProviders.values()) {
+      const owner = this.plugins.get(entry.pluginId);
+      if (owner && owner.state === 'active') {
+        out.push(entry.registration);
+      }
+    }
+    return out;
+  }
+
   public async resolvePluginPage(
     slug: string,
     context: SlotViewerContext,
@@ -969,6 +1014,13 @@ export class MoiradiKernel {
   } {
     const plugins = [...this.plugins.values()].map((record) => {
       const ring = record.definition.manifest.ring ?? 2;
+      const settingsFields = introspectSettingsSchema(record.definition.settingsSchema);
+      const safeSettings = structuredClone(record.settings);
+      for (const field of settingsFields) {
+        if (field.secret && field.key in safeSettings) {
+          safeSettings[field.key] = '';
+        }
+      }
       return {
         id: record.definition.manifest.id,
         name: record.definition.manifest.name,
@@ -976,8 +1028,8 @@ export class MoiradiKernel {
         ring,
         state: record.state,
         canToggle: ring > 1,
-        settings: structuredClone(record.settings),
-        settingsFields: introspectSettingsSchema(record.definition.settingsSchema),
+        settings: safeSettings,
+        settingsFields,
       };
     });
     return {
@@ -1183,6 +1235,30 @@ export class MoiradiKernel {
         put: (path, handler) => registerRoute('PUT', path, handler),
         patch: (path, handler) => registerRoute('PATCH', path, handler),
         delete: (path, handler) => registerRoute('DELETE', path, handler),
+      },
+      auth: {
+        registerOAuthProvider: (provider) => {
+          const normalized = provider.id.trim().toLowerCase();
+          if (!normalized || !/^[a-z0-9_-]+$/.test(normalized)) {
+            throw new MoiradiError(
+              'INVALID_OAUTH_PROVIDER_ID',
+              `Invalid OAuth provider id "${provider.id}".`,
+              400,
+            );
+          }
+          const existing = this.oauthProviders.get(normalized);
+          if (existing && existing.pluginId !== pluginId) {
+            throw new MoiradiError(
+              'OAUTH_PROVIDER_CONFLICT',
+              `OAuth provider "${normalized}" is already registered by "${existing.pluginId}".`,
+              409,
+            );
+          }
+          this.oauthProviders.set(normalized, {
+            pluginId,
+            registration: { ...provider, id: normalized },
+          });
+        },
       },
       storage: {
         get: <T = unknown>(key: string) => this.pluginStorage.get<T>(pluginId, key),
