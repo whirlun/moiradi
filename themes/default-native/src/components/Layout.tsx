@@ -11,6 +11,7 @@ function LayoutInner({
   unreadNotifications,
   unreadDms,
   toasts,
+  pluginNavItems,
   onNavigate,
   onToggleColorScheme,
   onLogout,
@@ -106,6 +107,16 @@ function LayoutInner({
               >
                 {t('nav.tags')}
               </a>
+              {(pluginNavItems ?? []).map((item) => (
+                <a
+                  key={`${item.pluginId}:${item.id}`}
+                  href={item.href}
+                  onClick={handleLink(item.href)}
+                  className="btn btn-ghost btn-sm font-medium"
+                >
+                  {item.label}
+                </a>
+              ))}
             </nav>
           </div>
 

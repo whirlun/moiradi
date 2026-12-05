@@ -147,8 +147,16 @@ export type ResolvedSlotItem = SlotNode & {
   readonly pluginId: string;
 };
 
+export interface ResolvedNavItem {
+  readonly id: string;
+  readonly label: string;
+  readonly href: string;
+  readonly pluginId: string;
+}
+
 export interface SlotsApiResponse {
   readonly slots: Readonly<Record<string, readonly ResolvedSlotItem[]>>;
+  readonly navItems?: readonly ResolvedNavItem[];
 }
 
 export interface PluginPageApiResponse {

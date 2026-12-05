@@ -88,6 +88,17 @@ export interface PluginPageRegistration {
       }>;
 }
 
+export interface PluginNavRegistration {
+  readonly id: string;
+  readonly href: string;
+  readonly priority?: number;
+  readonly resolveLabel: (context: SlotViewerContext) => string | null | Promise<string | null>;
+}
+
+export interface PluginNavRegistryView {
+  register(item: PluginNavRegistration): void;
+}
+
 export interface PluginPageRegistryView {
   register(page: PluginPageRegistration): void;
 }
@@ -224,6 +235,7 @@ export interface PluginContext<TSettings = Record<string, unknown>> {
   readonly hooks: HookRegistryView;
   readonly slots: SlotRegistryView;
   readonly pages: PluginPageRegistryView;
+  readonly nav: PluginNavRegistryView;
   readonly routes: PluginRouteRegistryView;
   readonly auth: PluginAuthRegistryView;
   readonly storage: PluginStorageView;

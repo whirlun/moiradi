@@ -1,6 +1,7 @@
 import type {
   ContentFormat,
   PluginPageApiResponse,
+  ResolvedNavItem,
   ResolvedSlotItem,
   SlotActionNode,
 } from '@moiradi/shared';
@@ -905,6 +906,7 @@ function AppShell({
   const [dynamicSlots, setDynamicSlots] = useState<
     Readonly<Record<string, readonly ResolvedSlotItem[]>>
   >({});
+  const [pluginNavItems, setPluginNavItems] = useState<readonly ResolvedNavItem[]>([]);
   const [pluginPageData, setPluginPageData] = useState<PluginPageApiResponse | null>(null);
   const [pluginPageLoading, setPluginPageLoading] = useState(false);
   const [pluginPageError, setPluginPageError] = useState<string | null>(null);
@@ -961,6 +963,7 @@ function AppShell({
         ...(threadId !== undefined ? { threadId } : {}),
       });
       setDynamicSlots(res.slots);
+      setPluginNavItems(res.navItems ?? []);
     } catch {
       // Slot loading is non-critical; never block page rendering
     }
@@ -2378,6 +2381,7 @@ function AppShell({
       unreadNotifications={unreadNotifications}
       unreadDms={unreadDms}
       toasts={toasts}
+      pluginNavItems={pluginNavItems}
       onNavigate={handleNavigate}
       onToggleColorScheme={handleToggleColorScheme}
       onChangeLocale={(nextLocale) => store.setLocale(nextLocale, true)}

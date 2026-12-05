@@ -260,9 +260,17 @@ export interface ThemePostEntry {
   readonly html: string;
 }
 
+export interface ThemeNavItem {
+  readonly id: string;
+  readonly label: string;
+  readonly href: string;
+  readonly pluginId: string;
+}
+
 export interface ThemeLayoutProps<TNode = unknown> {
   readonly siteName: string;
   readonly activeRoute: ThemeRouteName | 'not_found';
+  readonly pluginNavItems?: readonly ThemeNavItem[];
   readonly auth: ThemeAuthView | null;
   readonly authLoading: boolean;
   readonly colorScheme: string;

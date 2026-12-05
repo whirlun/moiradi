@@ -7,6 +7,7 @@ import type {
   PluginDefinition,
   PluginHttpMethod,
   PluginLogger,
+  PluginNavRegistration,
   PluginPageRegistration,
   PluginRouteHandler,
   PluginRouteRequest,
@@ -21,6 +22,7 @@ import {
   type PluginLifecycleState,
   type PluginPageApiResponse,
   type PluginSettingFieldDescriptor,
+  type ResolvedNavItem,
   type ResolvedSlotItem,
   type SlotViewerContext,
   createTranslator,
@@ -29,6 +31,7 @@ import {
   renderSlotNodeToSafeHtml,
   sanitizeSlotHtml,
   sanitizeSlotNode,
+  sanitizeUrl,
   unregisterLocaleOwner,
 } from '@moiradi/shared';
 
@@ -105,6 +108,11 @@ interface RegisteredPluginPage {
 interface RegisteredOAuthProvider {
   readonly pluginId: string;
   readonly registration: OAuthProviderRegistration;
+}
+
+interface RegisteredNavItem {
+  readonly pluginId: string;
+  readonly registration: PluginNavRegistration;
 }
 
 function formatSettingLabel(key: string): string {
@@ -391,6 +399,7 @@ export class MoiradiKernel {
   private readonly hooks = new Map<string, RegisteredHook[]>();
   private readonly slots = new Map<string, RegisteredSlot[]>();
   private readonly pluginPages = new Map<string, RegisteredPluginPage>();
+  private readonly navItems: RegisteredNavItem[] = [];
   private readonly oauthProviders = new Map<string, RegisteredOAuthProvider>();
   private readonly pluginRoutes = new Map<string, RegisteredPluginRoute[]>();
   private readonly routePrefixOwners = new Map<string, string>();
@@ -717,6 +726,12 @@ export class MoiradiKernel {
       }
     }
 
+    for (let i = this.navItems.length - 1; i >= 0; i--) {
+      if (this.navItems[i]?.pluginId === pluginId) {
+        this.navItems.splice(i, 1);
+      }
+    }
+
     unregisterLocaleOwner(pluginId);
   }
 
@@ -959,6 +974,39 @@ export class MoiradiKernel {
       const owner = this.plugins.get(entry.pluginId);
       if (owner && owner.state === 'active') {
         out.push(entry.registration);
+      }
+    }
+    return out;
+  }
+
+  public hasNavItems(): boolean {
+    return this.navItems.some((entry) => this.plugins.get(entry.pluginId)?.state === 'active');
+  }
+
+  public async resolveNavItems(context: SlotViewerContext): Promise<readonly ResolvedNavItem[]> {
+    const active = this.navItems
+      .filter((entry) => this.plugins.get(entry.pluginId)?.state === 'active')
+      .sort((a, b) => (a.registration.priority ?? 100) - (b.registration.priority ?? 100));
+
+    const out: ResolvedNavItem[] = [];
+    for (const entry of active) {
+      const safeHref = sanitizeUrl(entry.registration.href);
+      if (!safeHref) continue;
+      try {
+        const label = await entry.registration.resolveLabel(context);
+        if (!label || !label.trim()) continue;
+        out.push({
+          id: entry.registration.id,
+          label: label.trim(),
+          href: safeHref,
+          pluginId: entry.pluginId,
+        });
+      } catch (err) {
+        this.logger.error(`Plugin "${entry.pluginId}" failed resolving nav item`, {
+          pluginId: entry.pluginId,
+          navId: entry.registration.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
     }
     return out;
@@ -1227,6 +1275,12 @@ export class MoiradiKernel {
             );
           }
           this.pluginPages.set(normalized, { pluginId, registration: page });
+        },
+      },
+      nav: {
+        register: (item) => {
+          if (!item.id.trim() || !item.href.trim()) return;
+          this.navItems.push({ pluginId, registration: item });
         },
       },
       routes: {

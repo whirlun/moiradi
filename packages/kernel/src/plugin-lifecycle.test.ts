@@ -277,4 +277,36 @@ describe('Ring-2 plugin live lifecycle, teardown, scoped i18n & dynamic ESM load
       /already owned/i,
     );
   });
+
+  it('registers localized plugin navigation items via ctx.nav and tears them down on disable', async () => {
+    const kernel = new MoiradiKernel();
+    kernel.registerPlugin(
+      definePlugin({
+        manifest: { id: '@moiradi/plugin-nav-demo', name: 'Nav Demo', version: '1.0.0', ring: 2 },
+        register(ctx) {
+          ctx.nav.register({
+            id: 'demo-link',
+            href: '/p/demo',
+            priority: 20,
+            resolveLabel: (viewer) => (viewer.locale.startsWith('zh') ? '示例' : 'Demo'),
+          });
+        },
+      }),
+    );
+    await kernel.start();
+
+    expect(kernel.hasNavItems()).toBe(true);
+    const items = await kernel.resolveNavItems({
+      userId: null,
+      username: null,
+      roleSlugs: ['guest'],
+      locale: 'zh-CN',
+    });
+    expect(items).toEqual([
+      { id: 'demo-link', href: '/p/demo', label: '示例', pluginId: '@moiradi/plugin-nav-demo' },
+    ]);
+
+    await kernel.disablePlugin('@moiradi/plugin-nav-demo');
+    expect(kernel.hasNavItems()).toBe(false);
+  });
 });

@@ -67,14 +67,14 @@ export function registerSlotRoutes(
       return reply.code(200).send({ slots: {} } satisfies SlotsApiResponse);
     }
 
-    // Short-circuit immediately if none of the requested slots have active providers
+    // Short-circuit immediately if neither slots nor nav items have active providers
     const activeNames = uniqueNames.filter((name) => kernel.hasSlot(name));
-    if (activeNames.length === 0) {
+    if (activeNames.length === 0 && !kernel.hasNavItems()) {
       const empty: Record<string, readonly ResolvedSlotItem[]> = {};
       for (const name of uniqueNames) {
         empty[name] = [];
       }
-      return reply.code(200).send({ slots: empty } satisfies SlotsApiResponse);
+      return reply.code(200).send({ slots: empty, navItems: [] } satisfies SlotsApiResponse);
     }
 
     const auth = request.auth;
@@ -149,21 +149,24 @@ export function registerSlotRoutes(
       ...(postId !== undefined ? { postId } : {}),
     };
 
-    const resolvedEntries = await Promise.all(
-      uniqueNames.map(async (name) => {
-        if (!kernel.hasSlot(name)) {
-          return [name, [] as readonly ResolvedSlotItem[]] as const;
-        }
-        const items = await kernel.resolveSlotNodes(name, viewer);
-        return [name, items] as const;
-      }),
-    );
+    const [resolvedEntries, navItems] = await Promise.all([
+      Promise.all(
+        uniqueNames.map(async (name) => {
+          if (!kernel.hasSlot(name)) {
+            return [name, [] as readonly ResolvedSlotItem[]] as const;
+          }
+          const items = await kernel.resolveSlotNodes(name, viewer);
+          return [name, items] as const;
+        }),
+      ),
+      kernel.resolveNavItems(viewer),
+    ]);
 
     const slots: Record<string, readonly ResolvedSlotItem[]> = {};
     for (const [name, items] of resolvedEntries) {
       slots[name] = items;
     }
 
-    return reply.code(200).send({ slots } satisfies SlotsApiResponse);
+    return reply.code(200).send({ slots, navItems } satisfies SlotsApiResponse);
   });
 }
