@@ -295,7 +295,7 @@ export async function createServer(options: CreateServerOptions = {}) {
     });
   }
 
-  registerCsrfGuard(app);
+  registerCsrfGuard(app, { sessionSecret });
   registerCoreApiRoutes(app, kernel, {
     themeRegistry,
     ...(themeStore !== undefined ? { themeStore } : {}),

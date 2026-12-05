@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
+import { verifyCsrfToken } from '@moiradi/kernel';
 import type { FastifyInstance } from 'fastify';
 
 export const CSRF_HEADER_NAME = 'x-csrf-token';
@@ -14,9 +15,13 @@ function tokensEqual(a: string, b: string): boolean {
 
 /**
  * Enforces 128-bit session-bound CSRF token verification (`X-CSRF-Token`) on all
- * state-mutating `/api/v1/*` requests for authenticated sessions.
+ * state-mutating `/api/v1/*` requests for authenticated sessions, accepting both
+ * the current and previous 30-minute rolling window when `sessionSecret` is provided.
  */
-export function registerCsrfGuard(app: FastifyInstance): void {
+export function registerCsrfGuard(
+  app: FastifyInstance,
+  options: { readonly sessionSecret?: string } = {},
+): void {
   app.addHook('preHandler', async (request, reply) => {
     if (!MUTATING_METHODS.has(request.method)) {
       return;
@@ -33,7 +38,19 @@ export function registerCsrfGuard(app: FastifyInstance): void {
     const provided = Array.isArray(headerVal) ? headerVal[0] : headerVal;
     const expected = request.auth.csrfToken;
 
-    if (!provided || !expected || !tokensEqual(provided, expected)) {
+    const valid =
+      Boolean(provided) &&
+      (options.sessionSecret
+        ? verifyCsrfToken(
+            provided as string,
+            request.auth.sessionId,
+            request.auth.userId,
+            request.auth.username,
+            options.sessionSecret,
+          )
+        : Boolean(expected) && tokensEqual(provided as string, expected));
+
+    if (!valid) {
       return reply.code(403).send({
         error: 'CSRF_INVALID',
         message: 'Missing or invalid X-CSRF-Token header.',
