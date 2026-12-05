@@ -15,6 +15,7 @@ import type {
   PluginStorageEntry,
   PluginStorageListOptions,
   PluginStorageSetOptions,
+  ServiceVisibility,
   SlotRegistration,
 } from '@moiradi/plugin-sdk';
 import {
@@ -37,6 +38,8 @@ import {
 
 interface RegisteredPluginRecord {
   readonly definition: PluginDefinition;
+  /** Host-granted privilege ring (never trusted from `definition.manifest.ring`). */
+  readonly effectiveRing: 1 | 2;
   state: PluginLifecycleState;
   settings: Record<string, unknown>;
   bootDurationMs: number | null;
@@ -97,7 +100,16 @@ interface RegisteredPluginRoute {
   readonly method: PluginHttpMethod;
   readonly pattern: string;
   readonly segments: readonly string[];
+  readonly specificity: number;
   readonly handler: PluginRouteHandler;
+}
+
+function computeRouteSpecificity(segments: readonly string[]): number {
+  let score = 0;
+  for (const seg of segments) {
+    score += seg.startsWith(':') ? 1 : 1000;
+  }
+  return score;
 }
 
 interface RegisteredPluginPage {
@@ -372,9 +384,24 @@ export class InMemoryPluginStorageBackend implements PluginStorageBackend {
   }
 }
 
+export interface PersistedPluginStateSnapshot {
+  readonly id: string;
+  readonly name: string;
+  readonly version: string;
+  readonly ring: number;
+  readonly state: PluginLifecycleState;
+  readonly settingsJson: Record<string, unknown>;
+}
+
+export interface PluginStateBackend {
+  listAll(): Promise<readonly PersistedPluginStateSnapshot[]>;
+  upsert(input: PersistedPluginStateSnapshot & { readonly now: Date }): Promise<void>;
+}
+
 export interface KernelOptions {
   readonly logger?: PluginLogger;
   readonly pluginStorage?: PluginStorageBackend;
+  readonly pluginStateStore?: PluginStateBackend;
 }
 
 const defaultLogger: PluginLogger = {
@@ -392,9 +419,11 @@ const defaultLogger: PluginLogger = {
 export class MoiradiKernel {
   private readonly logger: PluginLogger;
   private readonly pluginStorage: PluginStorageBackend;
+  private readonly pluginStateStore: PluginStateBackend | null;
   private readonly plugins = new Map<string, RegisteredPluginRecord>();
   private readonly services = new Map<string, unknown>();
   private readonly serviceOwners = new Map<string, string>();
+  private readonly serviceVisibilities = new Map<string, ServiceVisibility>();
   private readonly events = new Map<string, RegisteredEventHandler[]>();
   private readonly hooks = new Map<string, RegisteredHook[]>();
   private readonly slots = new Map<string, RegisteredSlot[]>();
@@ -402,7 +431,9 @@ export class MoiradiKernel {
   private readonly navItems: RegisteredNavItem[] = [];
   private readonly oauthProviders = new Map<string, RegisteredOAuthProvider>();
   private readonly pluginRoutes = new Map<string, RegisteredPluginRoute[]>();
+  private readonly coreRoutes: RegisteredPluginRoute[] = [];
   private readonly routePrefixOwners = new Map<string, string>();
+  private readonly scheduledTimers = new Map<string, Set<ReturnType<typeof setInterval>>>();
   private readonly checkpoints = new Map<string, KernelCheckpoint>();
   private bootOrder: string[] = [];
   private startedAtMs: number | null = null;
@@ -410,15 +441,47 @@ export class MoiradiKernel {
   constructor(options: KernelOptions = {}) {
     this.logger = options.logger ?? defaultLogger;
     this.pluginStorage = options.pluginStorage ?? new InMemoryPluginStorageBackend();
+    this.pluginStateStore = options.pluginStateStore ?? null;
   }
 
+  /**
+   * Registers a Ring-2 extension plugin.
+   * Always enforces `effectiveRing = 2`, ignoring any `manifest.ring` self-declaration.
+   */
   public registerPlugin(
     definition: PluginDefinition,
     initialSettings: Record<string, unknown> = {},
   ): void {
+    this.registerWithRing(definition, initialSettings, 2);
+  }
+
+  /**
+   * Trusted host-only API to register a built-in Ring-1 core plugin (`effectiveRing = 1`).
+   * Grants access to `routeScope: 'core'`, `'internal'` DI services, and runtime-disable protection.
+   */
+  public registerCorePlugin(
+    definition: PluginDefinition,
+    initialSettings: Record<string, unknown> = {},
+  ): void {
+    this.registerWithRing(definition, initialSettings, 1);
+  }
+
+  private registerWithRing(
+    definition: PluginDefinition,
+    initialSettings: Record<string, unknown>,
+    effectiveRing: 1 | 2,
+  ): void {
     const { id } = definition.manifest;
     if (this.plugins.has(id)) {
       throw new MoiradiError('PLUGIN_DUPLICATE', `Plugin "${id}" is already registered.`, 409);
+    }
+
+    if (definition.manifest.routeScope === 'core' && effectiveRing !== 1) {
+      throw new MoiradiError(
+        'CORE_ROUTE_SCOPE_FORBIDDEN',
+        `Plugin "${id}" (Ring ${effectiveRing}) cannot declare routeScope: "core"; only Ring-1 plugins may mount canonical /api/v1/* routes.`,
+        403,
+      );
     }
 
     const validatedSettings = definition.settingsSchema
@@ -427,6 +490,7 @@ export class MoiradiKernel {
 
     this.plugins.set(id, {
       definition,
+      effectiveRing,
       state: 'installed',
       settings: validatedSettings,
       bootDurationMs: null,
@@ -436,12 +500,61 @@ export class MoiradiKernel {
     });
   }
 
+  private async persistPluginState(record: RegisteredPluginRecord): Promise<void> {
+    if (!this.pluginStateStore) return;
+    try {
+      await this.pluginStateStore.upsert({
+        id: record.definition.manifest.id,
+        name: record.definition.manifest.name,
+        version: record.definition.manifest.version,
+        ring: record.effectiveRing,
+        state: record.state,
+        settingsJson: structuredClone(record.settings),
+        now: new Date(),
+      });
+    } catch (err) {
+      this.logger.warn(`Failed to persist plugin state for "${record.definition.manifest.id}"`, {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
   public async start(): Promise<void> {
+    // Hydrate persisted Ring-2 disabled states and settings from mr_plugins before boot
+    if (this.pluginStateStore) {
+      try {
+        const persisted = await this.pluginStateStore.listAll();
+        for (const saved of persisted) {
+          const record = this.plugins.get(saved.id);
+          if (!record) continue;
+          const ring = record.effectiveRing;
+          if (saved.settingsJson && typeof saved.settingsJson === 'object') {
+            const merged = { ...record.settings, ...saved.settingsJson };
+            try {
+              record.settings = record.definition.settingsSchema
+                ? (record.definition.settingsSchema.parse(merged) as Record<string, unknown>)
+                : merged;
+            } catch {
+              // Keep defaults if persisted settings no longer satisfy updated schema
+            }
+          }
+          if (ring > 1 && saved.state === 'disabled') {
+            record.state = 'disabled';
+          }
+        }
+      } catch (err) {
+        this.logger.warn('Failed to hydrate persisted plugin states (continuing with defaults)', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
     this.bootOrder = this.resolveBootOrder();
     const durations = new Map<string, number>();
 
     for (const pluginId of this.bootOrder) {
       const record = this.getPluginRecordOrThrow(pluginId);
+      if (record.state === 'disabled') continue;
       const ctx = this.createPluginContext(record);
       record.state = 'staged';
       const t0 = performance.now();
@@ -453,6 +566,7 @@ export class MoiradiKernel {
 
     for (const pluginId of this.bootOrder) {
       const record = this.getPluginRecordOrThrow(pluginId);
+      if (record.state === 'disabled') continue;
       const ctx = this.createPluginContext(record);
       const t0 = performance.now();
       if (record.definition.boot) {
@@ -464,6 +578,7 @@ export class MoiradiKernel {
 
     for (const pluginId of this.bootOrder) {
       const record = this.getPluginRecordOrThrow(pluginId);
+      if (record.state === 'disabled') continue;
       const ctx = this.createPluginContext(record);
       const t0 = performance.now();
       if (record.definition.ready) {
@@ -477,6 +592,13 @@ export class MoiradiKernel {
   }
 
   public async shutdown(): Promise<void> {
+    for (const timers of this.scheduledTimers.values()) {
+      for (const timer of timers) {
+        clearInterval(timer);
+      }
+    }
+    this.scheduledTimers.clear();
+
     const reverseOrder = [...this.bootOrder].reverse();
     for (const pluginId of reverseOrder) {
       const record = this.plugins.get(pluginId);
@@ -570,6 +692,7 @@ export class MoiradiKernel {
     record.settings = record.definition.settingsSchema
       ? (record.definition.settingsSchema.parse(merged) as Record<string, unknown>)
       : merged;
+    void this.persistPluginState(record);
   }
 
   /**
@@ -579,7 +702,7 @@ export class MoiradiKernel {
    */
   public async disablePlugin(pluginId: string): Promise<void> {
     const record = this.getPluginRecordOrThrow(pluginId);
-    const ring = record.definition.manifest.ring ?? 2;
+    const ring = record.effectiveRing;
     if (ring === 1) {
       throw new MoiradiError(
         'CORE_PLUGIN_PROTECTED',
@@ -619,6 +742,7 @@ export class MoiradiKernel {
 
     this.teardownPluginRegistrations(pluginId, record);
     record.state = 'disabled';
+    await this.persistPluginState(record);
     await this.emitEvent('plugin.disabled', { pluginId });
   }
 
@@ -667,6 +791,7 @@ export class MoiradiKernel {
       if (!this.bootOrder.includes(pluginId)) {
         this.bootOrder.push(pluginId);
       }
+      await this.persistPluginState(record);
       await this.emitEvent('plugin.enabled', { pluginId });
     } catch (err) {
       this.teardownPluginRegistrations(pluginId, record);
@@ -685,6 +810,7 @@ export class MoiradiKernel {
     for (const [token, owner] of this.serviceOwners.entries()) {
       if (owner === pluginId) {
         this.serviceOwners.delete(token);
+        this.serviceVisibilities.delete(token);
         this.services.delete(token);
       }
     }
@@ -732,7 +858,92 @@ export class MoiradiKernel {
       }
     }
 
+    for (let i = this.coreRoutes.length - 1; i >= 0; i--) {
+      if (this.coreRoutes[i]?.pluginId === pluginId) {
+        this.coreRoutes.splice(i, 1);
+      }
+    }
+
+    const timers = this.scheduledTimers.get(pluginId);
+    if (timers) {
+      for (const timer of timers) {
+        clearInterval(timer);
+      }
+      this.scheduledTimers.delete(pluginId);
+    }
+
     unregisterLocaleOwner(pluginId);
+  }
+
+  private async executeMatchedRoute(
+    candidates: readonly RegisteredPluginRoute[],
+    method: PluginHttpMethod,
+    normalizedPath: string,
+    req: Omit<PluginRouteRequest, 'method' | 'path' | 'params'>,
+  ): Promise<PluginRouteResponse | null> {
+    const ordered = candidates
+      .filter((route) => route.method === method)
+      .sort((a, b) => b.specificity - a.specificity);
+
+    for (const route of ordered) {
+      const params = matchRoutePattern(route.segments, normalizedPath);
+      if (!params) continue;
+      try {
+        return await route.handler({
+          ...req,
+          method,
+          path: normalizedPath,
+          params,
+        });
+      } catch (err) {
+        if (err instanceof MoiradiError) {
+          return {
+            status: err.statusCode,
+            body: { error: err.code, message: err.message },
+          };
+        }
+        this.logger.error(`Plugin "${route.pluginId}" route handler failed`, {
+          pluginId: route.pluginId,
+          method,
+          path: normalizedPath,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return {
+          status: 500,
+          body: { error: 'PLUGIN_ROUTE_ERROR', message: 'Plugin route execution failed.' },
+        };
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * Lists canonical Ring-1 routes registered with `routeScope: 'core'` so Fastify can
+   * mount them directly under `/api/v1<pattern>` alongside legacy routes during Phase 6.
+   */
+  public listCoreRoutes(): readonly {
+    readonly method: PluginHttpMethod;
+    readonly pattern: string;
+    readonly pluginId: string;
+  }[] {
+    return this.coreRoutes.map((r) => ({
+      method: r.method,
+      pattern: r.pattern,
+      pluginId: r.pluginId,
+    }));
+  }
+
+  /**
+   * Dispatches a canonical Ring-1 HTTP request under `/api/v1<apiSubPath>`.
+   */
+  public async dispatchCoreRoute(
+    method: PluginHttpMethod,
+    apiSubPath: string,
+    req: Omit<PluginRouteRequest, 'method' | 'path' | 'params'>,
+  ): Promise<PluginRouteResponse | null> {
+    const active = this.coreRoutes.filter((r) => this.plugins.get(r.pluginId)?.state === 'active');
+    return this.executeMatchedRoute(active, method, normalizeRouteSubPath(apiSubPath), req);
   }
 
   /**
@@ -764,39 +975,7 @@ export class MoiradiKernel {
     }
 
     const routes = this.pluginRoutes.get(normalizedPrefix) ?? [];
-    const normalizedPath = normalizeRouteSubPath(subPath);
-    for (const route of routes) {
-      if (route.method !== method) continue;
-      const params = matchRoutePattern(route.segments, normalizedPath);
-      if (!params) continue;
-      try {
-        return await route.handler({
-          ...req,
-          method,
-          path: normalizedPath,
-          params,
-        });
-      } catch (err) {
-        if (err instanceof MoiradiError) {
-          return {
-            status: err.statusCode,
-            body: { error: err.code, message: err.message },
-          };
-        }
-        this.logger.error(`Plugin "${ownerPluginId}" route handler failed`, {
-          pluginId: ownerPluginId,
-          method,
-          path: normalizedPath,
-          error: err instanceof Error ? err.message : String(err),
-        });
-        return {
-          status: 500,
-          body: { error: 'PLUGIN_ROUTE_ERROR', message: 'Plugin route execution failed.' },
-        };
-      }
-    }
-
-    return null;
+    return this.executeMatchedRoute(routes, method, normalizeRouteSubPath(subPath), req);
   }
 
   public getService<TService>(token: string): TService {
@@ -1061,7 +1240,7 @@ export class MoiradiKernel {
     readonly checkpoints: number;
   } {
     const plugins = [...this.plugins.values()].map((record) => {
-      const ring = record.definition.manifest.ring ?? 2;
+      const ring = record.effectiveRing;
       const settingsFields = introspectSettingsSchema(record.definition.settingsSchema);
       const safeSettings = structuredClone(record.settings);
       for (const field of settingsFields) {
@@ -1091,7 +1270,7 @@ export class MoiradiKernel {
       id: record.definition.manifest.id,
       name: record.definition.manifest.name,
       version: record.definition.manifest.version,
-      ring: record.definition.manifest.ring ?? 2,
+      ring: record.effectiveRing,
       state: record.state,
       bootDurationMs: record.bootDurationMs,
       providedServices: [...record.providedServices],
@@ -1186,12 +1365,33 @@ export class MoiradiKernel {
 
   private createPluginContext(record: RegisteredPluginRecord): PluginContext {
     const pluginId = record.definition.manifest.id;
+    const isRing1 = record.effectiveRing === 1;
+    const isCoreScope = record.definition.manifest.routeScope === 'core' && isRing1;
     const routePrefix = derivePluginRoutePrefix(pluginId, record.definition.manifest.routePrefix);
     const registerRoute = (
       method: PluginHttpMethod,
       rawPath: string,
       handler: PluginRouteHandler,
     ): void => {
+      const pattern = normalizeRouteSubPath(rawPath);
+      const segments = pattern.split('/').filter(Boolean);
+      const specificity = computeRouteSpecificity(segments);
+
+      if (isCoreScope) {
+        const conflict = this.coreRoutes.find(
+          (r) => r.method === method && r.pattern === pattern && r.pluginId !== pluginId,
+        );
+        if (conflict) {
+          throw new MoiradiError(
+            'CORE_ROUTE_CONFLICT',
+            `Core route "${method} /api/v1${pattern}" is already owned by "${conflict.pluginId}".`,
+            409,
+          );
+        }
+        this.coreRoutes.push({ pluginId, method, pattern, segments, specificity, handler });
+        return;
+      }
+
       const existingOwner = this.routePrefixOwners.get(routePrefix);
       if (existingOwner && existingOwner !== pluginId) {
         throw new MoiradiError(
@@ -1201,10 +1401,8 @@ export class MoiradiKernel {
         );
       }
       this.routePrefixOwners.set(routePrefix, pluginId);
-      const pattern = normalizeRouteSubPath(rawPath);
-      const segments = pattern.split('/').filter(Boolean);
       const list = this.pluginRoutes.get(routePrefix) ?? [];
-      list.push({ pluginId, method, pattern, segments, handler });
+      list.push({ pluginId, method, pattern, segments, specificity, handler });
       this.pluginRoutes.set(routePrefix, list);
     };
     return {
@@ -1221,15 +1419,46 @@ export class MoiradiKernel {
         },
       },
       services: {
-        provide: (token, service) => {
+        provide: (token, service, options) => {
+          const existingOwner = this.serviceOwners.get(token);
+          if (existingOwner && existingOwner !== pluginId) {
+            throw new MoiradiError(
+              'SERVICE_OWNERSHIP_CONFLICT',
+              `Service "${token}" is already owned by plugin "${existingOwner}".`,
+              409,
+            );
+          }
+          const visibility: ServiceVisibility = options?.visibility ?? 'public';
+          if (visibility === 'internal' && !isRing1) {
+            throw new MoiradiError(
+              'INTERNAL_SERVICE_FORBIDDEN',
+              `Plugin "${pluginId}" (Ring 2) cannot register internal-only service "${token}".`,
+              403,
+            );
+          }
           this.services.set(token, service);
           this.serviceOwners.set(token, pluginId);
+          this.serviceVisibilities.set(token, visibility);
           if (!record.providedServices.includes(token)) {
             record.providedServices.push(token);
           }
         },
-        get: <TService>(token: string): TService => this.getService<TService>(token),
-        has: (token) => this.services.has(token),
+        get: <TService>(token: string): TService => {
+          if (this.serviceVisibilities.get(token) === 'internal' && !isRing1) {
+            throw new MoiradiError(
+              'SERVICE_ACCESS_DENIED',
+              `Plugin "${pluginId}" (Ring 2) is not permitted to access internal Ring-1 service "${token}".`,
+              403,
+            );
+          }
+          return this.getService<TService>(token);
+        },
+        has: (token) => {
+          if (this.serviceVisibilities.get(token) === 'internal' && !isRing1) {
+            return false;
+          }
+          return this.services.has(token);
+        },
       },
       events: {
         on: (event, handler) => {
@@ -1323,6 +1552,30 @@ export class MoiradiKernel {
         delete: (key: string) => this.pluginStorage.delete(pluginId, key),
         list: <T = unknown>(options?: PluginStorageListOptions) =>
           this.pluginStorage.list<T>(pluginId, options),
+      },
+      scheduler: {
+        every: (name, intervalMs, handler) => {
+          const safeMs = Math.max(10, Math.trunc(intervalMs));
+          const set = this.scheduledTimers.get(pluginId) ?? new Set();
+          const timer = setInterval(() => {
+            const current = this.plugins.get(pluginId);
+            if (!current || current.state !== 'active') return;
+            void Promise.resolve(handler()).catch((err) => {
+              this.logger.error(`Scheduled task "${name}" in plugin "${pluginId}" failed`, {
+                pluginId,
+                task: name,
+                error: err instanceof Error ? err.message : String(err),
+              });
+            });
+          }, safeMs);
+          timer.unref?.();
+          set.add(timer);
+          this.scheduledTimers.set(pluginId, set);
+          return () => {
+            clearInterval(timer);
+            set.delete(timer);
+          };
+        },
       },
       i18n: {
         createTranslator: (locale, customCatalogs) => createTranslator(locale, customCatalogs),

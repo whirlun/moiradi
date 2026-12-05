@@ -50,12 +50,15 @@ export async function loadPluginFromModule(specifier: string): Promise<PluginDef
     );
   }
 
-  // External runtime-loaded plugins are strictly Ring 2
+  // External runtime-loaded plugins are strictly Ring 2 (privilege ring is host-granted via registerPlugin)
   return {
     ...raw,
     manifest: {
-      ...raw.manifest,
-      ring: 2,
+      id: raw.manifest.id,
+      name: raw.manifest.name,
+      version: raw.manifest.version,
+      ...(raw.manifest.routePrefix !== undefined ? { routePrefix: raw.manifest.routePrefix } : {}),
+      ...(raw.manifest.requires !== undefined ? { requires: raw.manifest.requires } : {}),
     },
   };
 }

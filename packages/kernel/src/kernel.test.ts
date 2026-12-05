@@ -135,7 +135,7 @@ describe('MoiradiKernel', () => {
 
     kernel.registerPlugin(
       definePlugin({
-        manifest: { id: '@moiradi/plugin-demo', name: 'Demo', version: '1.0.0', ring: 1 },
+        manifest: { id: '@moiradi/plugin-demo', name: 'Demo', version: '1.0.0' },
         boot(ctx) {
           ctx.services.provide('demo.service', { ok: true });
           ctx.hooks.register('demo.hook', (v) => v, 50);

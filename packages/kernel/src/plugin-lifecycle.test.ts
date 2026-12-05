@@ -14,9 +14,9 @@ describe('Ring-2 plugin live lifecycle, teardown, scoped i18n & dynamic ESM load
     const eventSpy = vi.fn();
     const kernel = new MoiradiKernel();
 
-    kernel.registerPlugin(
+    kernel.registerCorePlugin(
       definePlugin({
-        manifest: { id: '@moiradi/plugin-core-demo', name: 'Core Demo', version: '0.1.0', ring: 1 },
+        manifest: { id: '@moiradi/plugin-core-demo', name: 'Core Demo', version: '0.1.0' },
       }),
     );
 
@@ -26,7 +26,6 @@ describe('Ring-2 plugin live lifecycle, teardown, scoped i18n & dynamic ESM load
           id: '@moiradi/plugin-ring2-demo',
           name: 'Ring-2 Demo',
           version: '0.1.0',
-          ring: 2,
         },
         settingsSchema: z.object({ bonus: z.number().default(5) }),
         register(ctx) {
@@ -103,7 +102,7 @@ describe('Ring-2 plugin live lifecycle, teardown, scoped i18n & dynamic ESM load
     const kernel = new MoiradiKernel();
     kernel.registerPlugin(
       definePlugin({
-        manifest: { id: '@moiradi/plugin-base', name: 'Base', version: '0.1.0', ring: 2 },
+        manifest: { id: '@moiradi/plugin-base', name: 'Base', version: '0.1.0' },
       }),
     );
     kernel.registerPlugin(
@@ -112,7 +111,6 @@ describe('Ring-2 plugin live lifecycle, teardown, scoped i18n & dynamic ESM load
           id: '@moiradi/plugin-child',
           name: 'Child',
           version: '0.1.0',
-          ring: 2,
           requires: { '@moiradi/plugin-base': '^0.1.0' },
         },
       }),
@@ -144,8 +142,7 @@ describe('Ring-2 plugin live lifecycle, teardown, scoped i18n & dynamic ESM load
     try {
       const kernel = new MoiradiKernel();
       await kernel.start();
-      const loaded = await installPluginFromModule(kernel, pathToFileURL(pluginFile).href);
-      expect(loaded.manifest.ring).toBe(2);
+      await installPluginFromModule(kernel, pathToFileURL(pluginFile).href);
       expect(kernel.isPluginActive('@moiradi/plugin-ext-test')).toBe(true);
       const status = kernel.getStatus();
       const entry = status.plugins.find((p) => p.id === '@moiradi/plugin-ext-test');
@@ -167,7 +164,7 @@ describe('Ring-2 plugin live lifecycle, teardown, scoped i18n & dynamic ESM load
     const kernel = new MoiradiKernel();
     kernel.registerPlugin(
       definePlugin({
-        manifest: { id: '@moiradi/lang-ja-base', name: 'Japanese Base', version: '1.0.0', ring: 2 },
+        manifest: { id: '@moiradi/lang-ja-base', name: 'Japanese Base', version: '1.0.0' },
         register(ctx) {
           ctx.i18n.registerLocale(
             { code: 'ja-JP', label: 'Japanese', nativeLabel: '日本語 (ja-JP)' },
@@ -178,7 +175,7 @@ describe('Ring-2 plugin live lifecycle, teardown, scoped i18n & dynamic ESM load
     );
     kernel.registerPlugin(
       definePlugin({
-        manifest: { id: '@moiradi/lang-ja-ext', name: 'Japanese Ext', version: '1.0.0', ring: 2 },
+        manifest: { id: '@moiradi/lang-ja-ext', name: 'Japanese Ext', version: '1.0.0' },
         register(ctx) {
           ctx.i18n.registerLocale(
             { code: 'ja-JP', label: 'Japanese', nativeLabel: '日本語 (ja-JP)' },
@@ -215,7 +212,6 @@ describe('Ring-2 plugin live lifecycle, teardown, scoped i18n & dynamic ESM load
           id: '@moiradi/plugin-widgets',
           name: 'Widgets',
           version: '1.0.0',
-          ring: 2,
         },
         register(ctx) {
           ctx.routes.get('/items/:id', (req) => {
@@ -265,7 +261,6 @@ describe('Ring-2 plugin live lifecycle, teardown, scoped i18n & dynamic ESM load
           id: '@moiradi/plugin-widgets-clone',
           name: 'Widgets Clone',
           version: '1.0.0',
-          ring: 2,
           routePrefix: 'widgets',
         },
         register(ctx) {
@@ -282,7 +277,7 @@ describe('Ring-2 plugin live lifecycle, teardown, scoped i18n & dynamic ESM load
     const kernel = new MoiradiKernel();
     kernel.registerPlugin(
       definePlugin({
-        manifest: { id: '@moiradi/plugin-nav-demo', name: 'Nav Demo', version: '1.0.0', ring: 2 },
+        manifest: { id: '@moiradi/plugin-nav-demo', name: 'Nav Demo', version: '1.0.0' },
         register(ctx) {
           ctx.nav.register({
             id: 'demo-link',
@@ -308,5 +303,209 @@ describe('Ring-2 plugin live lifecycle, teardown, scoped i18n & dynamic ESM load
 
     await kernel.disablePlugin('@moiradi/plugin-nav-demo');
     expect(kernel.hasNavItems()).toBe(false);
+  });
+
+  it('enforces Ring-1 core routeScope privilege, literal-over-param precedence, ctx.scheduler teardown, and mr_plugins state persistence', async () => {
+    // 1. Ring-2 plugin attempting routeScope: 'core' is rejected
+    const guardKernel = new MoiradiKernel();
+    expect(() =>
+      guardKernel.registerPlugin(
+        definePlugin({
+          manifest: {
+            id: '@moiradi/plugin-rogue',
+            name: 'Rogue',
+            version: '1.0.0',
+            routeScope: 'core',
+          },
+        }),
+      ),
+    ).toThrow(/cannot declare routeScope/i);
+
+    // 2. Literal-over-:param precedence regardless of registration order
+    const coreKernel = new MoiradiKernel();
+    coreKernel.registerCorePlugin(
+      definePlugin({
+        manifest: {
+          id: '@moiradi/core-precedence',
+          name: 'Precedence',
+          version: '1.0.0',
+          routeScope: 'core',
+        },
+        register(ctx) {
+          // Register :id FIRST, literal SECOND -> literal MUST still win!
+          ctx.routes.post('/notifications/:id/read', (req) => {
+            const { id } = req.params;
+            return { body: { matched: 'param', id } };
+          });
+          ctx.routes.post('/notifications/read-all', () => ({
+            body: { matched: 'literal' },
+          }));
+        },
+      }),
+    );
+    await coreKernel.start();
+
+    const baseReq = {
+      query: {},
+      body: undefined,
+      headers: {},
+      auth: { userId: 1, username: 'alice', roleSlugs: ['member'] },
+      locale: 'en-US',
+    };
+    const literalRes = await coreKernel.dispatchCoreRoute(
+      'POST',
+      '/notifications/read-all',
+      baseReq,
+    );
+    expect(literalRes).toEqual({ body: { matched: 'literal' } });
+    const paramRes = await coreKernel.dispatchCoreRoute('POST', '/notifications/42/read', baseReq);
+    expect(paramRes).toEqual({ body: { matched: 'param', id: '42' } });
+
+    // 3. ctx.scheduler executes while active and cancels cleanly on disablePlugin()
+    let ticks = 0;
+    const schedKernel = new MoiradiKernel();
+    schedKernel.registerPlugin(
+      definePlugin({
+        manifest: { id: '@moiradi/plugin-ticker', name: 'Ticker', version: '1.0.0' },
+        register(ctx) {
+          ctx.scheduler.every('tick', 15, () => {
+            ticks++;
+          });
+        },
+      }),
+    );
+    await schedKernel.start();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(ticks).toBeGreaterThanOrEqual(1);
+    await schedKernel.disablePlugin('@moiradi/plugin-ticker');
+    const ticksAfterDisable = ticks;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(ticks).toBe(ticksAfterDisable);
+
+    // 4. PluginStateBackend persists disabled state & updated settings across kernel restart
+    const savedMap = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        version: string;
+        ring: number;
+        state: 'installed' | 'staged' | 'active' | 'disabled' | 'failed' | 'rolled_back';
+        settingsJson: Record<string, unknown>;
+      }
+    >();
+    const stateStore = {
+      async listAll() {
+        return [...savedMap.values()];
+      },
+      async upsert(input: {
+        id: string;
+        name: string;
+        version: string;
+        ring: number;
+        state: 'installed' | 'staged' | 'active' | 'disabled' | 'failed' | 'rolled_back';
+        settingsJson: Record<string, unknown>;
+      }) {
+        savedMap.set(input.id, { ...input });
+      },
+    };
+
+    const makeStatefulPlugin = () =>
+      definePlugin({
+        manifest: { id: '@moiradi/plugin-stateful', name: 'Stateful', version: '1.0.0' },
+        settingsSchema: z.object({ bonus: z.number().default(5) }),
+        register(ctx) {
+          ctx.slots.register('footer', {
+            resolveNative: () => ({ kind: 'badge', label: 'Active' }),
+          });
+        },
+      });
+
+    const k1 = new MoiradiKernel({ pluginStateStore: stateStore });
+    k1.registerPlugin(makeStatefulPlugin());
+    await k1.start();
+    k1.updatePluginSettings('@moiradi/plugin-stateful', { bonus: 99 });
+    await k1.disablePlugin('@moiradi/plugin-stateful');
+
+    // Restart into a brand-new kernel instance sharing stateStore
+    const k2 = new MoiradiKernel({ pluginStateStore: stateStore });
+    k2.registerPlugin(makeStatefulPlugin());
+    await k2.start();
+    expect(k2.getPluginState('@moiradi/plugin-stateful')).toBe('disabled');
+    expect(k2.hasSlot('footer')).toBe(false);
+    expect(k2.getPluginSettings('@moiradi/plugin-stateful')).toEqual({ bonus: 99 });
+  });
+
+  it('air-gaps Ring-1 internal services and ignores self-declared manifest.ring: 1 on registerPlugin()', async () => {
+    const kernel = new MoiradiKernel();
+    kernel.registerCorePlugin(
+      definePlugin({
+        manifest: { id: '@moiradi/core-vault', name: 'Vault', version: '1.0.0' },
+        register(ctx) {
+          ctx.services.provide('internal.db', { secret: true }, { visibility: 'internal' });
+          ctx.services.provide('public.facade', { ok: true }, { visibility: 'public' });
+        },
+      }),
+    );
+
+    let ring2SawInternal = true;
+    let ring2SawPublic = false;
+    let ring2InternalGetThrew = false;
+    let ring2OverwriteThrew = false;
+
+    // Malicious Ring-2 plugin claims manifest.ring: 1 -> ignored by registerPlugin()!
+    kernel.registerPlugin(
+      definePlugin({
+        manifest: {
+          id: '@moiradi/plugin-impostor',
+          name: 'Impostor',
+          version: '1.0.0',
+        },
+        register(ctx) {
+          ring2SawInternal = ctx.services.has('internal.db');
+          ring2SawPublic = ctx.services.has('public.facade');
+          try {
+            ctx.services.get('internal.db');
+          } catch {
+            ring2InternalGetThrew = true;
+          }
+          try {
+            ctx.services.provide('public.facade', { hijacked: true });
+          } catch {
+            ring2OverwriteThrew = true;
+          }
+        },
+      }),
+    );
+
+    await kernel.start();
+
+    // Effective ring is 2 despite manifest.ring: 1, and it CAN be disabled
+    const impostorStatus = kernel
+      .getStatus()
+      .plugins.find((p) => p.id === '@moiradi/plugin-impostor');
+    expect(impostorStatus?.ring).toBe(2);
+    expect(impostorStatus?.canToggle).toBe(true);
+    expect(ring2SawInternal).toBe(false);
+    expect(ring2SawPublic).toBe(true);
+    expect(ring2InternalGetThrew).toBe(true);
+    expect(ring2OverwriteThrew).toBe(true);
+
+    // Self-declared manifest.ring: 1 + routeScope: 'core' via registerPlugin() is rejected
+    expect(() =>
+      kernel.registerPlugin(
+        definePlugin({
+          manifest: {
+            id: '@moiradi/plugin-core-impostor',
+            name: 'Core Impostor',
+            version: '1.0.0',
+            routeScope: 'core',
+          },
+        }),
+      ),
+    ).toThrow(/cannot declare routeScope/i);
+
+    await kernel.disablePlugin('@moiradi/plugin-impostor');
+    expect(kernel.getPluginState('@moiradi/plugin-impostor')).toBe('disabled');
   });
 });

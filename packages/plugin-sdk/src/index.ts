@@ -11,11 +11,19 @@ export type { LocaleDescriptor, ScopedLocaleCatalogs, SlotNode, SlotViewerContex
 
 export type PluginRing = 1 | 2;
 
+export type PluginRouteScope = 'plugin' | 'core';
+
 export interface PluginManifest {
   readonly id: string;
   readonly name: string;
   readonly version: string;
-  readonly ring?: PluginRing;
+  /**
+   * Route mounting scope:
+   * - `'plugin'` (default, Ring-2 & Ring-1): mounts under `/api/v1/plugins/<routePrefix>/*`
+   * - `'core'` (Ring-1 privilege only, granted exclusively via `kernel.registerCorePlugin()`):
+   *   mounts canonical paths directly under `/api/v1/*`
+   */
+  readonly routeScope?: PluginRouteScope;
   /** Optional URL prefix under `/api/v1/plugins/<routePrefix>/*` (defaults to slug derived from `id`). */
   readonly routePrefix?: string;
   readonly requires?: Readonly<Record<string, string>>;
@@ -45,8 +53,18 @@ export interface PluginLogger {
   error(message: string, meta?: Record<string, unknown>): void;
 }
 
+export type ServiceVisibility = 'public' | 'internal';
+
+export interface ServiceProvideOptions {
+  /**
+   * - `'public'` (default): accessible to both Ring-1 and Ring-2 plugins.
+   * - `'internal'` (Ring-1 only): hidden from Ring-2 (`has()` returns `false`, `get()` throws `403 SERVICE_ACCESS_DENIED`).
+   */
+  readonly visibility?: ServiceVisibility;
+}
+
 export interface ServiceRegistryView {
-  provide<TService>(token: string, service: TService): void;
+  provide<TService>(token: string, service: TService, options?: ServiceProvideOptions): void;
   get<TService>(token: string): TService;
   has(token: string): boolean;
 }
@@ -123,6 +141,7 @@ export interface PluginRouteRequest {
     readonly username: string | null;
     readonly roleSlugs: readonly string[];
   };
+  readonly ip?: string;
   readonly locale: string;
 }
 
@@ -141,6 +160,9 @@ export interface PluginRouteResponse {
   readonly headers?: Readonly<Record<string, string>>;
   readonly cookies?: readonly PluginRouteCookie[];
   readonly redirect?: string;
+  /** Raw binary or text payload (e.g. file downloads, CSV exports). When set, bypasses JSON serialization. */
+  readonly rawBody?: Uint8Array | string;
+  readonly contentType?: string;
   readonly body?: unknown;
 }
 
@@ -227,6 +249,14 @@ export interface PluginAuthRegistryView {
   registerOAuthProvider(provider: OAuthProviderRegistration): void;
 }
 
+export interface PluginSchedulerView {
+  /**
+   * Schedules a managed recurring background task owned by this plugin.
+   * Automatically cancelled on `disablePlugin()` and `kernel.shutdown()`.
+   */
+  every(name: string, intervalMs: number, handler: () => void | Promise<void>): () => void;
+}
+
 export interface PluginContext<TSettings = Record<string, unknown>> {
   readonly pluginId: string;
   readonly logger: PluginLogger;
@@ -239,6 +269,7 @@ export interface PluginContext<TSettings = Record<string, unknown>> {
   readonly routes: PluginRouteRegistryView;
   readonly auth: PluginAuthRegistryView;
   readonly storage: PluginStorageView;
+  readonly scheduler: PluginSchedulerView;
   readonly i18n: PluginI18nView;
   readonly getSettings: () => Promise<TSettings>;
 }

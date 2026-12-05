@@ -301,7 +301,7 @@ describe('AuthService & 128-bit CSRF', () => {
     const kernel = new MoiradiKernel();
     kernel.registerPlugin(
       definePlugin({
-        manifest: { id: 'test-captcha', name: 'Test Captcha', version: '0.1.0', ring: 2 },
+        manifest: { id: 'test-captcha', name: 'Test Captcha', version: '0.1.0' },
         register(ctx) {
           ctx.hooks.register<CaptchaVerifyState, Record<string, unknown>>(
             AUTH_HOOKS.VERIFY_CAPTCHA,
