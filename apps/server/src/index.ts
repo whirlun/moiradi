@@ -13,6 +13,7 @@ import {
   type NotificationStore,
   type OAuthAccountStore,
   type PluginKvStore,
+  type PluginStateStore,
   type SearchStore,
   type ThemeStore,
   type UserProfileStore,
@@ -28,6 +29,7 @@ import {
   createNotificationStore,
   createOAuthAccountStore,
   createPluginKvStore,
+  createPluginStateStore,
   createSearchStore,
   createThemeStore,
   createUserProfileStore,
@@ -93,6 +95,7 @@ export interface CreateServerOptions {
   readonly moderationStore?: ModerationStore;
   readonly analyticsStore?: AnalyticsStore;
   readonly pluginKvStore?: PluginKvStore;
+  readonly pluginStateStore?: PluginStateStore;
   readonly oauthAccountStore?: OAuthAccountStore;
   readonly oauthExchangeTokenOverride?: (
     providerId: string,
@@ -106,6 +109,8 @@ export interface CreateServerOptions {
   readonly staticAssets?: StaticAssetsOptions;
   readonly vendorImportMap?: Readonly<Record<string, string>>;
   readonly extraPlugins?: readonly PluginDefinition[];
+  /** Trusted host-only Ring-1 core plugins (e.g. test harnesses). Never expose to untrusted input. */
+  readonly extraCorePlugins?: readonly PluginDefinition[];
   readonly onInvalidateCache?: (cacheKey: string) => void | Promise<void>;
 }
 
@@ -158,6 +163,8 @@ export async function createServer(options: CreateServerOptions = {}) {
     options.analyticsStore ?? (dbHandle ? createAnalyticsStore(dbHandle) : undefined);
   const pluginKvStore =
     options.pluginKvStore ?? (dbHandle ? createPluginKvStore(dbHandle) : undefined);
+  const pluginStateStore =
+    options.pluginStateStore ?? (dbHandle ? createPluginStateStore(dbHandle) : undefined);
   const oauthAccountStore =
     options.oauthAccountStore ?? (dbHandle ? createOAuthAccountStore(dbHandle) : undefined);
 
@@ -193,6 +200,7 @@ export async function createServer(options: CreateServerOptions = {}) {
 
   const kernel = new MoiradiKernel({
     ...(pluginKvStore !== undefined ? { pluginStorage: pluginKvStore } : {}),
+    ...(pluginStateStore !== undefined ? { pluginStateStore } : {}),
   });
 
   const authService = authStore
@@ -203,36 +211,38 @@ export async function createServer(options: CreateServerOptions = {}) {
       })
     : undefined;
 
-  // Provide Ring-1 stores & core services to plugins via kernel DI without leaking DB drivers
+  // Provide Ring-1 internal stores & core services (air-gapped from Ring-2 via visibility: 'internal')
   const storeProviderPlugin = definePlugin({
     manifest: {
       id: '@moiradi/server-stores',
       name: 'Moiradi Server Store Provider',
       version: '0.1.0',
-      ring: 1,
     },
     register(ctx) {
-      if (authService) ctx.services.provide('core.auth.service', authService);
-      if (forumStore) ctx.services.provide(FORUM_STORE_TOKEN, forumStore);
-      if (creditStore) ctx.services.provide(CREDIT_STORE_TOKEN, creditStore);
-      if (attachmentStore) ctx.services.provide(ATTACHMENT_STORE_TOKEN, attachmentStore);
+      const internal = { visibility: 'internal' as const };
+      if (authService) ctx.services.provide('core.auth.service', authService, internal);
+      if (forumStore) ctx.services.provide(FORUM_STORE_TOKEN, forumStore, internal);
+      if (creditStore) ctx.services.provide(CREDIT_STORE_TOKEN, creditStore, internal);
+      if (attachmentStore) ctx.services.provide(ATTACHMENT_STORE_TOKEN, attachmentStore, internal);
       if (options.attachmentStorage) {
-        ctx.services.provide(ATTACHMENT_STORAGE_TOKEN, options.attachmentStorage);
+        ctx.services.provide(ATTACHMENT_STORAGE_TOKEN, options.attachmentStorage, internal);
       }
-      if (notificationStore) ctx.services.provide(NOTIFICATION_STORE_TOKEN, notificationStore);
-      if (dmStore) ctx.services.provide(DM_STORE_TOKEN, dmStore);
-      if (searchStore) ctx.services.provide(SEARCH_STORE_TOKEN, searchStore);
-      if (adminStore) ctx.services.provide(ADMIN_STORE_TOKEN, adminStore);
-      if (userLookup) ctx.services.provide(USER_LOOKUP_TOKEN, userLookup);
+      if (notificationStore) {
+        ctx.services.provide(NOTIFICATION_STORE_TOKEN, notificationStore, internal);
+      }
+      if (dmStore) ctx.services.provide(DM_STORE_TOKEN, dmStore, internal);
+      if (searchStore) ctx.services.provide(SEARCH_STORE_TOKEN, searchStore, internal);
+      if (adminStore) ctx.services.provide(ADMIN_STORE_TOKEN, adminStore, internal);
+      if (userLookup) ctx.services.provide(USER_LOOKUP_TOKEN, userLookup, internal);
     },
   });
 
-  kernel.registerPlugin(storeProviderPlugin);
+  kernel.registerCorePlugin(storeProviderPlugin);
   if (forumStore) {
-    kernel.registerPlugin(coreForumPlugin);
+    kernel.registerCorePlugin(coreForumPlugin);
   }
   if (creditStore) {
-    kernel.registerPlugin(coreCreditsPlugin, {
+    kernel.registerCorePlugin(coreCreditsPlugin, {
       enabled: options.creditsSettings?.enabled ?? true,
       rewardRules: options.creditsSettings?.rewardRules ?? [],
       ...(options.creditsSettings?.defaultHideCurrencyCode !== undefined
@@ -244,27 +254,32 @@ export async function createServer(options: CreateServerOptions = {}) {
     });
   }
   if (attachmentStore) {
-    kernel.registerPlugin(coreAttachmentsPlugin, {
+    kernel.registerCorePlugin(coreAttachmentsPlugin, {
       signingSecret: sessionSecret,
     });
   }
   if (notificationStore) {
-    kernel.registerPlugin(coreNotificationsPlugin);
+    kernel.registerCorePlugin(coreNotificationsPlugin);
   }
   if (dmStore) {
-    kernel.registerPlugin(coreDmPlugin);
+    kernel.registerCorePlugin(coreDmPlugin);
   }
   if (searchStore) {
-    kernel.registerPlugin(coreSearchPlugin);
+    kernel.registerCorePlugin(coreSearchPlugin);
   }
   if (adminStore) {
-    kernel.registerPlugin(coreAdminPlugin);
+    kernel.registerCorePlugin(coreAdminPlugin);
   }
   if (env.DB_DIALECT === 'mysql') {
-    kernel.registerPlugin(phpCompatPlugin, {
+    kernel.registerCorePlugin(phpCompatPlugin, {
       dbDialect: env.DB_DIALECT,
       legacyTablePrefix: env.LEGACY_TABLE_PREFIX,
     });
+  }
+  if (options.extraCorePlugins) {
+    for (const plugin of options.extraCorePlugins) {
+      kernel.registerCorePlugin(plugin);
+    }
   }
   if (options.extraPlugins) {
     for (const plugin of options.extraPlugins) {

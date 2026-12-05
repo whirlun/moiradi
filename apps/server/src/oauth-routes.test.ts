@@ -100,7 +100,7 @@ describe('Ring-0 @fastify/oauth2 routes + Ring-2 @moiradi/plugin-oauth provider 
     };
 
     const fetcherProvider = definePlugin({
-      manifest: { id: '@moiradi/test-oauth-fetcher', name: 'Fetcher', version: '0.1.0', ring: 1 },
+      manifest: { id: '@moiradi/test-oauth-fetcher', name: 'Fetcher', version: '0.1.0' },
       register(ctx) {
         ctx.services.provide(OAUTH_PROFILE_FETCHER_TOKEN, mockFetcher);
       },

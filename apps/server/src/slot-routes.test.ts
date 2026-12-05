@@ -8,7 +8,7 @@ describe('GET /api/v1/slots security & classic gateway tsPluginHooks bridge', ()
   it('resolves sanitized declarative slots, short-circuits unknown slots, and enforces Cache-Control: private, no-store', async () => {
     const spy = vi.fn();
     const demoPlugin = definePlugin({
-      manifest: { id: '@moiradi/plugin-slot-demo', name: 'Slot Demo', version: '0.1.0', ring: 2 },
+      manifest: { id: '@moiradi/plugin-slot-demo', name: 'Slot Demo', version: '0.1.0' },
       register(ctx) {
         ctx.slots.register('header.actions', {
           resolveNative: (viewer) => {
@@ -68,7 +68,7 @@ describe('GET /api/v1/slots security & classic gateway tsPluginHooks bridge', ()
   it('blocks IDOR leakage by stripping private forumId / pending threadId for anonymous viewers', async () => {
     const capturedViewers: Array<{ forumId?: number; threadId?: number }> = [];
     const spyPlugin = definePlugin({
-      manifest: { id: '@moiradi/plugin-idor-spy', name: 'IDOR Spy', version: '0.1.0', ring: 2 },
+      manifest: { id: '@moiradi/plugin-idor-spy', name: 'IDOR Spy', version: '0.1.0' },
       register(ctx) {
         ctx.slots.register('thread.above_posts', {
           resolveNative: (viewer) => {
@@ -130,7 +130,7 @@ describe('GET /api/v1/slots security & classic gateway tsPluginHooks bridge', ()
     } as unknown as PhpHostClient;
 
     const tsSlotPlugin = definePlugin({
-      manifest: { id: '@moiradi/plugin-ts-banner', name: 'TS Banner', version: '0.1.0', ring: 2 },
+      manifest: { id: '@moiradi/plugin-ts-banner', name: 'TS Banner', version: '0.1.0' },
       register(ctx) {
         ctx.slots.register('header.actions', {
           resolveNative: () => ({ kind: 'link', label: 'Native Widget', href: '/widget' }),
