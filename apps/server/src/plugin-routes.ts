@@ -41,26 +41,50 @@ async function resolveRequestLocale(
   return negotiateAcceptLanguage(explicitLocale || headers['accept-language'], siteLocale);
 }
 
+const SAFE_COOKIE_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+function isSafePluginRedirect(target: string): boolean {
+  if (!target || /[\r\n]/.test(target)) return false;
+  if (target.startsWith('/') && !target.startsWith('//')) return true;
+  try {
+    const parsed = new URL(target);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 function sendPluginRouteResponse(reply: FastifyReply, response: PluginRouteResponse) {
   if (response.headers) {
     for (const [key, value] of Object.entries(response.headers)) {
+      if (/[\r\n]/.test(key) || /[\r\n]/.test(value)) continue;
       void reply.header(key, value);
     }
   }
 
   if (response.cookies && response.cookies.length > 0) {
-    const serialized = response.cookies.map((c) => {
-      const parts = [`${c.name}=${encodeURIComponent(c.value)}`, `Path=${c.path ?? '/'}`];
-      if (c.httpOnly !== false) parts.push('HttpOnly');
-      parts.push(`SameSite=${c.sameSite ?? 'Lax'}`);
-      if (c.maxAgeSeconds !== undefined) parts.push(`Max-Age=${c.maxAgeSeconds}`);
-      if (c.secure) parts.push('Secure');
-      return parts.join('; ');
-    });
-    void reply.header('set-cookie', serialized);
+    const serialized = response.cookies
+      .filter((c) => SAFE_COOKIE_NAME_RE.test(c.name) && !/[\r\n;]/.test(c.path ?? '/'))
+      .map((c) => {
+        const parts = [`${c.name}=${encodeURIComponent(c.value)}`, `Path=${c.path ?? '/'}`];
+        if (c.httpOnly !== false) parts.push('HttpOnly');
+        parts.push(`SameSite=${c.sameSite ?? 'Lax'}`);
+        if (c.maxAgeSeconds !== undefined) parts.push(`Max-Age=${c.maxAgeSeconds}`);
+        if (c.secure) parts.push('Secure');
+        return parts.join('; ');
+      });
+    if (serialized.length > 0) {
+      void reply.header('set-cookie', serialized);
+    }
   }
 
   if (response.redirect) {
+    if (!isSafePluginRedirect(response.redirect)) {
+      return reply.code(400).send({
+        error: 'INVALID_REDIRECT',
+        message: 'Plugin attempted an unsafe redirect target',
+      });
+    }
     return reply.redirect(response.redirect, response.status ?? 302);
   }
 
