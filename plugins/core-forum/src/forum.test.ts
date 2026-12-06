@@ -359,7 +359,7 @@ describe('@moiradi/plugin-forum', () => {
 
     const kernel = new MoiradiKernel();
     kernel.registerPlugin(testHarnessPlugin);
-    kernel.registerPlugin(coreForumPlugin);
+    kernel.registerCorePlugin(coreForumPlugin);
 
     await kernel.start();
     const forumService = kernel.getService<ForumService>(FORUM_SERVICE_TOKEN);

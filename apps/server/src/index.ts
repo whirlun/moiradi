@@ -54,7 +54,12 @@ import {
   coreCreditsPlugin,
 } from '@moiradi/plugin-credits';
 import { DM_STORE_TOKEN, coreDmPlugin } from '@moiradi/plugin-dm';
-import { FORUM_STORE_TOKEN, coreForumPlugin } from '@moiradi/plugin-forum';
+import {
+  FORUM_STORE_TOKEN,
+  MODERATION_STORE_TOKEN,
+  USER_PROFILE_STORE_TOKEN,
+  coreForumPlugin,
+} from '@moiradi/plugin-forum';
 import {
   NOTIFICATION_STORE_TOKEN,
   USER_LOOKUP_TOKEN,
@@ -233,15 +238,19 @@ export async function createServer(options: CreateServerOptions = {}) {
       if (dmStore) ctx.services.provide(DM_STORE_TOKEN, dmStore, internal);
       if (searchStore) ctx.services.provide(SEARCH_STORE_TOKEN, searchStore, internal);
       if (analyticsStore) ctx.services.provide('core.analytics.store', analyticsStore, internal);
+      if (userProfileStore) {
+        ctx.services.provide(USER_PROFILE_STORE_TOKEN, userProfileStore, internal);
+      }
+      if (moderationStore) {
+        ctx.services.provide(MODERATION_STORE_TOKEN, moderationStore, internal);
+      }
       if (adminStore) ctx.services.provide(ADMIN_STORE_TOKEN, adminStore, internal);
       if (userLookup) ctx.services.provide(USER_LOOKUP_TOKEN, userLookup, internal);
     },
   });
 
   kernel.registerCorePlugin(storeProviderPlugin);
-  if (forumStore) {
-    kernel.registerCorePlugin(coreForumPlugin);
-  }
+  kernel.registerCorePlugin(coreForumPlugin);
   if (creditStore) {
     kernel.registerCorePlugin(coreCreditsPlugin, {
       enabled: options.creditsSettings?.enabled ?? true,
