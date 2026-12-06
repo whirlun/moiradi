@@ -78,7 +78,7 @@ describe('@moiradi/plugin-attachments', () => {
     const storage = new MemoryStorageDriver();
     expect(storage.kind).toBe('memory');
     const harness = definePlugin({
-      manifest: { id: 'attachments-harness', name: 'Harness', version: '0.1.0', ring: 2 },
+      manifest: { id: 'attachments-harness', name: 'Harness', version: '0.1.0' },
       register(ctx) {
         ctx.services.provide(ATTACHMENT_STORE_TOKEN, store);
         ctx.services.provide(ATTACHMENT_STORAGE_TOKEN, storage);

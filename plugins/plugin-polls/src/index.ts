@@ -96,7 +96,6 @@ export const pollsPlugin = definePlugin({
     id: POLLS_PLUGIN_ID,
     name: 'Thread Polls',
     version: '0.1.0',
-    ring: 2,
     routePrefix: 'polls',
   },
   settingsSchema: pollsSettingsSchema,

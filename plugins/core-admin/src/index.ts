@@ -287,7 +287,6 @@ export const coreAdminPlugin = definePlugin({
     id: '@moiradi/plugin-admin',
     name: 'Moiradi Core Admin',
     version: '0.1.0',
-    ring: 1,
   },
   boot(ctx: PluginContext) {
     if (!ctx.services.has(ADMIN_STORE_TOKEN)) {

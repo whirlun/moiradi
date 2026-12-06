@@ -10,7 +10,6 @@ export const coreForumPlugin = definePlugin({
     id: '@moiradi/plugin-forum',
     name: 'Moiradi Core Forum',
     version: '0.1.0',
-    ring: 1,
   },
 
   register(ctx) {

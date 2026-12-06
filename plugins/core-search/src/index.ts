@@ -131,7 +131,6 @@ export const coreSearchPlugin = definePlugin({
     id: '@moiradi/plugin-search',
     name: 'Moiradi Core Search',
     version: '0.1.0',
-    ring: 1,
   },
   boot(ctx: PluginContext) {
     if (!ctx.services.has(SEARCH_STORE_TOKEN)) {

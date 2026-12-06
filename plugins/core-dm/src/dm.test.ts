@@ -172,7 +172,7 @@ describe('@moiradi/plugin-dm', () => {
     const sentNotifications: number[][] = [];
 
     const harness = definePlugin({
-      manifest: { id: 'dm-harness', name: 'Harness', version: '0.1.0', ring: 2 },
+      manifest: { id: 'dm-harness', name: 'Harness', version: '0.1.0' },
       register(ctx) {
         ctx.services.provide(DM_STORE_TOKEN, store);
         ctx.events.on<{ recipientUserIds: number[] }>(DM_EVENTS.MESSAGE_SENT, (p) => {

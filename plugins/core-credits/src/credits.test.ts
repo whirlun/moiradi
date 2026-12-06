@@ -145,7 +145,7 @@ describe('@moiradi/plugin-credits', () => {
     let emitEvent: ((event: string, payload: unknown) => Promise<void>) | undefined;
 
     const harness = definePlugin({
-      manifest: { id: 'credits-test-harness', name: 'Harness', version: '0.1.0', ring: 2 },
+      manifest: { id: 'credits-test-harness', name: 'Harness', version: '0.1.0' },
       register(ctx) {
         ctx.services.provide(CREDIT_STORE_TOKEN, store);
         ctx.events.on<{ currencyCode: string }>(CREDIT_EVENTS.LEDGER_RECORDED, (p) => {
@@ -224,7 +224,7 @@ describe('@moiradi/plugin-credits', () => {
   it('acts as a clean no-op when virtual currencies are disabled', async () => {
     const store = createMemoryCreditStore(seedCurrencies);
     const harness = definePlugin({
-      manifest: { id: 'credits-disabled-harness', name: 'Harness', version: '0.1.0', ring: 2 },
+      manifest: { id: 'credits-disabled-harness', name: 'Harness', version: '0.1.0' },
       register(ctx) {
         ctx.services.provide(CREDIT_STORE_TOKEN, store);
       },
@@ -267,7 +267,7 @@ describe('@moiradi/plugin-credits', () => {
   it('evaluates [hide=50] against user balance when enabled and respects disabledHidePolicy=keep_locked', async () => {
     const store = createMemoryCreditStore(seedCurrencies);
     const harness = definePlugin({
-      manifest: { id: 'credits-hide-harness', name: 'Harness', version: '0.1.0', ring: 2 },
+      manifest: { id: 'credits-hide-harness', name: 'Harness', version: '0.1.0' },
       register(ctx) {
         ctx.services.provide(CREDIT_STORE_TOKEN, store);
       },

@@ -25,7 +25,6 @@ export const coreAttachmentsPlugin = definePlugin({
     id: '@moiradi/plugin-attachments',
     name: 'Moiradi Attachments',
     version: '0.1.0',
-    ring: 1,
   },
   settingsSchema: attachmentsSettingsSchema,
 

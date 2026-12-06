@@ -27,7 +27,6 @@ export const coreNotificationsPlugin = definePlugin({
     id: '@moiradi/plugin-notifications',
     name: 'Moiradi Notifications',
     version: '0.1.0',
-    ring: 1,
   },
 
   boot(ctx) {

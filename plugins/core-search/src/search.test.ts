@@ -56,7 +56,6 @@ describe('@moiradi/plugin-search', () => {
           id: '@test/search-store',
           name: 'Test Search Store',
           version: '0.1.0',
-          ring: 1,
         },
         register(ctx) {
           ctx.services.provide(SEARCH_STORE_TOKEN, store);

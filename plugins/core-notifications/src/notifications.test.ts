@@ -83,7 +83,7 @@ describe('@moiradi/plugin-notifications', () => {
     let emitEvent: ((event: string, payload: unknown) => Promise<void>) | undefined;
 
     const harness = definePlugin({
-      manifest: { id: 'notif-harness', name: 'Harness', version: '0.1.0', ring: 2 },
+      manifest: { id: 'notif-harness', name: 'Harness', version: '0.1.0' },
       register(ctx) {
         ctx.services.provide(NOTIFICATION_STORE_TOKEN, store);
         ctx.services.provide(USER_LOOKUP_TOKEN, {

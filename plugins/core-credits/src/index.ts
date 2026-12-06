@@ -47,7 +47,6 @@ export const coreCreditsPlugin = definePlugin({
     id: '@moiradi/plugin-credits',
     name: 'Moiradi Virtual Credits',
     version: '0.1.0',
-    ring: 1,
   },
   settingsSchema: creditsSettingsSchema,
 

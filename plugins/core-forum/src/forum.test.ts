@@ -332,7 +332,7 @@ describe('@moiradi/plugin-forum', () => {
 
     const emittedEvents: string[] = [];
     const testHarnessPlugin = definePlugin({
-      manifest: { id: 'test-harness', name: 'Test Harness', version: '0.1.0', ring: 2 },
+      manifest: { id: 'test-harness', name: 'Test Harness', version: '0.1.0' },
       register(ctx) {
         ctx.services.provide(FORUM_STORE_TOKEN, store);
         ctx.events.on(FORUM_EVENTS.THREAD_CREATED, () => {

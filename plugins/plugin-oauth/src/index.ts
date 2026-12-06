@@ -48,7 +48,6 @@ export const oauthPlugin = definePlugin({
     id: OAUTH_PLUGIN_ID,
     name: 'OAuth / Social Login',
     version: '0.1.0',
-    ring: 2,
   },
   settingsSchema: oauthSettingsSchema,
 

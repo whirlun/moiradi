@@ -10,7 +10,6 @@ export const coreDmPlugin = definePlugin({
     id: '@moiradi/plugin-dm',
     name: 'Moiradi Direct Messages',
     version: '0.1.0',
-    ring: 1,
   },
 
   boot(ctx) {

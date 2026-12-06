@@ -90,7 +90,6 @@ describe('@moiradi/plugin-checkin (Ring-2 Daily Check-in)', () => {
           id: '@moiradi/plugin-php-zqlj-bridge',
           name: 'Legacy zqlj_sign Bridge',
           version: '0.1.0',
-          ring: 1,
         },
         register(ctx) {
           registerLegacyPhpSlotBridge(ctx, {
@@ -154,7 +153,7 @@ describe('@moiradi/plugin-checkin (Ring-2 Daily Check-in)', () => {
     kernel2.registerPlugin(checkinPlugin);
     kernel2.registerPlugin(
       definePlugin({
-        manifest: { id: '@moiradi/plugin-other', name: 'Other', version: '1.0.0', ring: 2 },
+        manifest: { id: '@moiradi/plugin-other', name: 'Other', version: '1.0.0' },
         async register(ctx) {
           const entries = await ctx.storage.list();
           otherPluginSawKeys = entries.length;

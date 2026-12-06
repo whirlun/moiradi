@@ -19,7 +19,6 @@ export const phpCompatPlugin = definePlugin({
     id: '@moiradi/plugin-php-compat',
     name: 'Discuz! PHP Compatibility Host',
     version: '0.1.0',
-    ring: 1,
   },
   settingsSchema: PhpCompatSettingsSchema,
 

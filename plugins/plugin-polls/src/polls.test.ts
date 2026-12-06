@@ -125,7 +125,7 @@ describe('@moiradi/plugin-polls (Ring-2 Thread Polls)', () => {
     kernel2.registerPlugin(pollsPlugin);
     kernel2.registerPlugin(
       definePlugin({
-        manifest: { id: '@moiradi/plugin-snooper', name: 'Snooper', version: '1.0.0', ring: 2 },
+        manifest: { id: '@moiradi/plugin-snooper', name: 'Snooper', version: '1.0.0' },
         async register(ctx) {
           otherPluginSawKeys = (await ctx.storage.list()).length;
         },

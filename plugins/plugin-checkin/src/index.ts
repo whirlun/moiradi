@@ -66,7 +66,6 @@ export const checkinPlugin = definePlugin({
     id: CHECKIN_PLUGIN_ID,
     name: 'Daily Check-in',
     version: '0.1.0',
-    ring: 2,
   },
   settingsSchema: checkinSettingsSchema,
 

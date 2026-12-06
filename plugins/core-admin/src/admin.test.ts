@@ -96,7 +96,7 @@ describe('@moiradi/plugin-admin', () => {
     const kernel = new MoiradiKernel();
     kernel.registerPlugin(
       definePlugin({
-        manifest: { id: '@test/admin-store', name: 'Test Admin Store', version: '0.1.0', ring: 1 },
+        manifest: { id: '@test/admin-store', name: 'Test Admin Store', version: '0.1.0' },
         register(ctx) {
           ctx.services.provide(ADMIN_STORE_TOKEN, store);
         },
