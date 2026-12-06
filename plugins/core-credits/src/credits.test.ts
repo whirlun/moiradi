@@ -157,7 +157,7 @@ describe('@moiradi/plugin-credits', () => {
 
     const kernel = new MoiradiKernel();
     kernel.registerPlugin(harness);
-    kernel.registerPlugin(coreCreditsPlugin, {
+    kernel.registerCorePlugin(coreCreditsPlugin, {
       enabled: true,
       rewardRules: [
         {
@@ -232,7 +232,7 @@ describe('@moiradi/plugin-credits', () => {
 
     const kernel = new MoiradiKernel();
     kernel.registerPlugin(harness);
-    kernel.registerPlugin(coreCreditsPlugin, { enabled: false, rewardRules: [] });
+    kernel.registerCorePlugin(coreCreditsPlugin, { enabled: false, rewardRules: [] });
     await kernel.start();
 
     const credits = kernel.getService<CreditService>(CREDIT_SERVICE_TOKEN);
@@ -275,7 +275,7 @@ describe('@moiradi/plugin-credits', () => {
 
     const kernel = new MoiradiKernel();
     kernel.registerPlugin(harness);
-    kernel.registerPlugin(coreCreditsPlugin, {
+    kernel.registerCorePlugin(coreCreditsPlugin, {
       enabled: true,
       defaultHideCurrencyCode: 'gold',
     });
@@ -317,7 +317,7 @@ describe('@moiradi/plugin-credits', () => {
     // keep_locked policy keeps [hide=50] locked when credits are disabled
     const lockedKernel = new MoiradiKernel();
     lockedKernel.registerPlugin(harness);
-    lockedKernel.registerPlugin(coreCreditsPlugin, {
+    lockedKernel.registerCorePlugin(coreCreditsPlugin, {
       enabled: false,
       disabledHidePolicy: 'keep_locked',
     });

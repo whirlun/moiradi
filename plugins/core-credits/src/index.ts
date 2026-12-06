@@ -1,6 +1,6 @@
-import type { CreditStore } from '@moiradi/db';
+import { type CreditStore, CreditStoreError } from '@moiradi/db';
 import { definePlugin, z } from '@moiradi/plugin-sdk';
-import { CreditService } from './service.js';
+import { CreditError, CreditService } from './service.js';
 
 export const CREDIT_SERVICE_TOKEN = 'credit.service';
 export const CREDIT_STORE_TOKEN = 'db.creditStore';
@@ -42,11 +42,24 @@ interface HideCanViewContext {
 
 const CREDIT_HIDE_RE = /^(?:([a-zA-Z0-9_-]+):)?(\d+)$/;
 
+const paginationQuerySchema = z.object({
+  page: z.coerce.number().int().positive().optional(),
+  pageSize: z.coerce.number().int().min(1).max(100).optional(),
+});
+
+const transferBodySchema = z.object({
+  toUserId: z.number().int().positive(),
+  currencyCode: z.string().min(1).max(32),
+  amount: z.number().int().positive(),
+  reason: z.string().max(255).optional(),
+});
+
 export const coreCreditsPlugin = definePlugin({
   manifest: {
     id: '@moiradi/plugin-credits',
     name: 'Moiradi Virtual Credits',
     version: '0.1.0',
+    routeScope: 'core',
   },
   settingsSchema: creditsSettingsSchema,
 
@@ -64,6 +77,91 @@ export const coreCreditsPlugin = definePlugin({
       events: ctx.events,
     });
     ctx.services.provide(CREDIT_SERVICE_TOKEN, service);
+
+    ctx.routes.get('/credits/currencies', async () => ({
+      status: 200,
+      body: {
+        enabled: service.isEnabled(),
+        currencies: await service.listCurrencies(),
+      },
+    }));
+
+    ctx.routes.get('/credits/balances', async (req) => {
+      if (req.auth.userId === null) {
+        return {
+          status: 401,
+          body: { error: 'UNAUTHORIZED', message: 'Authentication is required.' },
+        };
+      }
+      return {
+        status: 200,
+        body: {
+          enabled: service.isEnabled(),
+          balances: await service.getUserBalances(req.auth.userId),
+        },
+      };
+    });
+
+    ctx.routes.get('/credits/ledger', async (req) => {
+      if (req.auth.userId === null) {
+        return {
+          status: 401,
+          body: { error: 'UNAUTHORIZED', message: 'Authentication is required.' },
+        };
+      }
+      const parsed = paginationQuerySchema.safeParse(req.query);
+      if (!parsed.success) {
+        return {
+          status: 400,
+          body: {
+            error: 'VALIDATION_ERROR',
+            message: parsed.error.issues.map((i) => i.message).join('; '),
+          },
+        };
+      }
+      const body = await service.listLedger({
+        userId: req.auth.userId,
+        ...(parsed.data.page !== undefined ? { page: parsed.data.page } : {}),
+        ...(parsed.data.pageSize !== undefined ? { pageSize: parsed.data.pageSize } : {}),
+      });
+      return { status: 200, body };
+    });
+
+    ctx.routes.post('/credits/transfer', async (req) => {
+      if (req.auth.userId === null) {
+        return {
+          status: 401,
+          body: { error: 'UNAUTHORIZED', message: 'Authentication is required.' },
+        };
+      }
+      const parsed = transferBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        return {
+          status: 400,
+          body: {
+            error: 'VALIDATION_ERROR',
+            message: parsed.error.issues.map((i) => i.message).join('; '),
+          },
+        };
+      }
+      try {
+        const body = await service.transfer({
+          fromUserId: req.auth.userId,
+          toUserId: parsed.data.toUserId,
+          currencyCode: parsed.data.currencyCode,
+          amount: parsed.data.amount,
+          ...(parsed.data.reason !== undefined ? { reason: parsed.data.reason } : {}),
+        });
+        return { status: 200, body };
+      } catch (err) {
+        if (err instanceof CreditError || err instanceof CreditStoreError) {
+          const status =
+            err.code === 'CURRENCY_NOT_FOUND' ? 404 : err.code === 'CREDITS_DISABLED' ? 403 : 400;
+          return { status, body: { error: err.code, message: err.message } };
+        }
+        throw err;
+      }
+    });
 
     // Evaluate credit-gated [hide=50] or [hide=gold:50] blocks via kernel hook
     // without importing @moiradi/plugin-forum directly.

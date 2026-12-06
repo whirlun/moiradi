@@ -232,6 +232,7 @@ export async function createServer(options: CreateServerOptions = {}) {
       }
       if (dmStore) ctx.services.provide(DM_STORE_TOKEN, dmStore, internal);
       if (searchStore) ctx.services.provide(SEARCH_STORE_TOKEN, searchStore, internal);
+      if (analyticsStore) ctx.services.provide('core.analytics.store', analyticsStore, internal);
       if (adminStore) ctx.services.provide(ADMIN_STORE_TOKEN, adminStore, internal);
       if (userLookup) ctx.services.provide(USER_LOOKUP_TOKEN, userLookup, internal);
     },

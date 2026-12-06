@@ -62,7 +62,7 @@ describe('@moiradi/plugin-search', () => {
         },
       }),
     );
-    kernel.registerPlugin(coreSearchPlugin);
+    kernel.registerCorePlugin(coreSearchPlugin);
     await kernel.start();
 
     const search = kernel.getService<SearchService>(SEARCH_SERVICE_TOKEN);

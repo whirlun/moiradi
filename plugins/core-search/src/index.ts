@@ -1,9 +1,19 @@
-import type { SearchHitRecord, SearchStore } from '@moiradi/db';
-import { type PluginContext, definePlugin } from '@moiradi/plugin-sdk';
+import type { AnalyticsStore, SearchHitRecord, SearchStore } from '@moiradi/db';
+import { type PluginContext, definePlugin, z } from '@moiradi/plugin-sdk';
 import { MoiradiError } from '@moiradi/shared';
 
 export const SEARCH_STORE_TOKEN = 'db.searchStore';
 export const SEARCH_SERVICE_TOKEN = 'search.service';
+const ANALYTICS_STORE_TOKEN = 'core.analytics.store';
+
+const positiveIntQuery = z.coerce.number().int().positive();
+const searchQuerySchema = z.object({
+  q: z.string().min(1).max(200),
+  forumId: positiveIntQuery.optional(),
+  authorId: positiveIntQuery.optional(),
+  page: positiveIntQuery.optional(),
+  pageSize: z.coerce.number().int().min(1).max(100).optional(),
+});
 
 export class SearchError extends MoiradiError {
   constructor(code: string, message: string, statusCode = 400) {
@@ -131,6 +141,7 @@ export const coreSearchPlugin = definePlugin({
     id: '@moiradi/plugin-search',
     name: 'Moiradi Core Search',
     version: '0.1.0',
+    routeScope: 'core',
   },
   boot(ctx: PluginContext) {
     if (!ctx.services.has(SEARCH_STORE_TOKEN)) {
@@ -140,6 +151,46 @@ export const coreSearchPlugin = definePlugin({
     const store = ctx.services.get<SearchStore>(SEARCH_STORE_TOKEN);
     const service = createSearchService(store, ctx);
     ctx.services.provide(SEARCH_SERVICE_TOKEN, service);
+
+    const analyticsStore = ctx.services.has(ANALYTICS_STORE_TOKEN)
+      ? ctx.services.get<AnalyticsStore>(ANALYTICS_STORE_TOKEN)
+      : null;
+
+    ctx.routes.get('/search', async (req) => {
+      const parsed = searchQuerySchema.safeParse(req.query);
+      if (!parsed.success) {
+        return {
+          status: 400,
+          body: {
+            error: 'VALIDATION_ERROR',
+            message: parsed.error.issues.map((i) => i.message).join('; '),
+          },
+        };
+      }
+      const q = parsed.data;
+      const result = await service.search({
+        query: q.q,
+        ...(q.forumId !== undefined ? { forumId: q.forumId } : {}),
+        ...(q.authorId !== undefined ? { authorId: q.authorId } : {}),
+        ...(q.page !== undefined ? { page: q.page } : {}),
+        ...(q.pageSize !== undefined ? { pageSize: q.pageSize } : {}),
+      });
+      if (analyticsStore && q.q.trim()) {
+        const uid = req.auth.userId;
+        const visitorKey = uid !== null ? `u:${uid}` : `ip:${req.ip ?? 'unknown'}`;
+        void analyticsStore
+          .recordSearchQuery({
+            query: q.q,
+            userId: uid,
+            visitorKey,
+            resultsCount: result.total,
+            now: new Date(),
+          })
+          .catch(() => {});
+      }
+      return { status: 200, body: result };
+    });
+
     ctx.logger.info('Core Search plugin booted');
   },
 });
