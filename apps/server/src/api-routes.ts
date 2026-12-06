@@ -13,6 +13,7 @@ import {
   ATTACHMENT_SERVICE_TOKEN,
   AttachmentError,
   type AttachmentService,
+  decodeBase64Strict,
 } from '@moiradi/plugin-attachments';
 import { CREDIT_SERVICE_TOKEN, CreditError, type CreditService } from '@moiradi/plugin-credits';
 import { DM_SERVICE_TOKEN, type DmService } from '@moiradi/plugin-dm';
@@ -37,21 +38,20 @@ const paginationQuerySchema = z.object({
 const forumIdParamsSchema = z.object({ forumId: positiveInt });
 const threadIdParamsSchema = z.object({ threadId: positiveInt });
 const postIdParamsSchema = z.object({ postId: positiveInt });
-const attachmentIdParamsSchema = z.object({ attachmentId: positiveInt });
 
 const createThreadBodySchema = z.object({
   subject: z.string().min(1).max(255),
-  contentRaw: z.string().min(1),
+  contentRaw: z.string().min(1).max(100_000),
   contentFormat: z.enum(['markdown', 'bbcode']).default('markdown'),
   threadKind: z.string().max(64).optional(),
   isAnonymous: z.boolean().optional(),
   showSignature: z.boolean().optional(),
-  tagIds: z.array(z.number().int().positive()).optional(),
+  tagIds: z.array(z.number().int().positive()).max(20).optional(),
 });
 
 const createReplyBodySchema = z.object({
   subject: z.string().max(255).optional(),
-  contentRaw: z.string().min(1),
+  contentRaw: z.string().min(1).max(100_000),
   contentFormat: z.enum(['markdown', 'bbcode']).default('markdown'),
   isAnonymous: z.boolean().optional(),
   showSignature: z.boolean().optional(),
@@ -59,7 +59,7 @@ const createReplyBodySchema = z.object({
 
 const editPostBodySchema = z.object({
   subject: z.string().max(255).optional(),
-  contentRaw: z.string().min(1),
+  contentRaw: z.string().min(1).max(100_000),
   contentFormat: z.enum(['markdown', 'bbcode']).optional(),
 });
 
@@ -80,17 +80,6 @@ const bookmarkBodySchema = z
     note: z.string().max(255).optional(),
   })
   .optional();
-
-const uploadAttachmentBodySchema = z.object({
-  filename: z.string().min(1).max(255),
-  contentBase64: z.string().min(1),
-  entityType: z.string().max(32).optional(),
-  entityId: z.number().int().nonnegative().optional(),
-});
-
-const downloadQuerySchema = z.object({
-  token: z.string().min(1),
-});
 
 const updateAppearanceBodySchema = z.object({
   desktopThemeId: z.string().min(1).max(128).nullable().optional(),
@@ -901,96 +890,6 @@ export function registerCoreApiRoutes(
 
   // ---------- Credits API (migrated to @moiradi/plugin-credits via ctx.routes in Unit 6.2) ----------
 
-  // ---------- Attachments API ----------
-  if (attachmentService) {
-    api.post(
-      '/api/v1/attachments',
-      { schema: { body: uploadAttachmentBodySchema } },
-      async (request, reply) => {
-        const userId = requireUserId(request, reply);
-        if (userId === null) return;
-
-        try {
-          const data = Buffer.from(request.body.contentBase64, 'base64');
-          const attachment = await attachmentService.upload({
-            ownerUserId: userId,
-            filename: request.body.filename,
-            data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength),
-            ...(request.body.entityType !== undefined
-              ? { entityType: request.body.entityType }
-              : {}),
-            ...(request.body.entityId !== undefined ? { entityId: request.body.entityId } : {}),
-          });
-          const downloadUrl = attachmentService.toResolvedAttachment(attachment, userId).url;
-          return reply.code(201).send({ attachment, downloadUrl });
-        } catch (err) {
-          return sendDomainError(reply, err);
-        }
-      },
-    );
-
-    api.get(
-      '/api/v1/attachments/:attachmentId/download',
-      { schema: { params: attachmentIdParamsSchema, querystring: downloadQuerySchema } },
-      async (request, reply) => {
-        try {
-          const viewerId = request.auth?.userId ?? null;
-          const { record, data } = await attachmentService.downloadWithToken(
-            request.params.attachmentId,
-            request.query.token,
-            viewerId,
-          );
-          const disposition = record.isImage ? 'inline' : 'attachment';
-          return reply
-            .header('Content-Type', record.mimeType)
-            .header('X-Content-Type-Options', 'nosniff')
-            .header('Content-Disposition', `${disposition}; filename="${record.filename}"`)
-            .send(Buffer.from(data));
-        } catch (err) {
-          return sendDomainError(reply, err);
-        }
-      },
-    );
-
-    api.get(
-      '/api/v1/avatars/:attachmentId',
-      { schema: { params: attachmentIdParamsSchema } },
-      async (request, reply) => {
-        try {
-          const { record, data } = await attachmentService.downloadPublicAvatar(
-            request.params.attachmentId,
-          );
-          return reply
-            .header('Content-Type', record.mimeType)
-            .header('X-Content-Type-Options', 'nosniff')
-            .header('Cache-Control', 'public, max-age=31536000, immutable')
-            .send(Buffer.from(data));
-        } catch (err) {
-          return sendDomainError(reply, err);
-        }
-      },
-    );
-
-    api.delete(
-      '/api/v1/attachments/:attachmentId',
-      { schema: { params: attachmentIdParamsSchema } },
-      async (request, reply) => {
-        const userId = requireUserId(request, reply);
-        if (userId === null) return;
-
-        try {
-          await attachmentService.deleteAttachment(request.params.attachmentId, {
-            userId,
-            isModerator: isModerator(request),
-          });
-          return { ok: true };
-        } catch (err) {
-          return sendDomainError(reply, err);
-        }
-      },
-    );
-  }
-
   // ---------- Content Preview & BBCode Conversion API ----------
   api.post(
     '/api/v1/content/preview',
@@ -1722,7 +1621,10 @@ export function registerCoreApiRoutes(
           if (userId === null) return;
 
           try {
-            const data = Buffer.from(request.body.contentBase64, 'base64');
+            const data = decodeBase64Strict(
+              request.body.contentBase64,
+              attachmentService.maxFileSizeBytes,
+            );
             const attachment = await attachmentService.upload({
               ownerUserId: userId,
               filename: request.body.filename,
