@@ -98,7 +98,7 @@ describe('@moiradi/plugin-notifications', () => {
 
     const kernel = new MoiradiKernel();
     kernel.registerPlugin(harness);
-    kernel.registerPlugin(coreNotificationsPlugin);
+    kernel.registerCorePlugin(coreNotificationsPlugin);
     await kernel.start();
 
     const notifs = kernel.getService<NotificationService>(NOTIFICATION_SERVICE_TOKEN);

@@ -183,7 +183,7 @@ describe('@moiradi/plugin-dm', () => {
 
     const kernel = new MoiradiKernel();
     kernel.registerPlugin(harness);
-    kernel.registerPlugin(coreDmPlugin);
+    kernel.registerCorePlugin(coreDmPlugin);
     await kernel.start();
 
     const dm = kernel.getService<DmService>(DM_SERVICE_TOKEN);

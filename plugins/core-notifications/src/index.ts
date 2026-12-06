@@ -1,6 +1,19 @@
 import type { NotificationStore } from '@moiradi/db';
-import { definePlugin } from '@moiradi/plugin-sdk';
+import { definePlugin, z } from '@moiradi/plugin-sdk';
 import { NotificationService, extractMentionedUsernames } from './service.js';
+
+const positiveInt = z.coerce.number().int().positive();
+
+const notificationsQuerySchema = z.object({
+  page: positiveInt.optional(),
+  pageSize: z.coerce.number().int().min(1).max(100).optional(),
+  unreadOnly: z.enum(['true', 'false']).optional(),
+  category: z.string().min(1).max(32).optional(),
+});
+
+const notificationIdParamsSchema = z.object({
+  id: positiveInt,
+});
 
 export const NOTIFICATION_SERVICE_TOKEN = 'notifications.service';
 export const NOTIFICATION_STORE_TOKEN = 'db.notificationStore';
@@ -27,6 +40,7 @@ export const coreNotificationsPlugin = definePlugin({
     id: '@moiradi/plugin-notifications',
     name: 'Moiradi Notifications',
     version: '0.1.0',
+    routeScope: 'core',
   },
 
   boot(ctx) {
@@ -38,6 +52,57 @@ export const coreNotificationsPlugin = definePlugin({
     const store = ctx.services.get<NotificationStore>(NOTIFICATION_STORE_TOKEN);
     const service = new NotificationService({ store, events: ctx.events });
     ctx.services.provide(NOTIFICATION_SERVICE_TOKEN, service);
+
+    ctx.routes.get('/notifications', async (req) => {
+      if (req.auth.userId === null) {
+        return { status: 401, body: { error: 'UNAUTHORIZED', message: 'Authentication required' } };
+      }
+      const parsed = notificationsQuerySchema.safeParse(req.query);
+      if (!parsed.success) {
+        return {
+          status: 400,
+          body: {
+            error: 'VALIDATION_ERROR',
+            message: parsed.error.issues[0]?.message ?? 'Invalid query',
+          },
+        };
+      }
+      const unreadCount = await service.countUnread(req.auth.userId);
+      const list = await service.listForUser({
+        userId: req.auth.userId,
+        unreadOnly: parsed.data.unreadOnly === 'true',
+        ...(parsed.data.category !== undefined ? { category: parsed.data.category } : {}),
+        ...(parsed.data.page !== undefined ? { page: parsed.data.page } : {}),
+        ...(parsed.data.pageSize !== undefined ? { pageSize: parsed.data.pageSize } : {}),
+      });
+      return { status: 200, body: { ...list, unreadCount } };
+    });
+
+    ctx.routes.post('/notifications/:id/read', async (req) => {
+      if (req.auth.userId === null) {
+        return { status: 401, body: { error: 'UNAUTHORIZED', message: 'Authentication required' } };
+      }
+      const parsed = notificationIdParamsSchema.safeParse(req.params);
+      if (!parsed.success) {
+        return {
+          status: 400,
+          body: {
+            error: 'VALIDATION_ERROR',
+            message: parsed.error.issues[0]?.message ?? 'Invalid notification id',
+          },
+        };
+      }
+      const marked = await service.markRead(req.auth.userId, parsed.data.id);
+      return { status: 200, body: { ok: true, marked } };
+    });
+
+    ctx.routes.post('/notifications/read-all', async (req) => {
+      if (req.auth.userId === null) {
+        return { status: 401, body: { error: 'UNAUTHORIZED', message: 'Authentication required' } };
+      }
+      const count = await service.markAllRead(req.auth.userId);
+      return { status: 200, body: { ok: true, count } };
+    });
 
     // Auto-notify thread author and @mentioned users when a post is created
     ctx.events.on<ForumPostCreatedPayload>('forum.post.created', async (payload) => {
