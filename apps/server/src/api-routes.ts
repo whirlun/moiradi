@@ -15,7 +15,7 @@ import {
   type AttachmentService,
 } from '@moiradi/plugin-attachments';
 import { CREDIT_SERVICE_TOKEN, CreditError, type CreditService } from '@moiradi/plugin-credits';
-import { DM_SERVICE_TOKEN, DmError, type DmService } from '@moiradi/plugin-dm';
+import { DM_SERVICE_TOKEN, type DmService } from '@moiradi/plugin-dm';
 import { FORUM_SERVICE_TOKEN, ForumError, type ForumService } from '@moiradi/plugin-forum';
 import {
   NOTIFICATION_SERVICE_TOKEN,
@@ -38,8 +38,6 @@ const forumIdParamsSchema = z.object({ forumId: positiveInt });
 const threadIdParamsSchema = z.object({ threadId: positiveInt });
 const postIdParamsSchema = z.object({ postId: positiveInt });
 const attachmentIdParamsSchema = z.object({ attachmentId: positiveInt });
-const notificationIdParamsSchema = z.object({ id: positiveInt });
-const conversationIdParamsSchema = z.object({ conversationId: positiveInt });
 
 const createThreadBodySchema = z.object({
   subject: z.string().min(1).max(255),
@@ -92,23 +90,6 @@ const uploadAttachmentBodySchema = z.object({
 
 const downloadQuerySchema = z.object({
   token: z.string().min(1),
-});
-
-const notificationsQuerySchema = paginationQuerySchema.extend({
-  unreadOnly: z.enum(['true', 'false']).optional(),
-  category: z.string().min(1).max(32).optional(),
-});
-
-const startDirectDmBodySchema = z.object({
-  targetUserId: z.number().int().positive(),
-});
-
-const sendDmBodySchema = z.object({
-  body: z.string().min(1).max(10_000),
-});
-
-const markDmReadBodySchema = z.object({
-  lastReadMessageId: z.number().int().nonnegative(),
 });
 
 const updateAppearanceBodySchema = z.object({
@@ -427,15 +408,6 @@ function sendDomainError(reply: FastifyReply, err: unknown) {
           : err.code === 'FILE_TOO_LARGE'
             ? 413
             : 400;
-    return reply.code(status).send({ error: err.code, message: err.message });
-  }
-  if (err instanceof DmError) {
-    const status =
-      err.code === 'NOT_FOUND'
-        ? 404
-        : err.code === 'FORBIDDEN' || err.code === 'USER_BLOCKED'
-          ? 403
-          : 400;
     return reply.code(status).send({ error: err.code, message: err.message });
   }
   if (err instanceof SearchError) {
@@ -1011,133 +983,6 @@ export function registerCoreApiRoutes(
             userId,
             isModerator: isModerator(request),
           });
-          return { ok: true };
-        } catch (err) {
-          return sendDomainError(reply, err);
-        }
-      },
-    );
-  }
-
-  // ---------- Notifications API ----------
-  if (notificationService) {
-    api.get(
-      '/api/v1/notifications',
-      { schema: { querystring: notificationsQuerySchema } },
-      async (request, reply) => {
-        const userId = requireUserId(request, reply);
-        if (userId === null) return;
-        const unreadCount = await notificationService.countUnread(userId);
-        const list = await notificationService.listForUser({
-          userId,
-          unreadOnly: request.query.unreadOnly === 'true',
-          ...(request.query.category !== undefined ? { category: request.query.category } : {}),
-          ...(request.query.page !== undefined ? { page: request.query.page } : {}),
-          ...(request.query.pageSize !== undefined ? { pageSize: request.query.pageSize } : {}),
-        });
-        return { ...list, unreadCount };
-      },
-    );
-
-    api.post(
-      '/api/v1/notifications/:id/read',
-      { schema: { params: notificationIdParamsSchema } },
-      async (request, reply) => {
-        const userId = requireUserId(request, reply);
-        if (userId === null) return;
-        const marked = await notificationService.markRead(userId, request.params.id);
-        return { ok: true, marked };
-      },
-    );
-
-    api.post('/api/v1/notifications/read-all', async (request, reply) => {
-      const userId = requireUserId(request, reply);
-      if (userId === null) return;
-      const count = await notificationService.markAllRead(userId);
-      return { ok: true, count };
-    });
-  }
-
-  // ---------- Direct Messages API ----------
-  if (dmService) {
-    api.get(
-      '/api/v1/dm/conversations',
-      { schema: { querystring: paginationQuerySchema } },
-      async (request, reply) => {
-        const userId = requireUserId(request, reply);
-        if (userId === null) return;
-        return dmService.listConversations(userId, request.query.page, request.query.pageSize);
-      },
-    );
-
-    api.post(
-      '/api/v1/dm/conversations/direct',
-      { schema: { body: startDirectDmBodySchema } },
-      async (request, reply) => {
-        const userId = requireUserId(request, reply);
-        if (userId === null) return;
-        try {
-          const conversation = await dmService.startDirectConversation(
-            userId,
-            request.body.targetUserId,
-          );
-          return reply.code(201).send({ conversation });
-        } catch (err) {
-          return sendDomainError(reply, err);
-        }
-      },
-    );
-
-    api.get(
-      '/api/v1/dm/conversations/:conversationId/messages',
-      { schema: { params: conversationIdParamsSchema, querystring: paginationQuerySchema } },
-      async (request, reply) => {
-        const userId = requireUserId(request, reply);
-        if (userId === null) return;
-        try {
-          return await dmService.listMessages(
-            request.params.conversationId,
-            userId,
-            request.query.page,
-            request.query.pageSize,
-          );
-        } catch (err) {
-          return sendDomainError(reply, err);
-        }
-      },
-    );
-
-    api.post(
-      '/api/v1/dm/conversations/:conversationId/messages',
-      { schema: { params: conversationIdParamsSchema, body: sendDmBodySchema } },
-      async (request, reply) => {
-        const userId = requireUserId(request, reply);
-        if (userId === null) return;
-        try {
-          const message = await dmService.sendMessage(
-            request.params.conversationId,
-            userId,
-            request.body.body,
-          );
-          return reply.code(201).send({ message });
-        } catch (err) {
-          return sendDomainError(reply, err);
-        }
-      },
-    );
-
-    api.post(
-      '/api/v1/dm/conversations/:conversationId/read',
-      { schema: { params: conversationIdParamsSchema, body: markDmReadBodySchema } },
-      async (request, reply) => {
-        const userId = requireUserId(request, reply);
-        if (userId === null) return;
-        try {
-          await dmService.markRead(
-            request.params.conversationId,
-            userId,
-            request.body.lastReadMessageId,
-          );
           return { ok: true };
         } catch (err) {
           return sendDomainError(reply, err);
