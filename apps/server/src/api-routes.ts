@@ -83,13 +83,6 @@ const bookmarkBodySchema = z
   })
   .optional();
 
-const transferBodySchema = z.object({
-  toUserId: z.number().int().positive(),
-  currencyCode: z.string().min(1).max(32),
-  amount: z.number().int().positive(),
-  reason: z.string().max(255).optional(),
-});
-
 const uploadAttachmentBodySchema = z.object({
   filename: z.string().min(1).max(255),
   contentBase64: z.string().min(1),
@@ -132,12 +125,6 @@ const contentPreviewBodySchema = z.object({
 
 const contentConvertBodySchema = z.object({
   contentRaw: z.string().max(100_000),
-});
-
-const searchQuerySchema = paginationQuerySchema.extend({
-  q: z.string().min(1).max(200),
-  forumId: positiveInt.optional(),
-  authorId: positiveInt.optional(),
 });
 
 const adminSettingKeyParamsSchema = z.object({
@@ -940,56 +927,7 @@ export function registerCoreApiRoutes(
     );
   }
 
-  // ---------- Credits API ----------
-  if (creditService) {
-    api.get('/api/v1/credits/currencies', async () => ({
-      enabled: creditService.isEnabled(),
-      currencies: await creditService.listCurrencies(),
-    }));
-
-    api.get('/api/v1/credits/balances', async (request, reply) => {
-      const userId = requireUserId(request, reply);
-      if (userId === null) return;
-      return {
-        enabled: creditService.isEnabled(),
-        balances: await creditService.getUserBalances(userId),
-      };
-    });
-
-    api.get(
-      '/api/v1/credits/ledger',
-      { schema: { querystring: paginationQuerySchema } },
-      async (request, reply) => {
-        const userId = requireUserId(request, reply);
-        if (userId === null) return;
-        return creditService.listLedger({
-          userId,
-          ...(request.query.page !== undefined ? { page: request.query.page } : {}),
-          ...(request.query.pageSize !== undefined ? { pageSize: request.query.pageSize } : {}),
-        });
-      },
-    );
-
-    api.post(
-      '/api/v1/credits/transfer',
-      { schema: { body: transferBodySchema } },
-      async (request, reply) => {
-        const userId = requireUserId(request, reply);
-        if (userId === null) return;
-        try {
-          return await creditService.transfer({
-            fromUserId: userId,
-            toUserId: request.body.toUserId,
-            currencyCode: request.body.currencyCode,
-            amount: request.body.amount,
-            ...(request.body.reason !== undefined ? { reason: request.body.reason } : {}),
-          });
-        } catch (err) {
-          return sendDomainError(reply, err);
-        }
-      },
-    );
-  }
+  // ---------- Credits API (migrated to @moiradi/plugin-credits via ctx.routes in Unit 6.2) ----------
 
   // ---------- Attachments API ----------
   if (attachmentService) {
@@ -1235,40 +1173,7 @@ export function registerCoreApiRoutes(
     },
   );
 
-  // ---------- Search API ----------
-  if (searchService) {
-    api.get(
-      '/api/v1/search',
-      { schema: { querystring: searchQuerySchema } },
-      async (request, reply) => {
-        try {
-          const result = await searchService.search({
-            query: request.query.q,
-            ...(request.query.forumId !== undefined ? { forumId: request.query.forumId } : {}),
-            ...(request.query.authorId !== undefined ? { authorId: request.query.authorId } : {}),
-            ...(request.query.page !== undefined ? { page: request.query.page } : {}),
-            ...(request.query.pageSize !== undefined ? { pageSize: request.query.pageSize } : {}),
-          });
-          if (analyticsStore && request.query.q.trim()) {
-            const uid = request.auth?.userId ?? null;
-            const visitorKey = uid !== null ? `u:${uid}` : `ip:${request.ip}`;
-            void analyticsStore
-              .recordSearchQuery({
-                query: request.query.q,
-                userId: uid,
-                visitorKey,
-                resultsCount: result.total,
-                now: new Date(),
-              })
-              .catch(() => {});
-          }
-          return result;
-        } catch (err) {
-          return sendDomainError(reply, err);
-        }
-      },
-    );
-  }
+  // ---------- Search API (migrated to @moiradi/plugin-search via ctx.routes in Unit 6.2) ----------
 
   // ---------- Admin API ----------
   if (adminService) {
