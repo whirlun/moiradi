@@ -13,6 +13,7 @@ import {
   LocalFsStorageDriver,
   MemoryStorageDriver,
   coreAttachmentsPlugin,
+  decodeBase64Strict,
 } from './index.js';
 
 function createMemoryAttachmentStore(): AttachmentStore {
@@ -87,7 +88,7 @@ describe('@moiradi/plugin-attachments', () => {
 
     const kernel = new MoiradiKernel();
     kernel.registerPlugin(harness);
-    kernel.registerPlugin(coreAttachmentsPlugin, {
+    kernel.registerCorePlugin(coreAttachmentsPlugin, {
       signingSecret: 'super-secret-signing-key-2026',
       maxFileSizeBytes: 1024,
       defaultTokenTtlSeconds: 60,
@@ -158,5 +159,19 @@ describe('@moiradi/plugin-attachments', () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+
+  it('decodeBase64Strict rejects malformed base64 and enforces maxBytes before allocating', () => {
+    const valid = Buffer.from(VALID_PNG).toString('base64');
+    expect(decodeBase64Strict(valid, 64)).toEqual(VALID_PNG);
+
+    expect(() => decodeBase64Strict('', 64)).toThrow(/cannot be empty/i);
+    expect(() => decodeBase64Strict('not-base64!!!', 64)).toThrow(/canonical base64/i);
+    expect(() => decodeBase64Strict(`data:image/png;base64,${valid}`, 64)).toThrow(
+      /canonical base64/i,
+    );
+    expect(() => decodeBase64Strict(valid, VALID_PNG.byteLength - 1)).toThrow(
+      /exceeds maximum allowed size/i,
+    );
   });
 });

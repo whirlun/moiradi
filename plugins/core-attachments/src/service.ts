@@ -8,6 +8,7 @@ import { createSignedDownloadToken, verifySignedDownloadToken } from './tokens.j
 export type AttachmentErrorCode =
   | 'FILE_TOO_LARGE'
   | 'EMPTY_FILE'
+  | 'INVALID_BASE64'
   | 'DISALLOWED_FILE_TYPE'
   | 'ATTACHMENT_NOT_FOUND'
   | 'INVALID_TOKEN'
@@ -120,6 +121,37 @@ export function sniffFileType(data: Uint8Array, filename: string): DetectedFileT
   return null;
 }
 
+const STRICT_BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+
+/**
+ * Strictly validates and decodes a canonical base64 string into a Uint8Array,
+ * checking the exact decoded byte length against `maxBytes` BEFORE allocating.
+ */
+export function decodeBase64Strict(raw: string, maxBytes: number): Uint8Array {
+  if (raw.length === 0) {
+    throw new AttachmentError('EMPTY_FILE', 'Uploaded file cannot be empty');
+  }
+  if (raw.length % 4 !== 0 || !STRICT_BASE64_RE.test(raw)) {
+    throw new AttachmentError(
+      'INVALID_BASE64',
+      'Attachment content must be valid canonical base64',
+    );
+  }
+  const padding = raw.endsWith('==') ? 2 : raw.endsWith('=') ? 1 : 0;
+  const decodedBytes = (raw.length * 3) / 4 - padding;
+  if (decodedBytes <= 0) {
+    throw new AttachmentError('EMPTY_FILE', 'Uploaded file cannot be empty');
+  }
+  if (decodedBytes > maxBytes) {
+    throw new AttachmentError(
+      'FILE_TOO_LARGE',
+      `File exceeds maximum allowed size of ${maxBytes} bytes`,
+    );
+  }
+  const buf = Buffer.from(raw, 'base64');
+  return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+}
+
 export function sanitizeFilename(raw: string): string {
   const leaf = raw.replace(/\\/g, '/').split('/').pop() ?? '';
   let cleaned = '';
@@ -166,7 +198,7 @@ export class AttachmentService {
   private readonly store: AttachmentStore;
   private readonly storage: StorageDriver;
   private readonly signingSecret: string;
-  private readonly maxFileSizeBytes: number;
+  readonly maxFileSizeBytes: number;
   private readonly allowedMimeTypes: ReadonlySet<string>;
   private readonly defaultTokenTtlSeconds: number;
   private readonly events: EventRegistryView | undefined;
