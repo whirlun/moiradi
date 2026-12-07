@@ -2,14 +2,27 @@ import type {
   AdminDashboardStats,
   AdminStore,
   AdminUserSummary,
+  AnalyticsStore,
   AuditLogRecord,
   CreateForumInput,
   ForumRecord,
   SiteSettingRecord,
   UpdateForumInput,
+  UserProfileStore,
 } from '@moiradi/db';
 import { type PluginContext, definePlugin } from '@moiradi/plugin-sdk';
 import { MoiradiError, type UserStatus } from '@moiradi/shared';
+import {
+  ADMIN_ANALYTICS_STORE_TOKEN,
+  ADMIN_KERNEL_CONTROL_TOKEN,
+  ADMIN_PAGEVIEW_TRACKER_TOKEN,
+  ADMIN_THEME_REGISTRY_TOKEN,
+  ADMIN_USER_PROFILE_STORE_TOKEN,
+  type AdminKernelControlPort,
+  type AdminPageviewTrackerPort,
+  type AdminThemeRegistryPort,
+  registerAdminRoutes,
+} from './admin-routes.js';
 
 export const ADMIN_STORE_TOKEN = 'db.adminStore';
 export const ADMIN_SERVICE_TOKEN = 'admin.service';
@@ -287,17 +300,40 @@ export const coreAdminPlugin = definePlugin({
     id: '@moiradi/plugin-admin',
     name: 'Moiradi Core Admin',
     version: '0.1.0',
+    routeScope: 'core',
   },
   boot(ctx: PluginContext) {
-    if (!ctx.services.has(ADMIN_STORE_TOKEN)) {
+    let service: AdminService | undefined;
+    if (ctx.services.has(ADMIN_STORE_TOKEN)) {
+      const store = ctx.services.get<AdminStore>(ADMIN_STORE_TOKEN);
+      service = createAdminService(store, ctx);
+      ctx.services.provide(ADMIN_SERVICE_TOKEN, service);
+    } else {
       ctx.logger.warn('AdminStore not provided; skipping AdminService registration');
-      return;
     }
-    const store = ctx.services.get<AdminStore>(ADMIN_STORE_TOKEN);
-    const service = createAdminService(store, ctx);
-    ctx.services.provide(ADMIN_SERVICE_TOKEN, service);
+
+    registerAdminRoutes(ctx, {
+      adminService: service,
+      kernelControl: ctx.services.has(ADMIN_KERNEL_CONTROL_TOKEN)
+        ? ctx.services.get<AdminKernelControlPort>(ADMIN_KERNEL_CONTROL_TOKEN)
+        : undefined,
+      themeRegistry: ctx.services.has(ADMIN_THEME_REGISTRY_TOKEN)
+        ? ctx.services.get<AdminThemeRegistryPort>(ADMIN_THEME_REGISTRY_TOKEN)
+        : undefined,
+      pageviewTracker: ctx.services.has(ADMIN_PAGEVIEW_TRACKER_TOKEN)
+        ? ctx.services.get<AdminPageviewTrackerPort>(ADMIN_PAGEVIEW_TRACKER_TOKEN)
+        : undefined,
+      analyticsStore: ctx.services.has(ADMIN_ANALYTICS_STORE_TOKEN)
+        ? ctx.services.get<AnalyticsStore>(ADMIN_ANALYTICS_STORE_TOKEN)
+        : undefined,
+      userProfileStore: ctx.services.has(ADMIN_USER_PROFILE_STORE_TOKEN)
+        ? ctx.services.get<UserProfileStore>(ADMIN_USER_PROFILE_STORE_TOKEN)
+        : undefined,
+    });
+
     ctx.logger.info('Core Admin plugin booted');
   },
 });
 
+export * from './admin-routes.js';
 export default coreAdminPlugin;

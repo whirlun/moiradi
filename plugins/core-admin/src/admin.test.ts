@@ -102,7 +102,7 @@ describe('@moiradi/plugin-admin', () => {
         },
       }),
     );
-    kernel.registerPlugin(coreAdminPlugin);
+    kernel.registerCorePlugin(coreAdminPlugin);
     await kernel.start();
 
     const admin = kernel.getService<AdminService>(ADMIN_SERVICE_TOKEN);
