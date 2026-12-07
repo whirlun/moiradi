@@ -1,6 +1,9 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import type { MoiradiKernel } from '@moiradi/kernel';
 import type { FastifyInstance, FastifyReply } from 'fastify';
+
+const SAFE_PLUGIN_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 
 export interface StaticAssetsOptions {
   /** Root directory containing built theme packs (`<themesRootDir>/<themeId>/dist/...`). */
@@ -83,7 +86,11 @@ async function serveFile(
   }
 
   try {
-    const data = await readFile(safePath);
+    const [realRoot, realTarget] = await Promise.all([realpath(rootDir), realpath(safePath)]);
+    if (!realTarget.startsWith(`${realRoot}${path.sep}`)) {
+      return reply.code(400).send({ error: 'INVALID_ASSET_PATH' });
+    }
+    const data = await readFile(realTarget);
     reply
       .header('Content-Type', contentType)
       .header('X-Content-Type-Options', 'nosniff')
@@ -132,4 +139,26 @@ export function registerStaticAssetRoutes(
       return serveFile(reply, vendorDir, request.params['*'], true);
     });
   }
+}
+
+/**
+ * Serves built client ESM bundles registered via `ctx.ui.registerBundle()` under
+ * `/assets/plugins/:pluginSlug/*`, enforcing slug validation, active plugin state,
+ * and `resolveSafeAssetFile` path-traversal protection.
+ */
+export function registerPluginAssetRoutes(app: FastifyInstance, kernel: MoiradiKernel): void {
+  app.get<{ Params: { pluginSlug: string; '*': string } }>(
+    '/assets/plugins/:pluginSlug/*',
+    async (request, reply) => {
+      const { pluginSlug } = request.params;
+      if (!SAFE_PLUGIN_SLUG_RE.test(pluginSlug)) {
+        return reply.code(400).send({ error: 'INVALID_PLUGIN_ASSET' });
+      }
+      const assetsDir = kernel.resolvePluginAssetsDir(pluginSlug);
+      if (!assetsDir) {
+        return reply.code(404).send({ error: 'ASSET_NOT_FOUND' });
+      }
+      return serveFile(reply, assetsDir, request.params['*'], false);
+    },
+  );
 }

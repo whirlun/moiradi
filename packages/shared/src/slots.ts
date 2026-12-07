@@ -154,9 +154,29 @@ export interface ResolvedNavItem {
   readonly pluginId: string;
 }
 
+export interface PluginUiSlotDescriptor {
+  readonly pluginId: string;
+  readonly pluginSlug: string;
+  readonly slotName: string;
+  readonly entryUrl: string;
+  readonly exportName: string;
+  readonly priority: number;
+}
+
+export interface PluginUiPageDescriptor {
+  readonly pluginId: string;
+  readonly pluginSlug: string;
+  readonly path: string;
+  readonly entryUrl: string;
+  readonly exportName: string;
+  readonly title?: string;
+}
+
 export interface SlotsApiResponse {
   readonly slots: Readonly<Record<string, readonly ResolvedSlotItem[]>>;
   readonly navItems?: readonly ResolvedNavItem[];
+  readonly uiSlots?: Readonly<Record<string, readonly PluginUiSlotDescriptor[]>>;
+  readonly uiPages?: readonly PluginUiPageDescriptor[];
 }
 
 export interface PluginPageApiResponse {

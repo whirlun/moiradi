@@ -86,7 +86,11 @@ import { registerOAuthRoutes } from './oauth-routes.js';
 import { registerPageviewTracker } from './pageview-tracker.js';
 import { registerPluginRoutes } from './plugin-routes.js';
 import { registerSlotRoutes } from './slot-routes.js';
-import { type StaticAssetsOptions, registerStaticAssetRoutes } from './static-assets.js';
+import {
+  type StaticAssetsOptions,
+  registerPluginAssetRoutes,
+  registerStaticAssetRoutes,
+} from './static-assets.js';
 import { registerThemeRoutes } from './theme-routes.js';
 import { registerUserRoutes } from './user-routes.js';
 
@@ -420,6 +424,7 @@ export async function createServer(options: CreateServerOptions = {}) {
       'Moderation & Tags',
     );
   }
+  registerPluginAssetRoutes(app, kernel);
   if (options.staticAssets) {
     registerStaticAssetRoutes(app, options.staticAssets);
   }

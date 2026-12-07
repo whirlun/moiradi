@@ -257,6 +257,31 @@ export interface PluginSchedulerView {
   every(name: string, intervalMs: number, handler: () => void | Promise<void>): () => void;
 }
 
+export interface PluginUiBundleRegistration {
+  /** Absolute directory on disk containing built ESM client assets for `/assets/plugins/:slug/*`. */
+  readonly assetsDir: string;
+  /** Relative ESM entry module path inside `assetsDir` (e.g. `index.js`). */
+  readonly entry: string;
+}
+
+export interface PluginUiSlotRegistration {
+  readonly slotName: string;
+  readonly exportName?: string;
+  readonly priority?: number;
+}
+
+export interface PluginUiPageRegistration {
+  readonly path: string;
+  readonly exportName?: string;
+  readonly title?: string;
+}
+
+export interface PluginUiRegistryView {
+  registerBundle(bundle: PluginUiBundleRegistration): void;
+  registerSlot(slot: PluginUiSlotRegistration): void;
+  registerPage(page: PluginUiPageRegistration): void;
+}
+
 export interface PluginContext<TSettings = Record<string, unknown>> {
   readonly pluginId: string;
   readonly logger: PluginLogger;
@@ -270,6 +295,7 @@ export interface PluginContext<TSettings = Record<string, unknown>> {
   readonly auth: PluginAuthRegistryView;
   readonly storage: PluginStorageView;
   readonly scheduler: PluginSchedulerView;
+  readonly ui: PluginUiRegistryView;
   readonly i18n: PluginI18nView;
   readonly getSettings: () => Promise<TSettings>;
 }

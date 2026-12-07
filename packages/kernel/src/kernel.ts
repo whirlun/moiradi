@@ -23,6 +23,8 @@ import {
   type PluginLifecycleState,
   type PluginPageApiResponse,
   type PluginSettingFieldDescriptor,
+  type PluginUiPageDescriptor,
+  type PluginUiSlotDescriptor,
   type ResolvedNavItem,
   type ResolvedSlotItem,
   type SlotViewerContext,
@@ -434,6 +436,17 @@ export class MoiradiKernel {
   private readonly coreRoutes: RegisteredPluginRoute[] = [];
   private readonly routePrefixOwners = new Map<string, string>();
   private readonly scheduledTimers = new Map<string, Set<ReturnType<typeof setInterval>>>();
+  private readonly uiBundles = new Map<
+    string,
+    {
+      readonly pluginId: string;
+      readonly pluginSlug: string;
+      readonly assetsDir: string;
+      readonly entry: string;
+    }
+  >();
+  private readonly uiSlots = new Map<string, PluginUiSlotDescriptor[]>();
+  private readonly uiPages = new Map<string, PluginUiPageDescriptor>();
   private readonly checkpoints = new Map<string, KernelCheckpoint>();
   private bootOrder: string[] = [];
   private startedAtMs: number | null = null;
@@ -872,6 +885,25 @@ export class MoiradiKernel {
       this.scheduledTimers.delete(pluginId);
     }
 
+    for (const [slug, bundle] of this.uiBundles.entries()) {
+      if (bundle.pluginId === pluginId) {
+        this.uiBundles.delete(slug);
+      }
+    }
+    for (const [slotName, list] of this.uiSlots.entries()) {
+      const remaining = list.filter((entry) => entry.pluginId !== pluginId);
+      if (remaining.length === 0) {
+        this.uiSlots.delete(slotName);
+      } else {
+        this.uiSlots.set(slotName, remaining);
+      }
+    }
+    for (const [pagePath, page] of this.uiPages.entries()) {
+      if (page.pluginId === pluginId) {
+        this.uiPages.delete(pagePath);
+      }
+    }
+
     unregisterLocaleOwner(pluginId);
   }
 
@@ -1160,6 +1192,37 @@ export class MoiradiKernel {
 
   public hasNavItems(): boolean {
     return this.navItems.some((entry) => this.plugins.get(entry.pluginId)?.state === 'active');
+  }
+
+  public resolvePluginAssetsDir(pluginSlug: string): string | null {
+    const bundle = this.uiBundles.get(pluginSlug.trim().toLowerCase());
+    if (!bundle) return null;
+    if (this.plugins.get(bundle.pluginId)?.state !== 'active') return null;
+    return bundle.assetsDir;
+  }
+
+  public hasUiSlots(slotName: string): boolean {
+    const list = this.uiSlots.get(slotName);
+    if (!list || list.length === 0) return false;
+    return list.some((entry) => this.plugins.get(entry.pluginId)?.state === 'active');
+  }
+
+  public getUiSlots(slotName: string): readonly PluginUiSlotDescriptor[] {
+    const list = this.uiSlots.get(slotName);
+    if (!list || list.length === 0) return [];
+    return list
+      .filter((entry) => this.plugins.get(entry.pluginId)?.state === 'active')
+      .sort((a, b) => a.priority - b.priority);
+  }
+
+  public getUiPages(): readonly PluginUiPageDescriptor[] {
+    const active: PluginUiPageDescriptor[] = [];
+    for (const page of this.uiPages.values()) {
+      if (this.plugins.get(page.pluginId)?.state === 'active') {
+        active.push(page);
+      }
+    }
+    return active;
   }
 
   public async resolveNavItems(context: SlotViewerContext): Promise<readonly ResolvedNavItem[]> {
@@ -1575,6 +1638,95 @@ export class MoiradiKernel {
             clearInterval(timer);
             set.delete(timer);
           };
+        },
+      },
+      ui: {
+        registerBundle: (bundle) => {
+          const entry = bundle.entry.trim().replace(/^\/+/, '');
+          const safeEntryRe = /^(?:[a-z0-9._-]+\/)*[a-z0-9._-]+\.(?:js|mjs)$/i;
+          const segments = entry.split('/');
+          if (!safeEntryRe.test(entry) || segments.some((seg) => seg === '.' || seg === '..')) {
+            throw new MoiradiError(
+              'INVALID_UI_BUNDLE_ENTRY',
+              `Plugin "${pluginId}" declared an invalid ESM entry "${bundle.entry}".`,
+              400,
+            );
+          }
+          const existing = this.uiBundles.get(routePrefix);
+          if (existing && existing.pluginId !== pluginId) {
+            throw new MoiradiError(
+              'UI_BUNDLE_CONFLICT',
+              `UI bundle slug "${routePrefix}" is already owned by "${existing.pluginId}".`,
+              409,
+            );
+          }
+          this.uiBundles.set(routePrefix, {
+            pluginId,
+            pluginSlug: routePrefix,
+            assetsDir: bundle.assetsDir,
+            entry,
+          });
+        },
+        registerSlot: (slot) => {
+          const bundle = this.uiBundles.get(routePrefix);
+          if (!bundle || bundle.pluginId !== pluginId) {
+            throw new MoiradiError(
+              'UI_BUNDLE_NOT_REGISTERED',
+              `Plugin "${pluginId}" must call ctx.ui.registerBundle() before registerSlot().`,
+              400,
+            );
+          }
+          const descriptor: PluginUiSlotDescriptor = {
+            pluginId,
+            pluginSlug: routePrefix,
+            slotName: slot.slotName.trim(),
+            entryUrl: `/assets/plugins/${routePrefix}/${bundle.entry}`,
+            exportName: slot.exportName?.trim() || 'default',
+            priority: slot.priority ?? 10,
+          };
+          const list = this.uiSlots.get(descriptor.slotName) ?? [];
+          list.push(descriptor);
+          this.uiSlots.set(descriptor.slotName, list);
+        },
+        registerPage: (page) => {
+          const bundle = this.uiBundles.get(routePrefix);
+          if (!bundle || bundle.pluginId !== pluginId) {
+            throw new MoiradiError(
+              'UI_BUNDLE_NOT_REGISTERED',
+              `Plugin "${pluginId}" must call ctx.ui.registerBundle() before registerPage().`,
+              400,
+            );
+          }
+          const normalizedPath = page.path.trim().startsWith('/')
+            ? page.path.trim()
+            : `/${page.path.trim()}`;
+          if (
+            record.effectiveRing !== 1 &&
+            normalizedPath !== `/p/${routePrefix}` &&
+            !normalizedPath.startsWith(`/p/${routePrefix}/`)
+          ) {
+            throw new MoiradiError(
+              'UI_PAGE_SCOPE_FORBIDDEN',
+              `Ring-2 plugin "${pluginId}" may only register UI pages under "/p/${routePrefix}".`,
+              403,
+            );
+          }
+          const existing = this.uiPages.get(normalizedPath);
+          if (existing && existing.pluginId !== pluginId) {
+            throw new MoiradiError(
+              'UI_PAGE_CONFLICT',
+              `UI page path "${normalizedPath}" is already registered by "${existing.pluginId}".`,
+              409,
+            );
+          }
+          this.uiPages.set(normalizedPath, {
+            pluginId,
+            pluginSlug: routePrefix,
+            path: normalizedPath,
+            entryUrl: `/assets/plugins/${routePrefix}/${bundle.entry}`,
+            exportName: page.exportName?.trim() || 'default',
+            ...(page.title !== undefined ? { title: page.title } : {}),
+          });
         },
       },
       i18n: {

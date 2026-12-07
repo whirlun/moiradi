@@ -1,6 +1,7 @@
 import type { AdminStore, ForumStore } from '@moiradi/db';
 import type { MoiradiKernel } from '@moiradi/kernel';
 import {
+  type PluginUiSlotDescriptor,
   type ResolvedSlotItem,
   type SlotViewerContext,
   type SlotsApiResponse,
@@ -67,9 +68,16 @@ export function registerSlotRoutes(
       return reply.code(200).send({ slots: {} } satisfies SlotsApiResponse);
     }
 
-    // Short-circuit immediately if neither slots nor nav items have active providers
+    // Short-circuit immediately if neither slots, UI slots/pages, nor nav items have active providers
     const activeNames = uniqueNames.filter((name) => kernel.hasSlot(name));
-    if (activeNames.length === 0 && !kernel.hasNavItems()) {
+    const activeUiNames = uniqueNames.filter((name) => kernel.hasUiSlots(name));
+    const uiPages = kernel.getUiPages();
+    if (
+      activeNames.length === 0 &&
+      activeUiNames.length === 0 &&
+      uiPages.length === 0 &&
+      !kernel.hasNavItems()
+    ) {
       const empty: Record<string, readonly ResolvedSlotItem[]> = {};
       for (const name of uniqueNames) {
         empty[name] = [];
@@ -167,6 +175,19 @@ export function registerSlotRoutes(
       slots[name] = items;
     }
 
-    return reply.code(200).send({ slots, navItems } satisfies SlotsApiResponse);
+    const uiSlots: Record<string, readonly PluginUiSlotDescriptor[]> = {};
+    for (const name of uniqueNames) {
+      const list = kernel.getUiSlots(name);
+      if (list.length > 0) {
+        uiSlots[name] = list;
+      }
+    }
+
+    return reply.code(200).send({
+      slots,
+      navItems,
+      ...(Object.keys(uiSlots).length > 0 ? { uiSlots } : {}),
+      ...(uiPages.length > 0 ? { uiPages } : {}),
+    } satisfies SlotsApiResponse);
   });
 }
