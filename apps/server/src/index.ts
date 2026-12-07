@@ -41,7 +41,14 @@ import {
   ThemeRegistry,
   resolveRenderEngine,
 } from '@moiradi/kernel';
-import { ADMIN_STORE_TOKEN, coreAdminPlugin } from '@moiradi/plugin-admin';
+import {
+  ADMIN_KERNEL_CONTROL_TOKEN,
+  ADMIN_PAGEVIEW_TRACKER_TOKEN,
+  ADMIN_STORE_TOKEN,
+  ADMIN_THEME_REGISTRY_TOKEN,
+  type AdminKernelControlPort,
+  coreAdminPlugin,
+} from '@moiradi/plugin-admin';
 import {
   ATTACHMENT_STORAGE_TOKEN,
   ATTACHMENT_STORE_TOKEN,
@@ -72,14 +79,16 @@ import { SEARCH_STORE_TOKEN, coreSearchPlugin } from '@moiradi/plugin-search';
 import { EnvConfigSchema, type RenderMode } from '@moiradi/shared';
 import Fastify from 'fastify';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
-import { registerCoreApiRoutes } from './api-routes.js';
 import { registerAuthMiddlewareAndRoutes } from './auth-routes.js';
 import { registerCsrfGuard } from './csrf-guard.js';
 import { registerStranglerGateway } from './gateway-routes.js';
 import { registerOAuthRoutes } from './oauth-routes.js';
+import { registerPageviewTracker } from './pageview-tracker.js';
 import { registerPluginRoutes } from './plugin-routes.js';
 import { registerSlotRoutes } from './slot-routes.js';
 import { type StaticAssetsOptions, registerStaticAssetRoutes } from './static-assets.js';
+import { registerThemeRoutes } from './theme-routes.js';
+import { registerUserRoutes } from './user-routes.js';
 
 export interface CreateServerOptions {
   readonly dbHandle?: DbHandle;
@@ -216,6 +225,31 @@ export async function createServer(options: CreateServerOptions = {}) {
       })
     : undefined;
 
+  const app = Fastify({
+    logger: env.NODE_ENV !== 'test',
+    bodyLimit: 16 * 1024 * 1024, // 16 MiB to accommodate base64-encoded uploads up to 10 MiB
+  });
+  app.setValidatorCompiler(validatorCompiler);
+  app.setSerializerCompiler(serializerCompiler);
+
+  const pageviewTracker = registerPageviewTracker(app, analyticsStore);
+
+  const kernelControl: AdminKernelControlPort = {
+    getStatus: () => kernel.getStatus(),
+    getDiagnostics: () => kernel.getDiagnostics(),
+    enablePlugin: (id) => kernel.enablePlugin(id),
+    disablePlugin: (id) => kernel.disablePlugin(id),
+    updatePluginSettings: (id, settings) => kernel.updatePluginSettings(id, settings),
+    hasService: (token) => {
+      try {
+        kernel.getService(token);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  };
+
   // Provide Ring-1 internal stores & core services (air-gapped from Ring-2 via visibility: 'internal')
   const storeProviderPlugin = definePlugin({
     manifest: {
@@ -245,6 +279,9 @@ export async function createServer(options: CreateServerOptions = {}) {
         ctx.services.provide(MODERATION_STORE_TOKEN, moderationStore, internal);
       }
       if (adminStore) ctx.services.provide(ADMIN_STORE_TOKEN, adminStore, internal);
+      ctx.services.provide(ADMIN_KERNEL_CONTROL_TOKEN, kernelControl, internal);
+      ctx.services.provide(ADMIN_THEME_REGISTRY_TOKEN, themeRegistry, internal);
+      ctx.services.provide(ADMIN_PAGEVIEW_TRACKER_TOKEN, pageviewTracker, internal);
       if (userLookup) ctx.services.provide(USER_LOOKUP_TOKEN, userLookup, internal);
     },
   });
@@ -277,9 +314,7 @@ export async function createServer(options: CreateServerOptions = {}) {
   if (searchStore) {
     kernel.registerCorePlugin(coreSearchPlugin);
   }
-  if (adminStore) {
-    kernel.registerCorePlugin(coreAdminPlugin);
-  }
+  kernel.registerCorePlugin(coreAdminPlugin);
   if (env.DB_DIALECT === 'mysql') {
     kernel.registerCorePlugin(phpCompatPlugin, {
       dbDialect: env.DB_DIALECT,
@@ -298,13 +333,6 @@ export async function createServer(options: CreateServerOptions = {}) {
   }
   await kernel.start();
 
-  const app = Fastify({
-    logger: env.NODE_ENV !== 'test',
-    bodyLimit: 16 * 1024 * 1024, // 16 MiB to accommodate base64-encoded uploads up to 10 MiB
-  });
-  app.setValidatorCompiler(validatorCompiler);
-  app.setSerializerCompiler(serializerCompiler);
-
   if (authService) {
     registerAuthMiddlewareAndRoutes(app, authService, {
       isProduction: env.NODE_ENV === 'production',
@@ -321,13 +349,11 @@ export async function createServer(options: CreateServerOptions = {}) {
   }
 
   registerCsrfGuard(app, { sessionSecret });
-  registerCoreApiRoutes(app, kernel, {
+  registerThemeRoutes(app, {
     themeRegistry,
     ...(themeStore !== undefined ? { themeStore } : {}),
-    ...(userProfileStore !== undefined ? { userProfileStore } : {}),
-    ...(moderationStore !== undefined ? { moderationStore } : {}),
-    ...(analyticsStore !== undefined ? { analyticsStore } : {}),
   });
+  registerUserRoutes(app, kernel, userProfileStore);
   registerSlotRoutes(app, kernel, {
     ...(forumStore !== undefined ? { forumStore } : {}),
     ...(adminStore !== undefined ? { adminStore } : {}),
@@ -335,6 +361,65 @@ export async function createServer(options: CreateServerOptions = {}) {
   registerPluginRoutes(app, kernel, {
     ...(adminStore !== undefined ? { adminStore } : {}),
   });
+
+  // Structured 503 FEATURE_UNAVAILABLE fallbacks for unbooted optional subsystems
+  const registerUnavailableFallback = (
+    prefix: string,
+    feature: string,
+    pluginId: string,
+    label: string,
+  ): void => {
+    const handler = async (
+      _request: unknown,
+      reply: { code: (c: number) => { send: (b: unknown) => unknown } },
+    ) =>
+      reply.code(503).send({
+        error: 'FEATURE_UNAVAILABLE',
+        feature,
+        pluginId,
+        message: `${label} is currently unavailable or not enabled on this server.`,
+      });
+    app.all(prefix, handler);
+    app.all(`${prefix}/*`, handler);
+  };
+  if (!searchStore) {
+    registerUnavailableFallback('/api/v1/search', 'search', '@moiradi/plugin-search', 'Search');
+  }
+  if (!creditStore) {
+    registerUnavailableFallback(
+      '/api/v1/credits',
+      'credits',
+      '@moiradi/plugin-credits',
+      'Points & Rewards',
+    );
+  }
+  if (!attachmentStore) {
+    registerUnavailableFallback(
+      '/api/v1/attachments',
+      'attachments',
+      '@moiradi/plugin-attachments',
+      'Attachments',
+    );
+  }
+  if (!notificationStore) {
+    registerUnavailableFallback(
+      '/api/v1/notifications',
+      'notifications',
+      '@moiradi/plugin-notifications',
+      'Notifications',
+    );
+  }
+  if (!dmStore) {
+    registerUnavailableFallback('/api/v1/dm', 'dm', '@moiradi/plugin-dm', 'Direct Messages');
+  }
+  if (!moderationStore) {
+    registerUnavailableFallback(
+      '/api/v1/mod',
+      'moderation',
+      '@moiradi/plugin-forum',
+      'Moderation & Tags',
+    );
+  }
   if (options.staticAssets) {
     registerStaticAssetRoutes(app, options.staticAssets);
   }
