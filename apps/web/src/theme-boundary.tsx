@@ -54,21 +54,30 @@ export class ThemeErrorBoundary extends Component<
   }
 }
 
-interface PluginSlotBoundaryProps {
+export interface PluginSlotBoundaryProps {
   readonly pluginId: string;
   readonly children: ReactNode;
+  readonly fallback?: ReactNode;
+  readonly onError?: (error: Error, pluginId: string) => void;
 }
 
-class PluginSlotErrorBoundary extends Component<PluginSlotBoundaryProps, ThemeErrorBoundaryState> {
+export class PluginSlotErrorBoundary extends Component<
+  PluginSlotBoundaryProps,
+  ThemeErrorBoundaryState
+> {
   override state: ThemeErrorBoundaryState = { hasError: false };
 
   static getDerivedStateFromError(): ThemeErrorBoundaryState {
     return { hasError: true };
   }
 
+  override componentDidCatch(error: Error): void {
+    this.props.onError?.(error, this.props.pluginId);
+  }
+
   override render(): ReactNode {
     if (this.state.hasError) {
-      return null;
+      return this.props.fallback ?? null;
     }
     return this.props.children;
   }
