@@ -1,29 +1,6 @@
-import type {
-  ContentFormat,
-  PluginPageApiResponse,
-  ResolvedNavItem,
-  ResolvedSlotItem,
-  SlotActionNode,
-} from '@moiradi/shared';
+import type { ContentFormat } from '@moiradi/shared';
 import { defaultNativeTheme } from '@moiradi/theme-default-native';
 import type {
-  AdminPageProps,
-  BookmarksPageProps,
-  ComposerPageProps,
-  ForumPageProps,
-  GuidePageProps,
-  HomePageProps,
-  LoginPageProps,
-  MessagesPageProps,
-  ModQueuePageProps,
-  NotFoundPageProps,
-  NotificationsPageProps,
-  PasswordResetPageProps,
-  ProfilePageProps,
-  RegisterPageProps,
-  SearchPageProps,
-  SettingsPageProps,
-  TagPageProps,
   ThemeAdminAuditItem,
   ThemeAdminCheckpoint,
   ThemeAdminDashboardStats,
@@ -42,8 +19,6 @@ import type {
   ThemeDefinition,
   ThemeDmConversation,
   ThemeDmMessage,
-  ThemeForumNode,
-  ThemeLayoutProps,
   ThemeNotificationItem,
   ThemeNotificationPrefs,
   ThemePostEntry,
@@ -55,62 +30,26 @@ import type {
   ThemeThreadTag,
   ThemeUploadedAttachment,
   ThemeUserSession,
-  ThreadPageProps,
-  VerifyEmailPageProps,
 } from '@moiradi/theme-sdk';
-import {
-  type ComponentType,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiClientError, MoiradiApiClient, type PaginatedResponse } from './api-client.js';
+import { DynamicPluginPage } from './plugin-ui-loader.js';
 import { StoreProvider, useAppStore, useStoreSelector } from './store-context.js';
 import { MoiradiAppStore } from './store.js';
 import { SlotOutlet, ThemeErrorBoundary } from './theme-boundary.js';
 import { isSafeModeRequested, loadActiveThemePack, resolveThemePack } from './theme-loader.js';
+import {
+  createAdminErrorReporter,
+  findForumById,
+  resolveThemeComponents,
+} from './theme-resolver.js';
+import { useDynamicSlots } from './use-dynamic-slots.js';
 
 export interface AppProps {
   readonly bootstrap: ThemeBootstrapData;
   readonly apiClient?: MoiradiApiClient;
   readonly initialUrl?: string;
   readonly themeOverride?: ThemeDefinition;
-}
-
-interface ForumLookupResult {
-  readonly forum: ThemeForumNode | null;
-  readonly parentForum: ThemeForumNode | null;
-}
-
-function findForumById(
-  nodes: readonly ThemeForumNode[],
-  targetId: number,
-  parent: ThemeForumNode | null = null,
-): ForumLookupResult {
-  for (const node of nodes) {
-    if (node.id === targetId) {
-      return { forum: node, parentForum: parent };
-    }
-    if (node.children.length > 0) {
-      const found = findForumById(node.children, targetId, node);
-      if (found.forum) {
-        return found;
-      }
-    }
-  }
-  return { forum: null, parentForum: null };
-}
-
-function resolveComponent<TProps>(
-  activeCandidate: unknown,
-  fallbackCandidate: unknown,
-): ComponentType<TProps> {
-  if (typeof activeCandidate === 'function') {
-    return activeCandidate as ComponentType<TProps>;
-  }
-  return fallbackCandidate as ComponentType<TProps>;
 }
 
 interface RouteQueryState<T> {
@@ -266,6 +205,19 @@ function AppShell({
   const [modAnnouncements, setModAnnouncements] = useState<readonly ThemeAnnouncementItem[]>([]);
   const [modFilters, setModFilters] = useState<readonly ThemeContentFilterItem[]>([]);
 
+  const [themeFallbackReason, setThemeFallbackReason] = useState<string | null>(null);
+  const adminErrorReporterRef = useRef(
+    createAdminErrorReporter((kind, msg) => store.pushToast(kind, msg)),
+  );
+  const isAdminViewer = Boolean(auth?.authenticated && auth.roleSlugs.includes('admin'));
+
+  const reportAdminShellError = useCallback(
+    (dedupeKey: string, message: string) => {
+      adminErrorReporterRef.current.report(dedupeKey, message, isAdminViewer);
+    },
+    [isAdminViewer],
+  );
+
   // Load active theme pack dynamically unless overridden or in safe mode
   useEffect(() => {
     if (themeOverride) {
@@ -277,12 +229,24 @@ function AppShell({
     void loadActiveThemePack({ fallback: defaultNativeTheme, safeMode }).then((result) => {
       if (!cancelled) {
         setLoadedTheme(result.theme);
+        if (result.usedFallback && result.fallbackReason && result.fallbackReason !== 'safe_mode') {
+          setThemeFallbackReason(result.fallbackReason);
+        }
       }
     });
     return () => {
       cancelled = true;
     };
   }, [themeOverride]);
+
+  useEffect(() => {
+    if (themeFallbackReason && isAdminViewer) {
+      reportAdminShellError(
+        `theme-fallback:${themeFallbackReason}`,
+        `Active theme fell back to default (${themeFallbackReason}).`,
+      );
+    }
+  }, [themeFallbackReason, isAdminViewer, reportAdminShellError]);
 
   const loadForums = useCallback(
     async (force = false) => {
@@ -903,95 +867,35 @@ function AppShell({
     [store],
   );
 
-  const [dynamicSlots, setDynamicSlots] = useState<
-    Readonly<Record<string, readonly ResolvedSlotItem[]>>
-  >({});
-  const [pluginNavItems, setPluginNavItems] = useState<readonly ResolvedNavItem[]>([]);
-  const [pluginPageData, setPluginPageData] = useState<PluginPageApiResponse | null>(null);
-  const [pluginPageLoading, setPluginPageLoading] = useState(false);
-  const [pluginPageError, setPluginPageError] = useState<string | null>(null);
+  const handleSlotsError = useCallback(
+    (msg: string) => {
+      reportAdminShellError(`slots:${msg}`, `Plugin slots failed to load: ${msg}`);
+    },
+    [reportAdminShellError],
+  );
+
+  const handlePluginUiError = useCallback(
+    (err: Error, pluginId: string) => {
+      reportAdminShellError(
+        `plugin-ui:${pluginId}:${err.message}`,
+        `Plugin "${pluginId}" UI error: ${err.message}`,
+      );
+    },
+    [reportAdminShellError],
+  );
 
   const viewerUserId = auth?.userId ?? null;
-  const pluginPageSlug = route.name === 'plugin_page' ? route.slug : null;
-  const refreshPluginPage = useCallback(async () => {
-    if (!pluginPageSlug) {
-      setPluginPageData(null);
-      setPluginPageError(null);
-      return;
-    }
-    setPluginPageLoading(true);
-    setPluginPageError(null);
-    try {
-      const page = await store.api.getPluginPage(pluginPageSlug);
-      setPluginPageData(page);
-    } catch (err) {
-      setPluginPageData(null);
-      setPluginPageError(err instanceof Error ? err.message : 'Plugin page not found.');
-    } finally {
-      setPluginPageLoading(false);
-    }
-  }, [store, pluginPageSlug]);
-
-  useEffect(() => {
-    void viewerUserId;
-    void locale;
-    void refreshPluginPage();
-  }, [refreshPluginPage, viewerUserId, locale]);
-  const refreshDynamicSlots = useCallback(async () => {
-    const names: string[] = ['header.actions', 'footer'];
-    let forumId: number | undefined;
-    let threadId: number | undefined;
-    if (route.name === 'home') {
-      names.push('forum.top');
-    } else if (route.name === 'forum') {
-      names.push('forum.top');
-      forumId = route.forumId;
-    } else if (route.name === 'thread') {
-      names.push('thread.above_posts', 'thread.below_post', 'composer.toolbar');
-      threadId = route.threadId;
-    } else if (route.name === 'composer') {
-      names.push('composer.toolbar');
-      forumId = route.forumId;
-    } else if (route.name === 'login') {
-      names.push('login.providers');
-    }
-    try {
-      const currentPath = typeof window !== 'undefined' ? window.location.pathname : '/';
-      const res = await store.api.getSlots(names, {
-        path: currentPath,
-        ...(forumId !== undefined ? { forumId } : {}),
-        ...(threadId !== undefined ? { threadId } : {}),
-      });
-      setDynamicSlots(res.slots);
-      setPluginNavItems(res.navItems ?? []);
-    } catch {
-      // Slot loading is non-critical; never block page rendering
-    }
-  }, [store, route]);
-
-  useEffect(() => {
-    void viewerUserId;
-    void locale;
-    void refreshDynamicSlots();
-  }, [refreshDynamicSlots, viewerUserId, locale]);
-
-  const handleSlotAction = useCallback(
-    async (item: SlotActionNode) => {
-      try {
-        const res = await store.api.invokeSlotAction(item.actionEndpoint, item.payload);
-        if (typeof res.message === 'string' && res.message.trim()) {
-          store.pushToast('success', res.message);
-        }
-        await Promise.all([refreshDynamicSlots(), refreshPluginPage()]);
-      } catch (err) {
-        store.pushToast(
-          'error',
-          err instanceof Error ? err.message : store.t('toast.actionFailed'),
-        );
-      }
-    },
-    [store, refreshDynamicSlots, refreshPluginPage],
-  );
+  const {
+    dynamicSlots,
+    dynamicUiSlots,
+    dynamicUiPages,
+    pluginNavItems,
+    pluginPageData,
+    pluginPageLoading,
+    pluginPageError,
+    refreshDynamicSlots,
+    handleSlotAction,
+  } = useDynamicSlots(store, route, viewerUserId, locale, handleSlotsError);
 
   const slots = bootstrap.slots ?? [];
   const renderSlot = useCallback(
@@ -1000,11 +904,13 @@ function AppShell({
         name={name}
         slots={slots}
         resolvedItems={dynamicSlots[name] ?? []}
+        uiSlots={dynamicUiSlots[name] ?? []}
         onNavigate={handleNavigate}
         onAction={handleSlotAction}
+        onPluginError={handlePluginUiError}
       />
     ),
-    [slots, dynamicSlots, handleNavigate, handleSlotAction],
+    [slots, dynamicSlots, dynamicUiSlots, handleNavigate, handleSlotAction, handlePluginUiError],
   );
 
   const handleToggleBookmark = useCallback(
@@ -1267,86 +1173,28 @@ function AppShell({
     [store],
   );
 
-  const LayoutComponent = resolveComponent<ThemeLayoutProps<ReactNode>>(
-    activeTheme.Layout,
-    defaultNativeTheme.Layout,
-  );
-  const HomeComponent = resolveComponent<HomePageProps<ReactNode>>(
-    activeTheme.pages?.home,
-    defaultNativeTheme.pages?.home,
-  );
-  const ForumComponent = resolveComponent<ForumPageProps<ReactNode>>(
-    activeTheme.pages?.forum,
-    defaultNativeTheme.pages?.forum,
-  );
-  const ThreadComponent = resolveComponent<ThreadPageProps<ReactNode>>(
-    activeTheme.pages?.thread,
-    defaultNativeTheme.pages?.thread,
-  );
-  const ComposerComponent = resolveComponent<ComposerPageProps<ReactNode>>(
-    activeTheme.pages?.composer,
-    defaultNativeTheme.pages?.composer,
-  );
-  const LoginComponent = resolveComponent<LoginPageProps>(
-    activeTheme.pages?.login,
-    defaultNativeTheme.pages?.login,
-  );
-  const RegisterComponent = resolveComponent<RegisterPageProps>(
-    activeTheme.pages?.register,
-    defaultNativeTheme.pages?.register,
-  );
-  const PasswordResetComponent = resolveComponent<PasswordResetPageProps>(
-    activeTheme.pages?.passwordReset,
-    defaultNativeTheme.pages?.passwordReset,
-  );
-  const VerifyEmailComponent = resolveComponent<VerifyEmailPageProps>(
-    activeTheme.pages?.verifyEmail,
-    defaultNativeTheme.pages?.verifyEmail,
-  );
-  const NotificationsComponent = resolveComponent<NotificationsPageProps>(
-    activeTheme.pages?.notifications,
-    defaultNativeTheme.pages?.notifications,
-  );
-  const MessagesComponent = resolveComponent<MessagesPageProps>(
-    activeTheme.pages?.messages,
-    defaultNativeTheme.pages?.messages,
-  );
-  const SettingsComponent = resolveComponent<SettingsPageProps>(
-    activeTheme.pages?.settings,
-    defaultNativeTheme.pages?.settings,
-  );
-  const SearchComponent = resolveComponent<SearchPageProps>(
-    activeTheme.pages?.search,
-    defaultNativeTheme.pages?.search,
-  );
-  const AdminComponent = resolveComponent<AdminPageProps>(
-    activeTheme.pages?.admin,
-    defaultNativeTheme.pages?.admin,
-  );
-  const GuideComponent = resolveComponent<GuidePageProps>(
-    activeTheme.pages?.guide,
-    defaultNativeTheme.pages?.guide,
-  );
-  const BookmarksComponent = resolveComponent<BookmarksPageProps>(
-    activeTheme.pages?.bookmarks,
-    defaultNativeTheme.pages?.bookmarks,
-  );
-  const ProfileComponent = resolveComponent<ProfilePageProps>(
-    activeTheme.pages?.profile,
-    defaultNativeTheme.pages?.profile,
-  );
-  const TagComponent = resolveComponent<TagPageProps>(
-    activeTheme.pages?.tag,
-    defaultNativeTheme.pages?.tag,
-  );
-  const ModQueueComponent = resolveComponent<ModQueuePageProps>(
-    activeTheme.pages?.mod,
-    defaultNativeTheme.pages?.mod,
-  );
-  const NotFoundComponent = resolveComponent<NotFoundPageProps>(
-    activeTheme.pages?.notFound,
-    defaultNativeTheme.pages?.notFound,
-  );
+  const {
+    LayoutComponent,
+    HomeComponent,
+    ForumComponent,
+    ThreadComponent,
+    ComposerComponent,
+    LoginComponent,
+    RegisterComponent,
+    PasswordResetComponent,
+    VerifyEmailComponent,
+    NotificationsComponent,
+    MessagesComponent,
+    SettingsComponent,
+    SearchComponent,
+    AdminComponent,
+    GuideComponent,
+    BookmarksComponent,
+    ProfileComponent,
+    TagComponent,
+    ModQueueComponent,
+    NotFoundComponent,
+  } = useMemo(() => resolveThemeComponents(activeTheme, defaultNativeTheme), [activeTheme]);
 
   const isModeratorUser = Boolean(
     auth?.authenticated &&
@@ -2339,7 +2187,15 @@ function AppShell({
       />
     );
   } else if (route.name === 'plugin_page') {
-    pageNode = (
+    const matchedUiPage = dynamicUiPages.find((p) => p.path === `/p/${route.slug}`);
+    pageNode = matchedUiPage ? (
+      <DynamicPluginPage
+        descriptor={matchedUiPage}
+        onNavigate={handleNavigate}
+        onError={handlePluginUiError}
+        fallback={<NotFoundComponent path={`/p/${route.slug}`} onNavigate={handleNavigate} />}
+      />
+    ) : (
       <div className="max-w-3xl mx-auto space-y-4">
         {pluginPageLoading ? (
           <div className="card bg-base-100 border border-base-300 p-6 flex items-center justify-center">

@@ -1,4 +1,5 @@
 import type {
+  PluginUiSlotDescriptor,
   ResolvedSlotItem,
   SlotActionNode,
   SlotFormField,
@@ -8,6 +9,7 @@ import type {
 import type { ClientSlotRegistration, ThemeSlotName } from '@moiradi/theme-sdk';
 import DOMPurify, { type Config, type WindowLike } from 'dompurify';
 import { Component, type ErrorInfo, type ReactNode, useState } from 'react';
+import { DynamicPluginSlot } from './plugin-ui-loader.js';
 
 function escapeHtmlFallback(input: string): string {
   return input
@@ -87,9 +89,11 @@ export interface SlotOutletProps {
   readonly name: ThemeSlotName;
   readonly slots: readonly ClientSlotRegistration[];
   readonly resolvedItems?: readonly ResolvedSlotItem[];
+  readonly uiSlots?: readonly PluginUiSlotDescriptor[];
   readonly renderNativeSlot?: (slot: ClientSlotRegistration) => ReactNode;
   readonly onNavigate?: (path: string) => void;
   readonly onAction?: (item: SlotActionNode) => Promise<void> | void;
+  readonly onPluginError?: (error: Error, pluginId: string) => void;
 }
 
 const SLOT_PURIFY_CONFIG: Config = {
@@ -595,19 +599,25 @@ export function SlotOutlet({
   name,
   slots,
   resolvedItems = [],
+  uiSlots = [],
   renderNativeSlot,
   onNavigate,
   onAction,
+  onPluginError,
 }: SlotOutletProps) {
   const matching = slots.filter((s) => s.slotName === name);
-  if (matching.length === 0 && resolvedItems.length === 0) {
+  if (matching.length === 0 && resolvedItems.length === 0 && uiSlots.length === 0) {
     return null;
   }
 
   return (
     <div className="mr-slot-outlet flex flex-wrap items-center gap-2" data-slot={name}>
       {matching.map((slot, idx) => (
-        <PluginSlotErrorBoundary key={`static:${slot.pluginId}:${idx}`} pluginId={slot.pluginId}>
+        <PluginSlotErrorBoundary
+          key={`static:${slot.pluginId}:${idx}`}
+          pluginId={slot.pluginId}
+          {...(onPluginError !== undefined ? { onError: onPluginError } : {})}
+        >
           {slot.kind === 'native-esm' && renderNativeSlot ? (
             renderNativeSlot(slot)
           ) : slot.kind === 'legacy-html' && slot.html ? (
@@ -624,9 +634,18 @@ export function SlotOutlet({
         <PluginSlotErrorBoundary
           key={`resolved:${item.pluginId}:${item.id ?? idx}`}
           pluginId={item.pluginId}
+          {...(onPluginError !== undefined ? { onError: onPluginError } : {})}
         >
           {renderResolvedSlotItem(item, onNavigate, onAction)}
         </PluginSlotErrorBoundary>
+      ))}
+      {uiSlots.map((descriptor) => (
+        <DynamicPluginSlot
+          key={`ui:${descriptor.pluginId}:${descriptor.exportName}`}
+          descriptor={descriptor}
+          {...(onNavigate !== undefined ? { onNavigate } : {})}
+          {...(onPluginError !== undefined ? { onError: onPluginError } : {})}
+        />
       ))}
     </div>
   );
