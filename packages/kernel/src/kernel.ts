@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type {
+  AuthenticatedPluginRouteHandler,
   EventHandler,
   HookTransform,
   OAuthProviderRegistration,
@@ -9,7 +10,10 @@ import type {
   PluginLogger,
   PluginNavRegistration,
   PluginPageRegistration,
+  PluginRouteAuthLevel,
   PluginRouteHandler,
+  PluginRouteMethodRegistrar,
+  PluginRouteOptions,
   PluginRouteRequest,
   PluginRouteResponse,
   PluginStorageEntry,
@@ -103,7 +107,41 @@ interface RegisteredPluginRoute {
   readonly pattern: string;
   readonly segments: readonly string[];
   readonly specificity: number;
+  readonly auth: PluginRouteAuthLevel;
   readonly handler: PluginRouteHandler;
+}
+
+function enforceRouteAuth(
+  level: PluginRouteAuthLevel,
+  auth: PluginRouteRequest['auth'],
+): PluginRouteResponse | null {
+  if (level === 'public') return null;
+  if (auth.userId === null) {
+    return {
+      status: 401,
+      body: { error: 'UNAUTHENTICATED', message: 'Authentication required.' },
+    };
+  }
+  if (level === 'moderator') {
+    const isMod =
+      auth.roleSlugs.includes('admin') ||
+      auth.roleSlugs.includes('super_moderator') ||
+      auth.roleSlugs.includes('moderator');
+    if (!isMod) {
+      return {
+        status: 403,
+        body: { error: 'FORBIDDEN', message: 'Moderator privileges required.' },
+      };
+    }
+  } else if (level === 'admin') {
+    if (!auth.roleSlugs.includes('admin')) {
+      return {
+        status: 403,
+        body: { error: 'FORBIDDEN', message: 'Administrator privileges are required.' },
+      };
+    }
+  }
+  return null;
 }
 
 function computeRouteSpecificity(segments: readonly string[]): number {
@@ -920,6 +958,10 @@ export class MoiradiKernel {
     for (const route of ordered) {
       const params = matchRoutePattern(route.segments, normalizedPath);
       if (!params) continue;
+      const authDenied = enforceRouteAuth(route.auth, req.auth);
+      if (authDenied) {
+        return authDenied;
+      }
       try {
         return await route.handler({
           ...req,
@@ -1434,8 +1476,14 @@ export class MoiradiKernel {
     const registerRoute = (
       method: PluginHttpMethod,
       rawPath: string,
-      handler: PluginRouteHandler,
+      optionsOrHandler: PluginRouteOptions | PluginRouteHandler,
+      maybeHandler?: PluginRouteHandler | AuthenticatedPluginRouteHandler,
     ): void => {
+      const auth: PluginRouteAuthLevel =
+        typeof optionsOrHandler === 'function' ? 'public' : (optionsOrHandler.auth ?? 'public');
+      const handler = (
+        typeof optionsOrHandler === 'function' ? optionsOrHandler : maybeHandler
+      ) as PluginRouteHandler;
       const pattern = normalizeRouteSubPath(rawPath);
       const segments = pattern.split('/').filter(Boolean);
       const specificity = computeRouteSpecificity(segments);
@@ -1451,7 +1499,7 @@ export class MoiradiKernel {
             409,
           );
         }
-        this.coreRoutes.push({ pluginId, method, pattern, segments, specificity, handler });
+        this.coreRoutes.push({ pluginId, method, pattern, segments, specificity, auth, handler });
         return;
       }
 
@@ -1465,9 +1513,18 @@ export class MoiradiKernel {
       }
       this.routePrefixOwners.set(routePrefix, pluginId);
       const list = this.pluginRoutes.get(routePrefix) ?? [];
-      list.push({ pluginId, method, pattern, segments, specificity, handler });
+      list.push({ pluginId, method, pattern, segments, specificity, auth, handler });
       this.pluginRoutes.set(routePrefix, list);
     };
+
+    const makeMethodRegistrar = (method: PluginHttpMethod): PluginRouteMethodRegistrar =>
+      ((
+        path: string,
+        optionsOrHandler: PluginRouteOptions | PluginRouteHandler,
+        maybeHandler?: PluginRouteHandler | AuthenticatedPluginRouteHandler,
+      ) => {
+        registerRoute(method, path, optionsOrHandler, maybeHandler);
+      }) as PluginRouteMethodRegistrar;
     return {
       pluginId,
       logger: {
@@ -1576,11 +1633,11 @@ export class MoiradiKernel {
         },
       },
       routes: {
-        get: (path, handler) => registerRoute('GET', path, handler),
-        post: (path, handler) => registerRoute('POST', path, handler),
-        put: (path, handler) => registerRoute('PUT', path, handler),
-        patch: (path, handler) => registerRoute('PATCH', path, handler),
-        delete: (path, handler) => registerRoute('DELETE', path, handler),
+        get: makeMethodRegistrar('GET'),
+        post: makeMethodRegistrar('POST'),
+        put: makeMethodRegistrar('PUT'),
+        patch: makeMethodRegistrar('PATCH'),
+        delete: makeMethodRegistrar('DELETE'),
       },
       auth: {
         registerOAuthProvider: (provider) => {

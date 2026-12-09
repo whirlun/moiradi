@@ -166,16 +166,45 @@ export interface PluginRouteResponse {
   readonly body?: unknown;
 }
 
+export type PluginRouteAuthLevel = 'public' | 'authenticated' | 'moderator' | 'admin';
+
+export interface PluginRouteOptions<TAuth extends PluginRouteAuthLevel = PluginRouteAuthLevel> {
+  readonly auth?: TAuth;
+}
+
+export interface AuthenticatedPluginRouteRequest extends PluginRouteRequest {
+  readonly auth: {
+    readonly userId: number;
+    readonly username: string | null;
+    readonly roleSlugs: readonly string[];
+  };
+}
+
 export type PluginRouteHandler = (
   req: PluginRouteRequest,
 ) => PluginRouteResponse | Promise<PluginRouteResponse>;
 
+export type AuthenticatedPluginRouteHandler = (
+  req: AuthenticatedPluginRouteRequest,
+) => PluginRouteResponse | Promise<PluginRouteResponse>;
+
+export interface PluginRouteMethodRegistrar {
+  (path: string, handler: PluginRouteHandler): void;
+  (
+    path: string,
+    options: { readonly auth: 'authenticated' | 'moderator' | 'admin' },
+    handler: AuthenticatedPluginRouteHandler,
+  ): void;
+  (path: string, options: PluginRouteOptions<'public'>, handler: PluginRouteHandler): void;
+  (path: string, options: PluginRouteOptions, handler: PluginRouteHandler): void;
+}
+
 export interface PluginRouteRegistryView {
-  get(path: string, handler: PluginRouteHandler): void;
-  post(path: string, handler: PluginRouteHandler): void;
-  put(path: string, handler: PluginRouteHandler): void;
-  patch(path: string, handler: PluginRouteHandler): void;
-  delete(path: string, handler: PluginRouteHandler): void;
+  readonly get: PluginRouteMethodRegistrar;
+  readonly post: PluginRouteMethodRegistrar;
+  readonly put: PluginRouteMethodRegistrar;
+  readonly patch: PluginRouteMethodRegistrar;
+  readonly delete: PluginRouteMethodRegistrar;
 }
 
 export interface PluginStorageEntry<T = unknown> {
