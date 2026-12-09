@@ -1,7 +1,7 @@
 import { type AnalyticsStore, type UserProfileStore, toUtcDayKey } from '@moiradi/db';
 import {
+  type AuthenticatedPluginRouteRequest,
   type PluginContext,
-  type PluginRouteRequest,
   type PluginRouteResponse,
   z,
 } from '@moiradi/plugin-sdk';
@@ -121,38 +121,12 @@ const adminPluginSettingsBodySchema = z.object({
 const adminThemeIdParamsSchema = z.object({ themeId: z.string().min(1).max(128) });
 const adminCheckpointIdParamsSchema = z.object({ checkpointId: z.string().min(1).max(128) });
 
-function getActor(req: PluginRouteRequest): { actor: AdminActor } | { error: PluginRouteResponse } {
-  if (req.auth.userId === null) {
-    return {
-      error: {
-        status: 401,
-        body: { error: 'UNAUTHENTICATED', message: 'Authentication required.' },
-      },
-    };
-  }
+function toAdminActor(req: AuthenticatedPluginRouteRequest): AdminActor {
   return {
-    actor: {
-      userId: req.auth.userId,
-      isAdmin: req.auth.roleSlugs.includes('admin'),
-      ...(req.ip !== undefined ? { ip: req.ip } : {}),
-    },
+    userId: req.auth.userId,
+    isAdmin: true,
+    ...(req.ip !== undefined ? { ip: req.ip } : {}),
   };
-}
-
-function requireAdminActor(
-  req: PluginRouteRequest,
-): { actor: AdminActor } | { error: PluginRouteResponse } {
-  const res = getActor(req);
-  if ('error' in res) return res;
-  if (!res.actor.isAdmin) {
-    return {
-      error: {
-        status: 403,
-        body: { error: 'FORBIDDEN', message: 'Administrator privileges are required.' },
-      },
-    };
-  }
-  return res;
 }
 
 function mapAdminError(err: unknown): PluginRouteResponse {
@@ -188,10 +162,7 @@ export function registerAdminRoutes(
 
   // ---------- Diagnostics & Plugin Readiness (always mounted when kernelControl is present) ----------
   if (kernelControl) {
-    ctx.routes.get('/admin/diagnostics', async (req) => {
-      const auth = requireAdminActor(req);
-      if ('error' in auth) return auth.error;
-
+    ctx.routes.get('/admin/diagnostics', { auth: 'admin' }, async () => {
       const diag = kernelControl.getDiagnostics();
       const hasForum = kernelControl.hasService('forum.service');
       const hasSearch = kernelControl.hasService('search.service');
@@ -279,19 +250,18 @@ export function registerAdminRoutes(
 
   if (!adminService) return;
 
-  ctx.routes.get('/admin/settings', async (req) => {
-    const auth = getActor(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.get('/admin/settings', { auth: 'admin' }, async (req) => {
     try {
-      return { status: 200, body: { settings: await adminService.listSettings(auth.actor) } };
+      return {
+        status: 200,
+        body: { settings: await adminService.listSettings(toAdminActor(req)) },
+      };
     } catch (err) {
       return mapAdminError(err);
     }
   });
 
-  ctx.routes.put('/admin/settings/:key', async (req) => {
-    const auth = getActor(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.put('/admin/settings/:key', { auth: 'admin' }, async (req) => {
     const parsedParams = adminSettingKeyParamsSchema.safeParse(req.params);
     if (!parsedParams.success) {
       return validationError(parsedParams.error.issues[0]?.message ?? 'Invalid setting key');
@@ -302,7 +272,7 @@ export function registerAdminRoutes(
     }
     try {
       const setting = await adminService.updateSetting(
-        auth.actor,
+        toAdminActor(req),
         parsedParams.data.key,
         parsedBody.data.value,
       );
@@ -312,15 +282,13 @@ export function registerAdminRoutes(
     }
   });
 
-  ctx.routes.get('/admin/users', async (req) => {
-    const auth = getActor(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.get('/admin/users', { auth: 'admin' }, async (req) => {
     const parsed = adminUsersQuerySchema.safeParse(req.query);
     if (!parsed.success) {
       return validationError(parsed.error.issues[0]?.message ?? 'Invalid query');
     }
     try {
-      const result = await adminService.listUsers(auth.actor, {
+      const result = await adminService.listUsers(toAdminActor(req), {
         ...(parsed.data.status !== undefined ? { status: parsed.data.status } : {}),
         ...(parsed.data.q !== undefined ? { query: parsed.data.q } : {}),
         ...(parsed.data.page !== undefined ? { page: parsed.data.page } : {}),
@@ -332,9 +300,7 @@ export function registerAdminRoutes(
     }
   });
 
-  ctx.routes.patch('/admin/users/:userId/status', async (req) => {
-    const auth = getActor(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.patch('/admin/users/:userId/status', { auth: 'admin' }, async (req) => {
     const parsedParams = adminUserIdParamsSchema.safeParse(req.params);
     if (!parsedParams.success) {
       return validationError(parsedParams.error.issues[0]?.message ?? 'Invalid user id');
@@ -345,7 +311,7 @@ export function registerAdminRoutes(
     }
     try {
       const result = await adminService.updateUserStatus(
-        auth.actor,
+        toAdminActor(req),
         parsedParams.data.userId,
         parsedBody.data.status,
         parsedBody.data.reason,
@@ -356,9 +322,7 @@ export function registerAdminRoutes(
     }
   });
 
-  ctx.routes.patch('/admin/users/:userId/role', async (req) => {
-    const auth = getActor(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.patch('/admin/users/:userId/role', { auth: 'admin' }, async (req) => {
     const parsedParams = adminUserIdParamsSchema.safeParse(req.params);
     if (!parsedParams.success) {
       return validationError(parsedParams.error.issues[0]?.message ?? 'Invalid user id');
@@ -369,7 +333,7 @@ export function registerAdminRoutes(
     }
     try {
       const result = await adminService.setUserRole(
-        auth.actor,
+        toAdminActor(req),
         parsedParams.data.userId,
         parsedBody.data.roleSlug,
       );
@@ -379,15 +343,13 @@ export function registerAdminRoutes(
     }
   });
 
-  ctx.routes.post('/admin/forums', async (req) => {
-    const auth = getActor(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.post('/admin/forums', { auth: 'admin' }, async (req) => {
     const parsed = adminCreateForumBodySchema.safeParse(req.body);
     if (!parsed.success) {
       return validationError(parsed.error.issues[0]?.message ?? 'Invalid forum payload');
     }
     try {
-      const forum = await adminService.createForum(auth.actor, {
+      const forum = await adminService.createForum(toAdminActor(req), {
         parentId: parsed.data.parentId,
         isCategory: parsed.data.isCategory,
         name: parsed.data.name,
@@ -402,9 +364,7 @@ export function registerAdminRoutes(
     }
   });
 
-  ctx.routes.patch('/admin/forums/:forumId', async (req) => {
-    const auth = getActor(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.patch('/admin/forums/:forumId', { auth: 'admin' }, async (req) => {
     const parsedParams = forumIdParamsSchema.safeParse(req.params);
     if (!parsedParams.success) {
       return validationError(parsedParams.error.issues[0]?.message ?? 'Invalid forum id');
@@ -415,7 +375,7 @@ export function registerAdminRoutes(
     }
     try {
       const b = parsedBody.data;
-      const forum = await adminService.updateForum(auth.actor, parsedParams.data.forumId, {
+      const forum = await adminService.updateForum(toAdminActor(req), parsedParams.data.forumId, {
         ...(b.parentId !== undefined ? { parentId: b.parentId } : {}),
         ...(b.isCategory !== undefined ? { isCategory: b.isCategory } : {}),
         ...(b.name !== undefined ? { name: b.name } : {}),
@@ -527,29 +487,28 @@ export function registerAdminRoutes(
     };
   };
 
-  ctx.routes.get('/admin/stats', async (req) => {
-    const auth = getActor(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.get('/admin/stats', { auth: 'admin' }, async (req) => {
     const parsed = adminStatsQuerySchema.safeParse(req.query);
     if (!parsed.success) {
       return validationError(parsed.error.issues[0]?.message ?? 'Invalid stats query');
     }
     try {
-      return { status: 200, body: await buildAdminStatsPayload(auth.actor, parsed.data.days) };
+      return {
+        status: 200,
+        body: await buildAdminStatsPayload(toAdminActor(req), parsed.data.days),
+      };
     } catch (err) {
       return mapAdminError(err);
     }
   });
 
-  ctx.routes.get('/admin/stats/export', async (req) => {
-    const auth = getActor(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.get('/admin/stats/export', { auth: 'admin' }, async (req) => {
     const parsed = adminStatsExportQuerySchema.safeParse(req.query);
     if (!parsed.success) {
       return validationError(parsed.error.issues[0]?.message ?? 'Invalid export query');
     }
     try {
-      const payload = await buildAdminStatsPayload(auth.actor, parsed.data.days);
+      const payload = await buildAdminStatsPayload(toAdminActor(req), parsed.data.days);
       if (parsed.data.format === 'json') {
         return {
           status: 200,
@@ -582,15 +541,13 @@ export function registerAdminRoutes(
     }
   });
 
-  ctx.routes.get('/admin/audit-logs', async (req) => {
-    const auth = getActor(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.get('/admin/audit-logs', { auth: 'admin' }, async (req) => {
     const parsed = adminAuditQuerySchema.safeParse(req.query);
     if (!parsed.success) {
       return validationError(parsed.error.issues[0]?.message ?? 'Invalid audit query');
     }
     try {
-      const result = await adminService.listAuditLogs(auth.actor, {
+      const result = await adminService.listAuditLogs(toAdminActor(req), {
         ...(parsed.data.action !== undefined ? { action: parsed.data.action } : {}),
         ...(parsed.data.actorUserId !== undefined ? { actorUserId: parsed.data.actorUserId } : {}),
         ...(parsed.data.targetType !== undefined ? { targetType: parsed.data.targetType } : {}),
@@ -634,15 +591,11 @@ export function registerAdminRoutes(
   });
 
   if (kernelControl) {
-    ctx.routes.get('/admin/plugins', async (req) => {
-      const auth = requireAdminActor(req);
-      if ('error' in auth) return auth.error;
+    ctx.routes.get('/admin/plugins', { auth: 'admin' }, async () => {
       return { status: 200, body: { kernel: kernelControl.getStatus() } };
     });
 
-    ctx.routes.post('/admin/plugins/enable', async (req) => {
-      const auth = requireAdminActor(req);
-      if ('error' in auth) return auth.error;
+    ctx.routes.post('/admin/plugins/enable', { auth: 'admin' }, async (req) => {
       const parsed = adminPluginIdBodySchema.safeParse(req.body);
       if (!parsed.success) {
         return validationError(parsed.error.issues[0]?.message ?? 'Invalid pluginId');
@@ -650,11 +603,11 @@ export function registerAdminRoutes(
       try {
         await kernelControl.enablePlugin(parsed.data.pluginId);
         await adminService.recordAudit({
-          actorUserId: auth.actor.userId,
+          actorUserId: req.auth.userId,
           action: 'plugin.enable',
           targetType: 'plugin',
           targetId: parsed.data.pluginId,
-          ...(auth.actor.ip !== undefined ? { ip: auth.actor.ip } : {}),
+          ...(req.ip !== undefined ? { ip: req.ip } : {}),
         });
         return { status: 200, body: { ok: true, kernel: kernelControl.getStatus() } };
       } catch (err) {
@@ -662,9 +615,7 @@ export function registerAdminRoutes(
       }
     });
 
-    ctx.routes.post('/admin/plugins/disable', async (req) => {
-      const auth = requireAdminActor(req);
-      if ('error' in auth) return auth.error;
+    ctx.routes.post('/admin/plugins/disable', { auth: 'admin' }, async (req) => {
       const parsed = adminPluginIdBodySchema.safeParse(req.body);
       if (!parsed.success) {
         return validationError(parsed.error.issues[0]?.message ?? 'Invalid pluginId');
@@ -672,11 +623,11 @@ export function registerAdminRoutes(
       try {
         await kernelControl.disablePlugin(parsed.data.pluginId);
         await adminService.recordAudit({
-          actorUserId: auth.actor.userId,
+          actorUserId: req.auth.userId,
           action: 'plugin.disable',
           targetType: 'plugin',
           targetId: parsed.data.pluginId,
-          ...(auth.actor.ip !== undefined ? { ip: auth.actor.ip } : {}),
+          ...(req.ip !== undefined ? { ip: req.ip } : {}),
         });
         return { status: 200, body: { ok: true, kernel: kernelControl.getStatus() } };
       } catch (err) {
@@ -684,9 +635,7 @@ export function registerAdminRoutes(
       }
     });
 
-    ctx.routes.patch('/admin/plugins/settings', async (req) => {
-      const auth = requireAdminActor(req);
-      if ('error' in auth) return auth.error;
+    ctx.routes.patch('/admin/plugins/settings', { auth: 'admin' }, async (req) => {
       const parsed = adminPluginSettingsBodySchema.safeParse(req.body);
       if (!parsed.success) {
         return validationError(parsed.error.issues[0]?.message ?? 'Invalid plugin settings');
@@ -694,11 +643,11 @@ export function registerAdminRoutes(
       try {
         kernelControl.updatePluginSettings(parsed.data.pluginId, parsed.data.settings);
         await adminService.recordAudit({
-          actorUserId: auth.actor.userId,
+          actorUserId: req.auth.userId,
           action: 'plugin.settings_update',
           targetType: 'plugin',
           targetId: parsed.data.pluginId,
-          ...(auth.actor.ip !== undefined ? { ip: auth.actor.ip } : {}),
+          ...(req.ip !== undefined ? { ip: req.ip } : {}),
         });
         return { status: 200, body: { ok: true, kernel: kernelControl.getStatus() } };
       } catch (err) {
@@ -708,60 +657,56 @@ export function registerAdminRoutes(
   }
 
   if (themeRegistry) {
-    ctx.routes.get('/admin/themes', async (req) => {
-      const auth = requireAdminActor(req);
-      if ('error' in auth) return auth.error;
+    ctx.routes.get('/admin/themes', { auth: 'admin' }, async () => {
       return {
         status: 200,
         body: { themes: themeRegistry.list(), checkpoints: themeRegistry.listCheckpoints() },
       };
     });
 
-    ctx.routes.post('/admin/themes/checkpoints', async (req) => {
-      const auth = requireAdminActor(req);
-      if ('error' in auth) return auth.error;
+    ctx.routes.post('/admin/themes/checkpoints', { auth: 'admin' }, async (req) => {
       const checkpoint = themeRegistry.createCheckpoint('Manual admin checkpoint');
       await adminService.recordAudit({
-        actorUserId: auth.actor.userId,
+        actorUserId: req.auth.userId,
         action: 'theme.checkpoint',
         targetType: 'theme',
         targetId: checkpoint.id,
-        ...(auth.actor.ip !== undefined ? { ip: auth.actor.ip } : {}),
+        ...(req.ip !== undefined ? { ip: req.ip } : {}),
       });
       return { status: 201, body: { checkpoint } };
     });
 
-    ctx.routes.post('/admin/themes/checkpoints/:checkpointId/rollback', async (req) => {
-      const auth = requireAdminActor(req);
-      if ('error' in auth) return auth.error;
-      const parsedParams = adminCheckpointIdParamsSchema.safeParse(req.params);
-      if (!parsedParams.success) {
-        return validationError(parsedParams.error.issues[0]?.message ?? 'Invalid checkpoint id');
-      }
-      try {
-        themeRegistry.rollback(parsedParams.data.checkpointId);
-      } catch (err) {
-        return {
-          status: 404,
-          body: {
-            error: 'CHECKPOINT_NOT_FOUND',
-            message: err instanceof Error ? err.message : 'Checkpoint not found.',
-          },
-        };
-      }
-      await adminService.recordAudit({
-        actorUserId: auth.actor.userId,
-        action: 'theme.rollback',
-        targetType: 'theme',
-        targetId: parsedParams.data.checkpointId,
-        ...(auth.actor.ip !== undefined ? { ip: auth.actor.ip } : {}),
-      });
-      return { status: 200, body: { ok: true, themes: themeRegistry.list() } };
-    });
+    ctx.routes.post(
+      '/admin/themes/checkpoints/:checkpointId/rollback',
+      { auth: 'admin' },
+      async (req) => {
+        const parsedParams = adminCheckpointIdParamsSchema.safeParse(req.params);
+        if (!parsedParams.success) {
+          return validationError(parsedParams.error.issues[0]?.message ?? 'Invalid checkpoint id');
+        }
+        try {
+          themeRegistry.rollback(parsedParams.data.checkpointId);
+        } catch (err) {
+          return {
+            status: 404,
+            body: {
+              error: 'CHECKPOINT_NOT_FOUND',
+              message: err instanceof Error ? err.message : 'Checkpoint not found.',
+            },
+          };
+        }
+        await adminService.recordAudit({
+          actorUserId: req.auth.userId,
+          action: 'theme.rollback',
+          targetType: 'theme',
+          targetId: parsedParams.data.checkpointId,
+          ...(req.ip !== undefined ? { ip: req.ip } : {}),
+        });
+        return { status: 200, body: { ok: true, themes: themeRegistry.list() } };
+      },
+    );
 
-    ctx.routes.post('/admin/themes/:themeId/activate', async (req) => {
-      const auth = requireAdminActor(req);
-      if ('error' in auth) return auth.error;
+    ctx.routes.post('/admin/themes/:themeId/activate', { auth: 'admin' }, async (req) => {
       const parsedParams = adminThemeIdParamsSchema.safeParse(req.params);
       if (!parsedParams.success) {
         return validationError(parsedParams.error.issues[0]?.message ?? 'Invalid theme id');
@@ -771,11 +716,11 @@ export function registerAdminRoutes(
       }
       const activated = themeRegistry.activate(parsedParams.data.themeId);
       await adminService.recordAudit({
-        actorUserId: auth.actor.userId,
+        actorUserId: req.auth.userId,
         action: 'theme.activate',
         targetType: 'theme',
         targetId: activated.id,
-        ...(auth.actor.ip !== undefined ? { ip: auth.actor.ip } : {}),
+        ...(req.ip !== undefined ? { ip: req.ip } : {}),
       });
       return { status: 200, body: { ok: true, theme: activated } };
     });

@@ -53,10 +53,7 @@ export const coreNotificationsPlugin = definePlugin({
     const service = new NotificationService({ store, events: ctx.events });
     ctx.services.provide(NOTIFICATION_SERVICE_TOKEN, service);
 
-    ctx.routes.get('/notifications', async (req) => {
-      if (req.auth.userId === null) {
-        return { status: 401, body: { error: 'UNAUTHORIZED', message: 'Authentication required' } };
-      }
+    ctx.routes.get('/notifications', { auth: 'authenticated' }, async (req) => {
       const parsed = notificationsQuerySchema.safeParse(req.query);
       if (!parsed.success) {
         return {
@@ -78,10 +75,7 @@ export const coreNotificationsPlugin = definePlugin({
       return { status: 200, body: { ...list, unreadCount } };
     });
 
-    ctx.routes.post('/notifications/:id/read', async (req) => {
-      if (req.auth.userId === null) {
-        return { status: 401, body: { error: 'UNAUTHORIZED', message: 'Authentication required' } };
-      }
+    ctx.routes.post('/notifications/:id/read', { auth: 'authenticated' }, async (req) => {
       const parsed = notificationIdParamsSchema.safeParse(req.params);
       if (!parsed.success) {
         return {
@@ -96,10 +90,7 @@ export const coreNotificationsPlugin = definePlugin({
       return { status: 200, body: { ok: true, marked } };
     });
 
-    ctx.routes.post('/notifications/read-all', async (req) => {
-      if (req.auth.userId === null) {
-        return { status: 401, body: { error: 'UNAUTHORIZED', message: 'Authentication required' } };
-      }
+    ctx.routes.post('/notifications/read-all', { auth: 'authenticated' }, async (req) => {
       const count = await service.markAllRead(req.auth.userId);
       return { status: 200, body: { ok: true, count } };
     });

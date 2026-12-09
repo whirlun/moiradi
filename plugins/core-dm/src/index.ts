@@ -59,10 +59,7 @@ export const coreDmPlugin = definePlugin({
     const service = new DmService({ store, events: ctx.events });
     ctx.services.provide(DM_SERVICE_TOKEN, service);
 
-    ctx.routes.get('/dm/conversations', async (req) => {
-      if (req.auth.userId === null) {
-        return { status: 401, body: { error: 'UNAUTHORIZED', message: 'Authentication required' } };
-      }
+    ctx.routes.get('/dm/conversations', { auth: 'authenticated' }, async (req) => {
       const parsed = paginationQuerySchema.safeParse(req.query);
       if (!parsed.success) {
         return {
@@ -83,10 +80,7 @@ export const coreDmPlugin = definePlugin({
       };
     });
 
-    ctx.routes.post('/dm/conversations/direct', async (req) => {
-      if (req.auth.userId === null) {
-        return { status: 401, body: { error: 'UNAUTHORIZED', message: 'Authentication required' } };
-      }
+    ctx.routes.post('/dm/conversations/direct', { auth: 'authenticated' }, async (req) => {
       const parsed = startDirectDmBodySchema.safeParse(req.body);
       if (!parsed.success) {
         return {
@@ -108,114 +102,117 @@ export const coreDmPlugin = definePlugin({
       }
     });
 
-    ctx.routes.get('/dm/conversations/:conversationId/messages', async (req) => {
-      if (req.auth.userId === null) {
-        return { status: 401, body: { error: 'UNAUTHORIZED', message: 'Authentication required' } };
-      }
-      const parsedParams = conversationIdParamsSchema.safeParse(req.params);
-      if (!parsedParams.success) {
-        return {
-          status: 400,
-          body: {
-            error: 'VALIDATION_ERROR',
-            message: parsedParams.error.issues[0]?.message ?? 'Invalid conversation id',
-          },
-        };
-      }
-      const parsedQuery = paginationQuerySchema.safeParse(req.query);
-      if (!parsedQuery.success) {
-        return {
-          status: 400,
-          body: {
-            error: 'VALIDATION_ERROR',
-            message: parsedQuery.error.issues[0]?.message ?? 'Invalid query',
-          },
-        };
-      }
-      try {
-        const result = await service.listMessages(
-          parsedParams.data.conversationId,
-          req.auth.userId,
-          parsedQuery.data.page,
-          parsedQuery.data.pageSize,
-        );
-        return { status: 200, body: result };
-      } catch (err) {
-        return mapDmError(err);
-      }
-    });
+    ctx.routes.get(
+      '/dm/conversations/:conversationId/messages',
+      { auth: 'authenticated' },
+      async (req) => {
+        const parsedParams = conversationIdParamsSchema.safeParse(req.params);
+        if (!parsedParams.success) {
+          return {
+            status: 400,
+            body: {
+              error: 'VALIDATION_ERROR',
+              message: parsedParams.error.issues[0]?.message ?? 'Invalid conversation id',
+            },
+          };
+        }
+        const parsedQuery = paginationQuerySchema.safeParse(req.query);
+        if (!parsedQuery.success) {
+          return {
+            status: 400,
+            body: {
+              error: 'VALIDATION_ERROR',
+              message: parsedQuery.error.issues[0]?.message ?? 'Invalid query',
+            },
+          };
+        }
+        try {
+          const result = await service.listMessages(
+            parsedParams.data.conversationId,
+            req.auth.userId,
+            parsedQuery.data.page,
+            parsedQuery.data.pageSize,
+          );
+          return { status: 200, body: result };
+        } catch (err) {
+          return mapDmError(err);
+        }
+      },
+    );
 
-    ctx.routes.post('/dm/conversations/:conversationId/messages', async (req) => {
-      if (req.auth.userId === null) {
-        return { status: 401, body: { error: 'UNAUTHORIZED', message: 'Authentication required' } };
-      }
-      const parsedParams = conversationIdParamsSchema.safeParse(req.params);
-      if (!parsedParams.success) {
-        return {
-          status: 400,
-          body: {
-            error: 'VALIDATION_ERROR',
-            message: parsedParams.error.issues[0]?.message ?? 'Invalid conversation id',
-          },
-        };
-      }
-      const parsedBody = sendDmBodySchema.safeParse(req.body);
-      if (!parsedBody.success) {
-        return {
-          status: 400,
-          body: {
-            error: 'VALIDATION_ERROR',
-            message: parsedBody.error.issues[0]?.message ?? 'Invalid request body',
-          },
-        };
-      }
-      try {
-        const message = await service.sendMessage(
-          parsedParams.data.conversationId,
-          req.auth.userId,
-          parsedBody.data.body,
-        );
-        return { status: 201, body: { message } };
-      } catch (err) {
-        return mapDmError(err);
-      }
-    });
+    ctx.routes.post(
+      '/dm/conversations/:conversationId/messages',
+      { auth: 'authenticated' },
+      async (req) => {
+        const parsedParams = conversationIdParamsSchema.safeParse(req.params);
+        if (!parsedParams.success) {
+          return {
+            status: 400,
+            body: {
+              error: 'VALIDATION_ERROR',
+              message: parsedParams.error.issues[0]?.message ?? 'Invalid conversation id',
+            },
+          };
+        }
+        const parsedBody = sendDmBodySchema.safeParse(req.body);
+        if (!parsedBody.success) {
+          return {
+            status: 400,
+            body: {
+              error: 'VALIDATION_ERROR',
+              message: parsedBody.error.issues[0]?.message ?? 'Invalid request body',
+            },
+          };
+        }
+        try {
+          const message = await service.sendMessage(
+            parsedParams.data.conversationId,
+            req.auth.userId,
+            parsedBody.data.body,
+          );
+          return { status: 201, body: { message } };
+        } catch (err) {
+          return mapDmError(err);
+        }
+      },
+    );
 
-    ctx.routes.post('/dm/conversations/:conversationId/read', async (req) => {
-      if (req.auth.userId === null) {
-        return { status: 401, body: { error: 'UNAUTHORIZED', message: 'Authentication required' } };
-      }
-      const parsedParams = conversationIdParamsSchema.safeParse(req.params);
-      if (!parsedParams.success) {
-        return {
-          status: 400,
-          body: {
-            error: 'VALIDATION_ERROR',
-            message: parsedParams.error.issues[0]?.message ?? 'Invalid conversation id',
-          },
-        };
-      }
-      const parsedBody = markDmReadBodySchema.safeParse(req.body);
-      if (!parsedBody.success) {
-        return {
-          status: 400,
-          body: {
-            error: 'VALIDATION_ERROR',
-            message: parsedBody.error.issues[0]?.message ?? 'Invalid request body',
-          },
-        };
-      }
-      try {
-        await service.markRead(
-          parsedParams.data.conversationId,
-          req.auth.userId,
-          parsedBody.data.lastReadMessageId,
-        );
-        return { status: 200, body: { ok: true } };
-      } catch (err) {
-        return mapDmError(err);
-      }
-    });
+    ctx.routes.post(
+      '/dm/conversations/:conversationId/read',
+      { auth: 'authenticated' },
+      async (req) => {
+        const parsedParams = conversationIdParamsSchema.safeParse(req.params);
+        if (!parsedParams.success) {
+          return {
+            status: 400,
+            body: {
+              error: 'VALIDATION_ERROR',
+              message: parsedParams.error.issues[0]?.message ?? 'Invalid conversation id',
+            },
+          };
+        }
+        const parsedBody = markDmReadBodySchema.safeParse(req.body);
+        if (!parsedBody.success) {
+          return {
+            status: 400,
+            body: {
+              error: 'VALIDATION_ERROR',
+              message: parsedBody.error.issues[0]?.message ?? 'Invalid request body',
+            },
+          };
+        }
+        try {
+          await service.markRead(
+            parsedParams.data.conversationId,
+            req.auth.userId,
+            parsedBody.data.lastReadMessageId,
+          );
+          return { status: 200, body: { ok: true } };
+        } catch (err) {
+          return mapDmError(err);
+        }
+      },
+    );
 
     ctx.logger.info('Core DM plugin booted');
   },

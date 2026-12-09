@@ -1,11 +1,6 @@
 import type { ModerationStore, PublicUserProfile, UserProfileStore } from '@moiradi/db';
-import {
-  type PluginContext,
-  type PluginRouteRequest,
-  type PluginRouteResponse,
-  z,
-} from '@moiradi/plugin-sdk';
-import { isModeratorRole, toAuthorSummary } from './forum-routes.js';
+import { type PluginContext, type PluginRouteResponse, z } from '@moiradi/plugin-sdk';
+import { toAuthorSummary } from './forum-routes.js';
 import type { ForumService } from './service.js';
 
 const positiveInt = z.coerce.number().int().positive();
@@ -108,26 +103,6 @@ function validationError(message: string): PluginRouteResponse {
   return { status: 400, body: { error: 'VALIDATION_ERROR', message } };
 }
 
-function requireMod(req: PluginRouteRequest): { userId: number } | { error: PluginRouteResponse } {
-  if (req.auth.userId === null) {
-    return {
-      error: {
-        status: 401,
-        body: { error: 'UNAUTHENTICATED', message: 'Authentication required.' },
-      },
-    };
-  }
-  if (!isModeratorRole(req)) {
-    return {
-      error: {
-        status: 403,
-        body: { error: 'FORBIDDEN', message: 'Moderator privileges required.' },
-      },
-    };
-  }
-  return { userId: req.auth.userId };
-}
-
 export function registerModerationRoutes(
   ctx: PluginContext,
   deps: {
@@ -193,13 +168,7 @@ export function registerModerationRoutes(
     };
   });
 
-  ctx.routes.post('/reports', async (req) => {
-    if (req.auth.userId === null) {
-      return {
-        status: 401,
-        body: { error: 'UNAUTHENTICATED', message: 'Authentication required.' },
-      };
-    }
+  ctx.routes.post('/reports', { auth: 'authenticated' }, async (req) => {
     const parsed = createReportBodySchema.safeParse(req.body);
     if (!parsed.success) {
       return validationError(parsed.error.issues[0]?.message ?? 'Invalid report payload');
@@ -214,9 +183,7 @@ export function registerModerationRoutes(
     return { status: 201, body: { report } };
   });
 
-  ctx.routes.get('/mod/reports', async (req) => {
-    const auth = requireMod(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.get('/mod/reports', { auth: 'moderator' }, async (req) => {
     const parsed = listReportsQuerySchema.safeParse(req.query);
     if (!parsed.success) {
       return validationError(parsed.error.issues[0]?.message ?? 'Invalid query');
@@ -267,9 +234,7 @@ export function registerModerationRoutes(
     return { status: 200, body: { ...res, items: enriched } };
   });
 
-  ctx.routes.patch('/mod/reports/:reportId', async (req) => {
-    const auth = requireMod(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.patch('/mod/reports/:reportId', { auth: 'moderator' }, async (req) => {
     const parsedParams = reportIdParamsSchema.safeParse(req.params);
     if (!parsedParams.success) {
       return validationError(parsedParams.error.issues[0]?.message ?? 'Invalid report id');
@@ -281,7 +246,7 @@ export function registerModerationRoutes(
     const report = await modStore.resolveReport({
       reportId: parsedParams.data.reportId,
       status: parsedBody.data.status,
-      resolvedBy: auth.userId,
+      resolvedBy: req.auth.userId,
       resolutionNote: parsedBody.data.resolutionNote,
       now: new Date(),
     });
@@ -291,9 +256,7 @@ export function registerModerationRoutes(
     return { status: 200, body: { report } };
   });
 
-  ctx.routes.get('/mod/queue', async (req) => {
-    const auth = requireMod(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.get('/mod/queue', { auth: 'moderator' }, async (req) => {
     const parsed = modQueueQuerySchema.safeParse(req.query);
     if (!parsed.success) {
       return validationError(parsed.error.issues[0]?.message ?? 'Invalid query');
@@ -321,9 +284,7 @@ export function registerModerationRoutes(
     };
   });
 
-  ctx.routes.post('/mod/threads/:threadId/approve', async (req) => {
-    const auth = requireMod(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.post('/mod/threads/:threadId/approve', { auth: 'moderator' }, async (req) => {
     const parsedParams = threadIdParamsSchema.safeParse(req.params);
     if (!parsedParams.success) {
       return validationError(parsedParams.error.issues[0]?.message ?? 'Invalid thread id');
@@ -338,9 +299,7 @@ export function registerModerationRoutes(
     return { status: 200, body: { thread } };
   });
 
-  ctx.routes.post('/mod/threads/:threadId/restore', async (req) => {
-    const auth = requireMod(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.post('/mod/threads/:threadId/restore', { auth: 'moderator' }, async (req) => {
     const parsedParams = threadIdParamsSchema.safeParse(req.params);
     if (!parsedParams.success) {
       return validationError(parsedParams.error.issues[0]?.message ?? 'Invalid thread id');
@@ -355,22 +314,18 @@ export function registerModerationRoutes(
     return { status: 200, body: { thread } };
   });
 
-  ctx.routes.get('/mod/announcements', async (req) => {
-    const auth = requireMod(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.get('/mod/announcements', { auth: 'moderator' }, async () => {
     return { status: 200, body: { items: await modStore.listAllAnnouncements() } };
   });
 
-  ctx.routes.post('/mod/announcements', async (req) => {
-    const auth = requireMod(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.post('/mod/announcements', { auth: 'moderator' }, async (req) => {
     const parsed = createAnnouncementBodySchema.safeParse(req.body);
     if (!parsed.success) {
       return validationError(parsed.error.issues[0]?.message ?? 'Invalid announcement payload');
     }
     const now = new Date();
     const announcement = await modStore.createAnnouncement({
-      authorId: auth.userId,
+      authorId: req.auth.userId,
       title: parsed.data.title,
       content: parsed.data.content,
       scopeForumIds: parsed.data.scopeForumIds,
@@ -382,9 +337,7 @@ export function registerModerationRoutes(
     return { status: 201, body: { announcement } };
   });
 
-  ctx.routes.patch('/mod/announcements/:id', async (req) => {
-    const auth = requireMod(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.patch('/mod/announcements/:id', { auth: 'moderator' }, async (req) => {
     if (!modStore.updateAnnouncement) {
       return {
         status: 501,
@@ -415,9 +368,7 @@ export function registerModerationRoutes(
     return { status: 200, body: { announcement } };
   });
 
-  ctx.routes.delete('/mod/announcements/:id', async (req) => {
-    const auth = requireMod(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.delete('/mod/announcements/:id', { auth: 'moderator' }, async (req) => {
     const parsedParams = numericIdParamsSchema.safeParse(req.params);
     if (!parsedParams.success) {
       return validationError(parsedParams.error.issues[0]?.message ?? 'Invalid announcement id');
@@ -432,9 +383,7 @@ export function registerModerationRoutes(
     return { status: 200, body: { ok: true } };
   });
 
-  ctx.routes.post('/mod/tags', async (req) => {
-    const auth = requireMod(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.post('/mod/tags', { auth: 'moderator' }, async (req) => {
     const parsed = createTagBodySchema.safeParse(req.body);
     if (!parsed.success) {
       return validationError(parsed.error.issues[0]?.message ?? 'Invalid tag payload');
@@ -449,9 +398,7 @@ export function registerModerationRoutes(
     return { status: 201, body: { tag } };
   });
 
-  ctx.routes.patch('/mod/tags/:id', async (req) => {
-    const auth = requireMod(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.patch('/mod/tags/:id', { auth: 'moderator' }, async (req) => {
     if (!modStore.updateTag) {
       return {
         status: 501,
@@ -479,9 +426,7 @@ export function registerModerationRoutes(
     return { status: 200, body: { tag } };
   });
 
-  ctx.routes.delete('/mod/tags/:id', async (req) => {
-    const auth = requireMod(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.delete('/mod/tags/:id', { auth: 'moderator' }, async (req) => {
     const parsedParams = numericIdParamsSchema.safeParse(req.params);
     if (!parsedParams.success) {
       return validationError(parsedParams.error.issues[0]?.message ?? 'Invalid tag id');
@@ -493,15 +438,11 @@ export function registerModerationRoutes(
     return { status: 200, body: { ok: true } };
   });
 
-  ctx.routes.get('/mod/filters', async (req) => {
-    const auth = requireMod(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.get('/mod/filters', { auth: 'moderator' }, async () => {
     return { status: 200, body: { items: await modStore.listContentFilters() } };
   });
 
-  ctx.routes.post('/mod/filters', async (req) => {
-    const auth = requireMod(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.post('/mod/filters', { auth: 'moderator' }, async (req) => {
     const parsed = createFilterBodySchema.safeParse(req.body);
     if (!parsed.success) {
       return validationError(parsed.error.issues[0]?.message ?? 'Invalid filter payload');
@@ -517,9 +458,7 @@ export function registerModerationRoutes(
     return { status: 201, body: { filter } };
   });
 
-  ctx.routes.patch('/mod/filters/:id', async (req) => {
-    const auth = requireMod(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.patch('/mod/filters/:id', { auth: 'moderator' }, async (req) => {
     const parsedParams = numericIdParamsSchema.safeParse(req.params);
     if (!parsedParams.success) {
       return validationError(parsedParams.error.issues[0]?.message ?? 'Invalid filter id');
@@ -545,9 +484,7 @@ export function registerModerationRoutes(
     return { status: 200, body: { filter } };
   });
 
-  ctx.routes.delete('/mod/filters/:id', async (req) => {
-    const auth = requireMod(req);
-    if ('error' in auth) return auth.error;
+  ctx.routes.delete('/mod/filters/:id', { auth: 'moderator' }, async (req) => {
     const parsedParams = numericIdParamsSchema.safeParse(req.params);
     if (!parsedParams.success) {
       return validationError(parsedParams.error.issues[0]?.message ?? 'Invalid filter id');
