@@ -385,6 +385,19 @@ importers:
         specifier: workspace:*
         version: link:../core-php-compat
 
+  plugins/plugin-medals:
+    dependencies:
+      '@moiradi/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@moiradi/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+    devDependencies:
+      '@moiradi/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+
   plugins/plugin-oauth:
     dependencies:
       '@moiradi/plugin-sdk':
