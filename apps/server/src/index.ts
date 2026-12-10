@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -89,6 +90,7 @@ import { registerPageviewTracker } from './pageview-tracker.js';
 import { registerPluginRoutes } from './plugin-routes.js';
 import { type RateLimitRule, registerRateLimitGuard } from './rate-limiter.js';
 import { registerResponseCache } from './response-cache.js';
+import { registerSecurityHeaders } from './security-headers.js';
 import { registerSlotRoutes } from './slot-routes.js';
 import {
   type StaticAssetsOptions,
@@ -140,6 +142,8 @@ export interface CreateServerOptions {
   readonly enableRateLimit?: boolean;
   readonly enableResponseCache?: boolean;
   readonly onInvalidateCache?: (cacheKey: string) => void | Promise<void>;
+  readonly trustProxy?: boolean | string;
+  readonly isProduction?: boolean;
 }
 
 export async function createServer(options: CreateServerOptions = {}) {
@@ -239,8 +243,31 @@ export async function createServer(options: CreateServerOptions = {}) {
       })
     : undefined;
 
+  const SAFE_REQUEST_ID_RE = /^[a-zA-Z0-9._-]{1,64}$/;
+  const isProduction = options.isProduction ?? env.NODE_ENV === 'production';
+
   const app = Fastify({
-    logger: env.NODE_ENV !== 'test',
+    trustProxy: options.trustProxy ?? env.TRUST_PROXY,
+    genReqId: (req) => {
+      const header = req.headers['x-request-id'];
+      if (typeof header === 'string') {
+        const trimmed = header.trim();
+        if (SAFE_REQUEST_ID_RE.test(trimmed)) {
+          return trimmed;
+        }
+      }
+      return randomUUID();
+    },
+    logger:
+      env.NODE_ENV !== 'test'
+        ? {
+            redact: [
+              'req.headers.cookie',
+              'req.headers.authorization',
+              'req.headers["x-csrf-token"]',
+            ],
+          }
+        : false,
     bodyLimit: 16 * 1024 * 1024, // 16 MiB to accommodate base64-encoded uploads up to 10 MiB
   });
   app.setValidatorCompiler(validatorCompiler);
@@ -351,6 +378,8 @@ export async function createServer(options: CreateServerOptions = {}) {
     options.cacheStore ??
     (options.redisClient ? new RedisCacheStore(options.redisClient) : new LruCacheStore());
 
+  await registerSecurityHeaders(app, { isProduction });
+
   await registerRateLimitGuard(app, {
     ...(options.redisClient !== undefined ? { redis: options.redisClient } : {}),
     ...(options.rateLimitRules !== undefined ? { rules: options.rateLimitRules } : {}),
@@ -360,12 +389,12 @@ export async function createServer(options: CreateServerOptions = {}) {
 
   if (authService) {
     registerAuthMiddlewareAndRoutes(app, authService, {
-      isProduction: env.NODE_ENV === 'production',
+      isProduction,
     });
     await registerOAuthRoutes(app, kernel, {
       authService,
       sessionSecret,
-      isProduction: env.NODE_ENV === 'production',
+      isProduction,
       ...(oauthAccountStore !== undefined ? { oauthAccountStore } : {}),
       ...(options.oauthExchangeTokenOverride !== undefined
         ? { exchangeTokenOverride: options.oauthExchangeTokenOverride }

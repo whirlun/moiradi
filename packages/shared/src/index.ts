@@ -102,6 +102,16 @@ export const EnvConfigSchema = z.object({
     .default('pre_'),
   REDIS_URL: z.string().default('redis://127.0.0.1:6379'),
   SESSION_SECRET: z.string().min(1).default('dev-insecure-session-secret'),
+  TRUST_PROXY: z
+    .union([z.boolean(), z.string()])
+    .transform((v) => {
+      if (typeof v === 'boolean') return v;
+      const lower = v.trim().toLowerCase();
+      if (lower === 'true' || lower === '1') return true;
+      if (lower === 'false' || lower === '0' || lower === '') return false;
+      return v.trim();
+    })
+    .default(false),
 });
 export type EnvConfig = z.infer<typeof EnvConfigSchema>;
 
