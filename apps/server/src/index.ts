@@ -79,12 +79,16 @@ import { SEARCH_STORE_TOKEN, coreSearchPlugin } from '@moiradi/plugin-search';
 import { EnvConfigSchema, type RenderMode } from '@moiradi/shared';
 import Fastify from 'fastify';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
+import type { Redis } from 'ioredis';
 import { registerAuthMiddlewareAndRoutes } from './auth-routes.js';
+import { type CacheStore, LruCacheStore, RedisCacheStore } from './cache-store.js';
 import { registerCsrfGuard } from './csrf-guard.js';
 import { registerStranglerGateway } from './gateway-routes.js';
 import { registerOAuthRoutes } from './oauth-routes.js';
 import { registerPageviewTracker } from './pageview-tracker.js';
 import { registerPluginRoutes } from './plugin-routes.js';
+import { type RateLimitRule, registerRateLimitGuard } from './rate-limiter.js';
+import { registerResponseCache } from './response-cache.js';
 import { registerSlotRoutes } from './slot-routes.js';
 import {
   type StaticAssetsOptions,
@@ -129,6 +133,12 @@ export interface CreateServerOptions {
   readonly extraPlugins?: readonly PluginDefinition[];
   /** Trusted host-only Ring-1 core plugins (e.g. test harnesses). Never expose to untrusted input. */
   readonly extraCorePlugins?: readonly PluginDefinition[];
+  readonly redisClient?: Redis;
+  readonly cacheStore?: CacheStore;
+  readonly rateLimitRules?: readonly RateLimitRule[];
+  readonly rateLimitWindowMs?: number;
+  readonly enableRateLimit?: boolean;
+  readonly enableResponseCache?: boolean;
   readonly onInvalidateCache?: (cacheKey: string) => void | Promise<void>;
 }
 
@@ -337,6 +347,17 @@ export async function createServer(options: CreateServerOptions = {}) {
   }
   await kernel.start();
 
+  const cacheStore =
+    options.cacheStore ??
+    (options.redisClient ? new RedisCacheStore(options.redisClient) : new LruCacheStore());
+
+  await registerRateLimitGuard(app, {
+    ...(options.redisClient !== undefined ? { redis: options.redisClient } : {}),
+    ...(options.rateLimitRules !== undefined ? { rules: options.rateLimitRules } : {}),
+    ...(options.rateLimitWindowMs !== undefined ? { timeWindowMs: options.rateLimitWindowMs } : {}),
+    ...(options.enableRateLimit !== undefined ? { enabled: options.enableRateLimit } : {}),
+  });
+
   if (authService) {
     registerAuthMiddlewareAndRoutes(app, authService, {
       isProduction: env.NODE_ENV === 'production',
@@ -353,6 +374,11 @@ export async function createServer(options: CreateServerOptions = {}) {
   }
 
   registerCsrfGuard(app, { sessionSecret });
+  registerResponseCache(app, {
+    cache: cacheStore,
+    kernel,
+    ...(options.enableResponseCache !== undefined ? { enabled: options.enableResponseCache } : {}),
+  });
   registerThemeRoutes(app, {
     themeRegistry,
     ...(themeStore !== undefined ? { themeStore } : {}),
@@ -473,6 +499,7 @@ export async function createServer(options: CreateServerOptions = {}) {
 
   app.addHook('onClose', async () => {
     await kernel.shutdown();
+    await cacheStore.close();
     if (ownedDbHandle) {
       await ownedDbHandle.close();
     }

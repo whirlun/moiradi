@@ -13,6 +13,7 @@
   "dependencies": {
     "@fastify/cookie": "^11.1.5",
     "@fastify/oauth2": "^8.3.2",
+    "@fastify/rate-limit": "^11.3.0",
     "@moiradi/db": "workspace:*",
     "@moiradi/kernel": "workspace:*",
     "@moiradi/plugin-admin": "workspace:*",
@@ -30,6 +31,8 @@
     "@moiradi/shared": "workspace:*",
     "fastify": "^5.3.3",
     "fastify-type-provider-zod": "^4.0.2",
+    "ioredis": "^6.1.1",
+    "lru-cache": "^11.6.0",
     "zod": "^3.25.30"
   },
   "devDependencies": {
