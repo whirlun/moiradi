@@ -1,5 +1,6 @@
 import type { ModerationStore, PublicUserProfile, UserProfileStore } from '@moiradi/db';
 import { type PluginContext, type PluginRouteResponse, z } from '@moiradi/plugin-sdk';
+import { validateSafeRegexPattern } from '@moiradi/shared';
 import { toAuthorSummary } from './forum-routes.js';
 import type { ForumService } from './service.js';
 
@@ -447,6 +448,15 @@ export function registerModerationRoutes(
     if (!parsed.success) {
       return validationError(parsed.error.issues[0]?.message ?? 'Invalid filter payload');
     }
+    if (parsed.data.matchType === 'regex') {
+      const check = validateSafeRegexPattern(parsed.data.pattern);
+      if (!check.ok) {
+        return {
+          status: 400,
+          body: { error: 'UNSAFE_REGEX_PATTERN', message: check.reason },
+        };
+      }
+    }
     const filter = await modStore.createContentFilter({
       pattern: parsed.data.pattern,
       matchType: parsed.data.matchType,
@@ -468,6 +478,15 @@ export function registerModerationRoutes(
       return validationError(parsedBody.error.issues[0]?.message ?? 'Invalid filter patch');
     }
     const body = parsedBody.data;
+    if (body.matchType === 'regex' && body.pattern !== undefined) {
+      const check = validateSafeRegexPattern(body.pattern);
+      if (!check.ok) {
+        return {
+          status: 400,
+          body: { error: 'UNSAFE_REGEX_PATTERN', message: check.reason },
+        };
+      }
+    }
     const filter = await modStore.updateContentFilter(parsedParams.data.id, {
       ...(body.pattern !== undefined ? { pattern: body.pattern } : {}),
       ...(body.matchType !== undefined ? { matchType: body.matchType } : {}),
