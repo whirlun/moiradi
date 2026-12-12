@@ -149,4 +149,49 @@ describe('Production Readiness, Liveness & Graceful Shutdown (Unit 7.6)', () => 
       await rm(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it('serves external /data/themes assets with precedence over bundled themesRootDir', async () => {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'moiradi-ext-themes-'));
+    const bundledRoot = path.join(tmpRoot, 'bundled');
+    const externalRoot = path.join(tmpRoot, 'external');
+    await mkdir(path.join(bundledRoot, 'default-native', 'dist'), { recursive: true });
+    await mkdir(path.join(externalRoot, 'custom-dark', 'dist'), { recursive: true });
+
+    try {
+      await writeFile(
+        path.join(bundledRoot, 'default-native', 'dist', 'theme.css'),
+        'body { color: black; }',
+      );
+      await writeFile(
+        path.join(externalRoot, 'custom-dark', 'dist', 'theme.css'),
+        'body { color: white; }',
+      );
+
+      const { app } = await createServer({
+        staticAssets: {
+          themesRootDir: bundledRoot,
+          externalThemesDir: externalRoot,
+        },
+      });
+      try {
+        const extRes = await app.inject({
+          method: 'GET',
+          url: '/themes/custom-dark/deadbeef/theme.css',
+        });
+        expect(extRes.statusCode).toBe(200);
+        expect(extRes.body).toContain('color: white');
+
+        const bundledRes = await app.inject({
+          method: 'GET',
+          url: '/themes/default-native/deadbeef/theme.css',
+        });
+        expect(bundledRes.statusCode).toBe(200);
+        expect(bundledRes.body).toContain('color: black');
+      } finally {
+        await app.close();
+      }
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });

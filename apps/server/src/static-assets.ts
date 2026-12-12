@@ -1,4 +1,4 @@
-import { readFile, realpath } from 'node:fs/promises';
+import { access, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type { MoiradiKernel } from '@moiradi/kernel';
 import type { FastifyInstance, FastifyReply } from 'fastify';
@@ -6,8 +6,10 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 const SAFE_PLUGIN_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 
 export interface StaticAssetsOptions {
-  /** Root directory containing built theme packs (`<themesRootDir>/<themeId>/dist/...`). */
+  /** Root directory containing bundled built theme packs (`<themesRootDir>/<themeId>/dist/...`). */
   readonly themesRootDir?: string;
+  /** Optional persistent directory for externally installed themes (e.g. `/data/themes`); checked before `themesRootDir`. */
+  readonly externalThemesDir?: string;
   /** Root directory containing built `@moiradi/web` bundle (`apps/web/dist`). */
   readonly webDistDir?: string;
   /** Root directory containing shared ESM vendor files (`/assets/vendor/*`). */
@@ -108,8 +110,11 @@ export function registerStaticAssetRoutes(
   app: FastifyInstance,
   options: StaticAssetsOptions,
 ): void {
-  if (options.themesRootDir) {
-    const themesRoot = options.themesRootDir;
+  if (options.themesRootDir || options.externalThemesDir) {
+    const themeRoots = [
+      ...(options.externalThemesDir ? [options.externalThemesDir] : []),
+      ...(options.themesRootDir ? [options.themesRootDir] : []),
+    ];
     app.get<{ Params: { themeId: string; hash: string; '*': string } }>(
       '/themes/:themeId/:hash/*',
       async (request, reply) => {
@@ -118,8 +123,24 @@ export function registerStaticAssetRoutes(
         if (!SAFE_THEME_ID_RE.test(themeId) || !SAFE_HASH_RE.test(hash)) {
           return reply.code(400).send({ error: 'INVALID_THEME_ASSET' });
         }
-        const themeDir = path.resolve(themesRoot, themeId, 'dist');
-        return serveFile(reply, themeDir, assetRel, true);
+        for (let i = 0; i < themeRoots.length; i++) {
+          const root = themeRoots[i];
+          if (!root) continue;
+          const themeDir = path.resolve(root, themeId, 'dist');
+          if (i < themeRoots.length - 1) {
+            const candidate = resolveSafeAssetFile(themeDir, assetRel);
+            if (!candidate) {
+              return reply.code(400).send({ error: 'INVALID_ASSET_PATH' });
+            }
+            try {
+              await access(candidate);
+            } catch {
+              continue;
+            }
+          }
+          return serveFile(reply, themeDir, assetRel, true);
+        }
+        return reply.code(404).send({ error: 'ASSET_NOT_FOUND' });
       },
     );
   }

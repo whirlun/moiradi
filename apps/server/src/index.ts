@@ -83,7 +83,12 @@ import Fastify from 'fastify';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import type { Redis } from 'ioredis';
 import { registerAuthMiddlewareAndRoutes } from './auth-routes.js';
-import { type CacheStore, LruCacheStore, RedisCacheStore } from './cache-store.js';
+import {
+  type CacheStore,
+  LruCacheStore,
+  RedisCacheStore,
+  createRedisClient,
+} from './cache-store.js';
 import { registerCsrfGuard } from './csrf-guard.js';
 import { loadExternalRing2Plugins } from './external-plugins.js';
 import { registerStranglerGateway } from './gateway-routes.js';
@@ -426,14 +431,20 @@ export async function createServer(options: CreateServerOptions = {}) {
   }
   await kernel.start();
 
+  const { REDIS_URL: rawRedisUrl } = process.env;
+  let ownedRedisClient: Redis | null = null;
+  if (!options.redisClient && env.NODE_ENV !== 'test' && rawRedisUrl?.trim()) {
+    ownedRedisClient = createRedisClient(env.REDIS_URL);
+  }
+  const redisClient = options.redisClient ?? ownedRedisClient ?? undefined;
+
   const cacheStore =
-    options.cacheStore ??
-    (options.redisClient ? new RedisCacheStore(options.redisClient) : new LruCacheStore());
+    options.cacheStore ?? (redisClient ? new RedisCacheStore(redisClient) : new LruCacheStore());
 
   await registerSecurityHeaders(app, { isProduction });
 
   await registerRateLimitGuard(app, {
-    ...(options.redisClient !== undefined ? { redis: options.redisClient } : {}),
+    ...(redisClient !== undefined ? { redis: redisClient } : {}),
     ...(options.rateLimitRules !== undefined ? { rules: options.rateLimitRules } : {}),
     ...(options.rateLimitWindowMs !== undefined ? { timeWindowMs: options.rateLimitWindowMs } : {}),
     ...(options.enableRateLimit !== undefined ? { enabled: options.enableRateLimit } : {}),
@@ -540,7 +551,7 @@ export async function createServer(options: CreateServerOptions = {}) {
     renderMode,
     kernel,
     dbHandle,
-    redisClient: options.redisClient ?? null,
+    redisClient: redisClient ?? null,
     ...(options.checkDb !== undefined ? { checkDb: options.checkDb } : {}),
     ...(options.checkRedis !== undefined ? { checkRedis: options.checkRedis } : {}),
   });
@@ -584,6 +595,9 @@ export async function createServer(options: CreateServerOptions = {}) {
   app.addHook('onClose', async () => {
     await kernel.shutdown();
     await cacheStore.close();
+    if (ownedRedisClient) {
+      await ownedRedisClient.quit();
+    }
     if (ownedDbHandle) {
       await ownedDbHandle.close();
     }
@@ -594,9 +608,13 @@ export async function createServer(options: CreateServerOptions = {}) {
 
 if (import.meta.url === `file://${process.argv[1] ?? ''}`) {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+  const { DATA_DIR: rawDataDir, THEMES_DIR: rawThemesDir } = process.env;
+  const dataDir = rawDataDir?.trim() || './data';
+  const externalThemesDir = rawThemesDir?.trim() || path.join(dataDir, 'themes');
   const { app, env, health } = await createServer({
     staticAssets: {
       themesRootDir: path.resolve(repoRoot, 'themes'),
+      externalThemesDir: path.resolve(externalThemesDir),
       webDistDir: path.resolve(repoRoot, 'apps/web/dist'),
       vendorDir: path.resolve(repoRoot, 'apps/web/dist-vendor'),
     },
