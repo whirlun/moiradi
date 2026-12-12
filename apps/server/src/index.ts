@@ -53,6 +53,7 @@ import {
 import {
   ATTACHMENT_STORAGE_TOKEN,
   ATTACHMENT_STORE_TOKEN,
+  S3StorageDriver,
   type StorageDriver,
   coreAttachmentsPlugin,
 } from '@moiradi/plugin-attachments';
@@ -84,7 +85,13 @@ import type { Redis } from 'ioredis';
 import { registerAuthMiddlewareAndRoutes } from './auth-routes.js';
 import { type CacheStore, LruCacheStore, RedisCacheStore } from './cache-store.js';
 import { registerCsrfGuard } from './csrf-guard.js';
+import { loadExternalRing2Plugins } from './external-plugins.js';
 import { registerStranglerGateway } from './gateway-routes.js';
+import {
+  type HealthController,
+  installGracefulShutdown,
+  registerHealthRoutes,
+} from './health-routes.js';
 import { registerOAuthRoutes } from './oauth-routes.js';
 import { registerPageviewTracker } from './pageview-tracker.js';
 import { registerPluginRoutes } from './plugin-routes.js';
@@ -144,6 +151,10 @@ export interface CreateServerOptions {
   readonly onInvalidateCache?: (cacheKey: string) => void | Promise<void>;
   readonly trustProxy?: boolean | string;
   readonly isProduction?: boolean;
+  readonly checkDb?: () => Promise<void>;
+  readonly checkRedis?: () => Promise<void>;
+  /** Optional directory containing externally installed Ring-2 plugins (defaults to `PLUGINS_DIR` or `<DATA_DIR>/plugins` outside tests). */
+  readonly externalPluginsDir?: string | null;
 }
 
 export async function createServer(options: CreateServerOptions = {}) {
@@ -291,6 +302,27 @@ export async function createServer(options: CreateServerOptions = {}) {
     },
   };
 
+  const resolvedAttachmentStorage: StorageDriver | undefined =
+    options.attachmentStorage ??
+    (env.STORAGE_DRIVER === 's3'
+      ? (() => {
+          if (!env.S3_BUCKET) {
+            throw new Error('STORAGE_DRIVER=s3 requires S3_BUCKET to be set.');
+          }
+          return new S3StorageDriver({
+            bucket: env.S3_BUCKET,
+            region: env.S3_REGION,
+            forcePathStyle: env.S3_FORCE_PATH_STYLE,
+            ...(env.S3_ENDPOINT !== undefined ? { endpoint: env.S3_ENDPOINT } : {}),
+            ...(env.S3_ACCESS_KEY_ID !== undefined ? { accessKeyId: env.S3_ACCESS_KEY_ID } : {}),
+            ...(env.S3_SECRET_ACCESS_KEY !== undefined
+              ? { secretAccessKey: env.S3_SECRET_ACCESS_KEY }
+              : {}),
+            ...(env.S3_KEY_PREFIX !== undefined ? { keyPrefix: env.S3_KEY_PREFIX } : {}),
+          });
+        })()
+      : undefined);
+
   // Provide Ring-1 internal stores & core services (air-gapped from Ring-2 via visibility: 'internal')
   const storeProviderPlugin = definePlugin({
     manifest: {
@@ -304,8 +336,8 @@ export async function createServer(options: CreateServerOptions = {}) {
       if (forumStore) ctx.services.provide(FORUM_STORE_TOKEN, forumStore, internal);
       if (creditStore) ctx.services.provide(CREDIT_STORE_TOKEN, creditStore, internal);
       if (attachmentStore) ctx.services.provide(ATTACHMENT_STORE_TOKEN, attachmentStore, internal);
-      if (options.attachmentStorage) {
-        ctx.services.provide(ATTACHMENT_STORAGE_TOKEN, options.attachmentStorage, internal);
+      if (resolvedAttachmentStorage) {
+        ctx.services.provide(ATTACHMENT_STORAGE_TOKEN, resolvedAttachmentStorage, internal);
       }
       if (notificationStore) {
         ctx.services.provide(NOTIFICATION_STORE_TOKEN, notificationStore, internal);
@@ -344,6 +376,7 @@ export async function createServer(options: CreateServerOptions = {}) {
   if (attachmentStore) {
     kernel.registerCorePlugin(coreAttachmentsPlugin, {
       signingSecret: sessionSecret,
+      storageRootDir: path.join(env.DATA_DIR, 'attachments'),
     });
   }
   if (notificationStore) {
@@ -370,6 +403,25 @@ export async function createServer(options: CreateServerOptions = {}) {
   if (options.extraPlugins) {
     for (const plugin of options.extraPlugins) {
       kernel.registerPlugin(plugin);
+    }
+  }
+
+  const externalPluginsDir =
+    options.externalPluginsDir !== undefined
+      ? options.externalPluginsDir
+      : env.NODE_ENV !== 'test'
+        ? (env.PLUGINS_DIR ?? path.join(env.DATA_DIR, 'plugins'))
+        : null;
+  if (externalPluginsDir) {
+    const extResult = await loadExternalRing2Plugins(externalPluginsDir);
+    for (const plugin of extResult.loaded) {
+      kernel.registerPlugin(plugin);
+    }
+    for (const failure of extResult.failed) {
+      app.log.warn(
+        { dir: failure.dir, reason: failure.reason },
+        'Skipped invalid external Ring-2 plugin',
+      );
     }
   }
   await kernel.start();
@@ -484,11 +536,14 @@ export async function createServer(options: CreateServerOptions = {}) {
     registerStaticAssetRoutes(app, options.staticAssets);
   }
 
-  app.get('/healthz', async () => ({
-    status: 'ok',
-    service: 'moiradi',
+  const health: HealthController = registerHealthRoutes(app, {
     renderMode,
-  }));
+    kernel,
+    dbHandle,
+    redisClient: options.redisClient ?? null,
+    ...(options.checkDb !== undefined ? { checkDb: options.checkDb } : {}),
+    ...(options.checkRedis !== undefined ? { checkRedis: options.checkRedis } : {}),
+  });
 
   app.get('/api/v1/system/status', async (request) => ({
     service: 'moiradi',
@@ -534,17 +589,18 @@ export async function createServer(options: CreateServerOptions = {}) {
     }
   });
 
-  return { app, env, kernel };
+  return { app, env, kernel, health };
 }
 
 if (import.meta.url === `file://${process.argv[1] ?? ''}`) {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-  const { app, env } = await createServer({
+  const { app, env, health } = await createServer({
     staticAssets: {
       themesRootDir: path.resolve(repoRoot, 'themes'),
       webDistDir: path.resolve(repoRoot, 'apps/web/dist'),
       vendorDir: path.resolve(repoRoot, 'apps/web/dist-vendor'),
     },
   });
+  installGracefulShutdown(app, health);
   await app.listen({ port: env.PORT, host: env.HOST });
 }
