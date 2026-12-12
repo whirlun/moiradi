@@ -1,0 +1,17 @@
+.git
+.github
+.turbo
+node_modules
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+coverage
+test-results
+playwright-report
+discuz
+html
+dev-docs
+.env
+.env.*
+!.env.example
+*.log
