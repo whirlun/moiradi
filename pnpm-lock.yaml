@@ -71,6 +71,12 @@ importers:
       '@moiradi/plugin-forum':
         specifier: workspace:*
         version: link:../../plugins/core-forum
+      '@moiradi/plugin-groups':
+        specifier: workspace:*
+        version: link:../../plugins/plugin-groups
+      '@moiradi/plugin-medals':
+        specifier: workspace:*
+        version: link:../../plugins/plugin-medals
       '@moiradi/plugin-notifications':
         specifier: workspace:*
         version: link:../../plugins/core-notifications
@@ -89,6 +95,9 @@ importers:
       '@moiradi/plugin-search':
         specifier: workspace:*
         version: link:../../plugins/core-search
+      '@moiradi/plugin-tasks':
+        specifier: workspace:*
+        version: link:../../plugins/plugin-tasks
       '@moiradi/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -384,6 +393,19 @@ importers:
       '@moiradi/plugin-php-compat':
         specifier: workspace:*
         version: link:../core-php-compat
+
+  plugins/plugin-groups:
+    dependencies:
+      '@moiradi/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@moiradi/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+    devDependencies:
+      '@moiradi/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
 
   plugins/plugin-medals:
     dependencies:

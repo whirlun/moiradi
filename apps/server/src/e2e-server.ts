@@ -48,8 +48,11 @@ import {
 } from '@moiradi/kernel';
 import { MemoryStorageDriver } from '@moiradi/plugin-attachments';
 import { checkinPlugin } from '@moiradi/plugin-checkin';
+import { groupsPlugin } from '@moiradi/plugin-groups';
+import { medalsPlugin } from '@moiradi/plugin-medals';
 import { oauthPlugin } from '@moiradi/plugin-oauth';
 import { pollsPlugin } from '@moiradi/plugin-polls';
+import { tasksPlugin } from '@moiradi/plugin-tasks';
 import { createServer } from './index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1704,7 +1707,14 @@ async function main() {
     moderationStore,
     analyticsStore,
     themeRegistry,
-    extraPlugins: [checkinPlugin, pollsPlugin, oauthPlugin],
+    extraPlugins: [
+      checkinPlugin,
+      pollsPlugin,
+      oauthPlugin,
+      medalsPlugin,
+      tasksPlugin,
+      groupsPlugin,
+    ],
     staticAssets: {
       themesRootDir: path.resolve(repoRoot, 'themes'),
       webDistDir: path.resolve(repoRoot, 'apps/web/dist'),
