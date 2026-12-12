@@ -15,6 +15,7 @@
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1189.0",
     "@moiradi/db": "workspace:*",
     "@moiradi/plugin-sdk": "workspace:*",
     "@moiradi/shared": "workspace:*"

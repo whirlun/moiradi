@@ -213,6 +213,7 @@ export const coreAttachmentsPlugin = definePlugin({
   },
 });
 
+export * from './s3-storage.js';
 export * from './service.js';
 export * from './storage.js';
 export * from './tokens.js';

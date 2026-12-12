@@ -102,6 +102,45 @@ export const EnvConfigSchema = z.object({
     .default('pre_'),
   REDIS_URL: z.string().default('redis://127.0.0.1:6379'),
   SESSION_SECRET: z.string().min(1).default('dev-insecure-session-secret'),
+  DATA_DIR: z.string().min(1).default('./data'),
+  PLUGINS_DIR: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+    z.string().min(1).optional(),
+  ),
+  THEMES_DIR: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+    z.string().min(1).optional(),
+  ),
+  STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
+  S3_BUCKET: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+    z.string().min(1).optional(),
+  ),
+  S3_REGION: z.string().min(1).default('auto'),
+  S3_ENDPOINT: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+    z.string().url().optional(),
+  ),
+  S3_ACCESS_KEY_ID: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+    z.string().min(1).optional(),
+  ),
+  S3_SECRET_ACCESS_KEY: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+    z.string().min(1).optional(),
+  ),
+  S3_KEY_PREFIX: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+    z.string().optional(),
+  ),
+  S3_FORCE_PATH_STYLE: z
+    .union([z.boolean(), z.string()])
+    .transform((v) => {
+      if (typeof v === 'boolean') return v;
+      const lower = v.trim().toLowerCase();
+      return lower === 'true' || lower === '1';
+    })
+    .default(false),
   TRUST_PROXY: z
     .union([z.boolean(), z.string()])
     .transform((v) => {
