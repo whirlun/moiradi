@@ -120,6 +120,55 @@ async function dispatchToPhpHost(
   const bridgeRes = await options.phpHostClient.invoke(envelope);
   const setCookieHeaders = await replayBridgeSideEffects(bridgeRes.sideEffects, {
     emitEvent: (name, payload) => options.kernel.emitEvent(name, payload),
+    onCreditAdjustment: async (adj) => {
+      try {
+        const creditService = options.kernel.getService<{
+          isEnabled(): boolean;
+          adjustBalance(req: {
+            readonly userId: number;
+            readonly currencyCode: string;
+            readonly delta: number;
+            readonly operation: string;
+            readonly reason?: string;
+          }): Promise<unknown>;
+        }>('credit.service');
+        if (creditService.isEnabled()) {
+          await creditService.adjustBalance({
+            userId: adj.userId,
+            currencyCode: adj.currencyCode,
+            delta: adj.delta,
+            operation: adj.operation,
+            ...(adj.reason !== undefined ? { reason: adj.reason } : {}),
+          });
+        }
+      } catch {
+        // Credits plugin may not be registered in minimal deployments
+      }
+    },
+    onNotification: async (notif) => {
+      try {
+        const notifService = options.kernel.getService<{
+          notify(input: {
+            readonly userId: number;
+            readonly type: string;
+            readonly title: string;
+            readonly body?: string;
+            readonly linkUrl?: string;
+            readonly actorUserId?: number | null;
+          }): Promise<unknown>;
+        }>('notifications.service');
+        await notifService.notify({
+          userId: notif.userId,
+          type: notif.type,
+          title: notif.title,
+          ...(notif.body !== undefined ? { body: notif.body } : {}),
+          ...(notif.linkUrl !== undefined ? { linkUrl: notif.linkUrl } : {}),
+          ...(notif.actorUserId !== undefined ? { actorUserId: notif.actorUserId } : {}),
+        });
+      } catch {
+        // Notifications plugin may not be registered in minimal deployments
+      }
+    },
     ...(options.onInvalidateCache !== undefined
       ? { onInvalidateCache: options.onInvalidateCache }
       : {}),

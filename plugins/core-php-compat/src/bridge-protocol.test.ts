@@ -8,6 +8,7 @@ import {
   signBridgeRequest,
   verifyBridgeSignature,
 } from './bridge-protocol.js';
+import { replayBridgeSideEffects } from './gateway.js';
 import { PhpHostClient, type PhpHostTransport } from './php-host-client.js';
 
 function makeEnvelope(overrides: Partial<ContextEnvelope> = {}): ContextEnvelope {
@@ -158,5 +159,58 @@ describe('PhpHostClient', () => {
       },
     });
     await expect(timeoutClient.invoke(makeEnvelope())).rejects.toThrow(/timed out/);
+  });
+
+  it('parses and replays creditAdjustments and notifications in BridgeSideEffects (Unit 8.0)', async () => {
+    const transport: PhpHostTransport = async () => ({
+      statusCode: 200,
+      body: JSON.stringify({
+        ok: true,
+        status: 200,
+        body: '<p>Signed in</p>',
+        sideEffects: {
+          creditAdjustments: [
+            {
+              userId: 42,
+              currencyCode: 'points',
+              delta: 10,
+              operation: 'legacy_checkin',
+              reason: 'zqlj_sign daily reward',
+            },
+          ],
+          notifications: [
+            {
+              userId: 42,
+              type: 'legacy_php',
+              title: 'Daily Check-in Reward',
+              body: '+10 points awarded',
+            },
+          ],
+        },
+      }),
+    });
+
+    const client = new PhpHostClient({ baseUrl: 'http://127.0.0.1:9001', secret, transport });
+    const response = await client.invoke(makeEnvelope());
+    expect(response.sideEffects.creditAdjustments).toHaveLength(1);
+    expect(response.sideEffects.notifications).toHaveLength(1);
+
+    const credits: unknown[] = [];
+    const notifs: unknown[] = [];
+    await replayBridgeSideEffects(response.sideEffects, {
+      emitEvent: async () => {},
+      onCreditAdjustment: async (adj) => {
+        credits.push(adj);
+      },
+      onNotification: async (notif) => {
+        notifs.push(notif);
+      },
+    });
+    expect(credits).toEqual([
+      expect.objectContaining({ userId: 42, currencyCode: 'points', delta: 10 }),
+    ]);
+    expect(notifs).toEqual([
+      expect.objectContaining({ userId: 42, title: 'Daily Check-in Reward' }),
+    ]);
   });
 });

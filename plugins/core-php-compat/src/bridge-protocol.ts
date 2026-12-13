@@ -60,6 +60,28 @@ export const BridgeCookieSchema = z.object({
   path: z.string().optional(),
 });
 
+export const BridgeCreditAdjustmentSchema = z.object({
+  userId: z.number().int().positive(),
+  currencyCode: z.string().min(1).max(32),
+  delta: z
+    .number()
+    .int()
+    .refine((n) => n !== 0, 'Credit delta must be non-zero'),
+  operation: z.string().min(1).max(64).default('legacy_php_plugin'),
+  reason: z.string().max(255).optional(),
+});
+export type BridgeCreditAdjustment = z.infer<typeof BridgeCreditAdjustmentSchema>;
+
+export const BridgeNotificationSchema = z.object({
+  userId: z.number().int().positive(),
+  type: z.string().min(1).max(64).default('legacy_php'),
+  title: z.string().min(1).max(200),
+  body: z.string().max(2000).optional(),
+  linkUrl: z.string().max(500).optional(),
+  actorUserId: z.number().int().positive().nullable().optional(),
+});
+export type BridgeNotification = z.infer<typeof BridgeNotificationSchema>;
+
 export const BridgeSideEffectsSchema = z.object({
   invalidateCaches: z.array(z.string()).default([]),
   events: z
@@ -71,6 +93,8 @@ export const BridgeSideEffectsSchema = z.object({
     )
     .default([]),
   setCookies: z.array(BridgeCookieSchema).default([]),
+  creditAdjustments: z.array(BridgeCreditAdjustmentSchema).default([]),
+  notifications: z.array(BridgeNotificationSchema).default([]),
 });
 export type BridgeSideEffects = z.infer<typeof BridgeSideEffectsSchema>;
 
@@ -87,6 +111,8 @@ export const BridgeResponseSchema = z.object({
     invalidateCaches: [],
     events: [],
     setCookies: [],
+    creditAdjustments: [],
+    notifications: [],
   }),
   error: z
     .object({

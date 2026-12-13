@@ -124,7 +124,13 @@ describe('GET /api/v1/slots security & classic gateway tsPluginHooks bridge', ()
           contentType: 'text/html; charset=utf-8',
           headers: {},
           body: '<html>classic</html>',
-          sideEffects: { invalidateCaches: [], events: [], setCookies: [] },
+          sideEffects: {
+            invalidateCaches: [],
+            events: [],
+            setCookies: [],
+            creditAdjustments: [],
+            notifications: [],
+          },
         };
       },
     } as unknown as PhpHostClient;

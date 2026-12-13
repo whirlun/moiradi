@@ -78,7 +78,13 @@ describe('@moiradi/plugin-checkin (Ring-2 Daily Check-in)', () => {
           global_header:
             '<a href="plugin.php?id=zqlj_sign" target="_blank"><font color="#FF0000"><strong>打卡签到</strong></font></a>',
         },
-        sideEffects: { invalidateCaches: [], events: [], setCookies: [] },
+        sideEffects: {
+          invalidateCaches: [],
+          events: [],
+          setCookies: [],
+          creditAdjustments: [],
+          notifications: [],
+        },
       }),
     };
 

@@ -80,7 +80,13 @@ describe('bidirectional TS <-> Classic PHP hook & slot bridge', () => {
             global_header:
               '<a href="/plugin.php?id=zqlj_sign" onclick="steal()" style="position:fixed">Sign In</a><script>xss()</script>',
           },
-          sideEffects: { invalidateCaches: [], events: [], setCookies: [] },
+          sideEffects: {
+            invalidateCaches: [],
+            events: [],
+            setCookies: [],
+            creditAdjustments: [],
+            notifications: [],
+          },
         };
       }),
     };
@@ -172,5 +178,30 @@ describe('bidirectional TS <-> Classic PHP hook & slot bridge', () => {
     const cleanEvil = sanitizeLegacyDiscuzHookHtml(evil);
     expect(cleanEvil).not.toContain('javascript:');
     expect(cleanEvil).not.toContain('href=');
+  });
+
+  it('collects expanded Discuz! viewthread/profile hooks and classic DIY regions into tsPluginHooks (Unit 8.0)', async () => {
+    const collected = await collectTsPluginHooksForClassic({
+      resolveLegacySlotHtml: async (slotName) => {
+        if (slotName === 'thread.post_sidebar_bottom') return '<span>Medal</span>';
+        if (slotName === 'classic.diy.diy1') return '<div>Featured Banner</div>';
+        return '';
+      },
+      classicRoute: {
+        script: 'forum',
+        mod: 'viewthread',
+        params: { tid: '1' },
+        isMobile: false,
+        isAjax: false,
+        isRewritten: false,
+      },
+      viewer: { userId: 1, username: 'alice', roleSlugs: ['member'], locale: 'en-US' },
+      diyRegionIds: ['diy1', '../evil'],
+    });
+
+    const { viewthread_sidebottom, diy_diy1 } = collected;
+    expect(viewthread_sidebottom).toContain('Medal');
+    expect(diy_diy1).toContain('Featured Banner');
+    expect(collected['diy_../evil']).toBeUndefined();
   });
 });

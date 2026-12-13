@@ -1,5 +1,7 @@
 import {
+  type BridgeCreditAdjustment,
   type BridgeMode,
+  type BridgeNotification,
   type BridgeSideEffects,
   type ContextEnvelope,
   DISCUZ_GUEST_GROUP_ID,
@@ -77,6 +79,8 @@ export function buildContextEnvelope(input: BuildEnvelopeInput): ContextEnvelope
 export interface SideEffectReplayHooks {
   readonly emitEvent: (name: string, payload: Record<string, unknown>) => Promise<void>;
   readonly onInvalidateCache?: (cacheKey: string) => void | Promise<void>;
+  readonly onCreditAdjustment?: (adj: BridgeCreditAdjustment) => void | Promise<void>;
+  readonly onNotification?: (notif: BridgeNotification) => void | Promise<void>;
 }
 
 export async function replayBridgeSideEffects(
@@ -86,6 +90,18 @@ export async function replayBridgeSideEffects(
   if (hooks.onInvalidateCache) {
     for (const cacheKey of sideEffects.invalidateCaches) {
       await hooks.onInvalidateCache(cacheKey);
+    }
+  }
+
+  if (hooks.onCreditAdjustment) {
+    for (const adj of sideEffects.creditAdjustments) {
+      await hooks.onCreditAdjustment(adj);
+    }
+  }
+
+  if (hooks.onNotification) {
+    for (const notif of sideEffects.notifications) {
+      await hooks.onNotification(notif);
     }
   }
 

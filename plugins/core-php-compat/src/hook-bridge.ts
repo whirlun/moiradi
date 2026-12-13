@@ -70,9 +70,18 @@ export function sanitizeLegacyDiscuzHookHtml(rawHtml: string): string {
 
 export const NATIVE_SLOT_TO_DISCUZ_HOOK: Readonly<Record<string, string>> = {
   'header.actions': 'global_header',
+  'header.usernav': 'global_usernav_extra1',
+  'header.cpnav': 'global_cpnav_extra1',
   'forum.top': 'index_top',
+  'forum.list_top': 'forumdisplay_top',
+  'forum.thread_badge': 'forumdisplay_thread',
   'thread.above_posts': 'viewthread_top',
+  'thread.post_top': 'viewthread_posttop',
   'thread.below_post': 'viewthread_postbottom',
+  'thread.post_sidebar_top': 'viewthread_sidetop',
+  'thread.post_sidebar_bottom': 'viewthread_sidebottom',
+  'thread.fastpost_content': 'viewthread_fastpost_content',
+  'user.profile.badges': 'space_profile_baseinfo_bottom',
   footer: 'global_footer',
 };
 
@@ -82,6 +91,8 @@ function classicHooksForRoute(classicRoute: ClassicRoute): readonly {
 }[] {
   const pairs: Array<{ readonly slotName: string; readonly discuzHookName: string }> = [
     { slotName: 'header.actions', discuzHookName: 'global_header' },
+    { slotName: 'header.usernav', discuzHookName: 'global_usernav_extra1' },
+    { slotName: 'header.cpnav', discuzHookName: 'global_cpnav_extra1' },
     { slotName: 'footer', discuzHookName: 'global_footer' },
   ];
 
@@ -89,11 +100,26 @@ function classicHooksForRoute(classicRoute: ClassicRoute): readonly {
     if (classicRoute.mod === 'index') {
       pairs.push({ slotName: 'forum.top', discuzHookName: 'index_top' });
     } else if (classicRoute.mod === 'forumdisplay') {
-      pairs.push({ slotName: 'forum.top', discuzHookName: 'forumdisplay_top' });
+      pairs.push(
+        { slotName: 'forum.top', discuzHookName: 'forumdisplay_top' },
+        { slotName: 'forum.list_top', discuzHookName: 'forumdisplay_top' },
+        { slotName: 'forum.thread_badge', discuzHookName: 'forumdisplay_thread' },
+      );
     } else if (classicRoute.mod === 'viewthread') {
-      pairs.push({ slotName: 'thread.above_posts', discuzHookName: 'viewthread_top' });
-      pairs.push({ slotName: 'thread.below_post', discuzHookName: 'viewthread_postbottom' });
+      pairs.push(
+        { slotName: 'thread.above_posts', discuzHookName: 'viewthread_top' },
+        { slotName: 'thread.post_top', discuzHookName: 'viewthread_posttop' },
+        { slotName: 'thread.below_post', discuzHookName: 'viewthread_postbottom' },
+        { slotName: 'thread.post_sidebar_top', discuzHookName: 'viewthread_sidetop' },
+        { slotName: 'thread.post_sidebar_bottom', discuzHookName: 'viewthread_sidebottom' },
+        { slotName: 'thread.fastpost_content', discuzHookName: 'viewthread_fastpost_content' },
+      );
     }
+  } else if (classicRoute.script === 'home' && classicRoute.mod === 'space') {
+    pairs.push({
+      slotName: 'user.profile.badges',
+      discuzHookName: 'space_profile_baseinfo_bottom',
+    });
   }
 
   return pairs;
@@ -108,6 +134,8 @@ export interface CollectTsPluginHooksInput {
   ) => Promise<TValue>;
   readonly classicRoute: ClassicRoute;
   readonly viewer: SlotViewerContext;
+  /** Optional Classic DIY region IDs (e.g. `['diy1', 'diy2']`) bridged to `classic.diy.<id>` slots. */
+  readonly diyRegionIds?: readonly string[];
 }
 
 /**
@@ -125,7 +153,17 @@ export async function collectTsPluginHooksForClassic(
   for (const { slotName, discuzHookName } of targets) {
     const html = await input.resolveLegacySlotHtml(slotName, input.viewer);
     if (html) {
-      hooks[discuzHookName] = html;
+      hooks[discuzHookName] = hooks[discuzHookName] ? `${hooks[discuzHookName]}${html}` : html;
+    }
+  }
+
+  if (input.diyRegionIds) {
+    for (const regionId of input.diyRegionIds) {
+      if (!/^[a-z0-9_-]{1,64}$/i.test(regionId)) continue;
+      const html = await input.resolveLegacySlotHtml(`classic.diy.${regionId}`, input.viewer);
+      if (html) {
+        hooks[`diy_${regionId}`] = html;
+      }
     }
   }
 
