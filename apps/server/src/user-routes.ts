@@ -116,10 +116,26 @@ export function registerUserRoutes(
     '/api/v1/users/:username',
     { schema: { params: usernameParamsSchema, querystring: paginationQuerySchema } },
     async (request, reply) => {
-      const profile = await profileStore.findPublicProfileByUsername(request.params.username);
-      if (!profile) {
+      const rawProfile = await profileStore.findPublicProfileByUsername(request.params.username);
+      if (!rawProfile) {
         return reply.code(404).send({ error: 'USER_NOT_FOUND', message: 'Member not found.' });
       }
+      const hookedAvatar = await kernel.applyHook<
+        string | null,
+        { readonly userId: number; readonly username: string }
+      >('user.avatar.resolve', rawProfile.avatarUrl, {
+        userId: rawProfile.id,
+        username: rawProfile.username,
+      });
+      const resolvedAvatarUrl =
+        hookedAvatar === null ||
+        (typeof hookedAvatar === 'string' && isSafeProfileUrl(hookedAvatar))
+          ? hookedAvatar
+          : rawProfile.avatarUrl;
+      const profile: PublicUserProfile =
+        resolvedAvatarUrl === rawProfile.avatarUrl
+          ? rawProfile
+          : { ...rawProfile, avatarUrl: resolvedAvatarUrl };
       const page = request.query.page ?? 1;
       const pageSize = request.query.pageSize ?? 20;
       const threadsRes = await profileStore.listThreadsByAuthor(profile.id, page, pageSize);

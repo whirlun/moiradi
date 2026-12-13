@@ -139,8 +139,13 @@ export type LoginResult =
     }
   | {
       readonly ok: false;
-      readonly code: 'INVALID_CREDENTIALS' | 'ACCOUNT_INACTIVE' | 'REQUIRES_SECQUES';
+      readonly code:
+        | 'INVALID_CREDENTIALS'
+        | 'ACCOUNT_INACTIVE'
+        | 'REQUIRES_SECQUES'
+        | 'LOGIN_BLOCKED';
       readonly requiresSecques: boolean;
+      readonly message?: string;
     };
 
 export type AuthHookApplier = <TValue>(
@@ -149,11 +154,19 @@ export type AuthHookApplier = <TValue>(
   context: Record<string, unknown>,
 ) => Promise<TValue>;
 
+export type AuthEventEmitter = (event: string, payload: Record<string, unknown>) => Promise<void>;
+
+export interface AuthGuardHookState {
+  readonly allowed: boolean;
+  readonly reason?: string;
+}
+
 export interface AuthServiceOptions {
   readonly store: AuthStore;
   readonly sessionSecret: string;
   readonly sessionTtlSec?: number;
   readonly applyHook?: AuthHookApplier;
+  readonly emitEvent?: AuthEventEmitter;
   readonly requireEmailVerification?: boolean;
   readonly now?: () => Date;
 }
@@ -181,6 +194,7 @@ export type RegisterResult =
       readonly ok: false;
       readonly code:
         | 'REGISTRATION_UNAVAILABLE'
+        | 'REGISTRATION_BLOCKED'
         | 'CAPTCHA_FAILED'
         | 'INVALID_USERNAME'
         | 'INVALID_EMAIL'
@@ -244,6 +258,7 @@ export class AuthService {
   private readonly sessionSecret: string;
   private readonly sessionTtlSec: number;
   private readonly applyHook: AuthHookApplier | undefined;
+  private readonly emitEvent: AuthEventEmitter | undefined;
   private readonly requireEmailVerification: boolean;
   private readonly now: () => Date;
 
@@ -255,6 +270,7 @@ export class AuthService {
     this.sessionSecret = options.sessionSecret;
     this.sessionTtlSec = options.sessionTtlSec ?? DEFAULT_SESSION_TTL_SEC;
     this.applyHook = options.applyHook;
+    this.emitEvent = options.emitEvent;
     this.requireEmailVerification = options.requireEmailVerification ?? false;
     this.now = options.now ?? (() => new Date());
   }
@@ -295,6 +311,22 @@ export class AuthService {
       };
     }
 
+    if (this.applyHook) {
+      const guard = await this.applyHook<AuthGuardHookState>(
+        'auth.login.before',
+        { allowed: true },
+        { user: found.user, ip: input.ip, userAgent: input.userAgent },
+      );
+      if (!guard.allowed) {
+        return {
+          ok: false,
+          code: 'LOGIN_BLOCKED',
+          requiresSecques: false,
+          ...(guard.reason !== undefined ? { message: guard.reason } : {}),
+        };
+      }
+    }
+
     const now = this.now();
     const { rawToken, tokenHash } = generateSessionToken();
     const session: AuthSessionRecord = {
@@ -310,6 +342,14 @@ export class AuthService {
     };
 
     await this.store.createSession(session);
+    if (this.emitEvent) {
+      await this.emitEvent('auth.login.after', {
+        userId: found.user.id,
+        username: found.user.username,
+        upgraded: authResult.upgraded,
+        ip: input.ip,
+      });
+    }
     return {
       ok: true,
       rawToken,
@@ -451,7 +491,15 @@ export class AuthService {
     if (!rawToken) {
       return;
     }
-    await this.store.revokeSessionByTokenHash(hashSessionToken(rawToken), this.now());
+    const tokenHash = hashSessionToken(rawToken);
+    const existing = this.emitEvent ? await this.store.findSessionByTokenHash(tokenHash) : null;
+    await this.store.revokeSessionByTokenHash(tokenHash, this.now());
+    if (this.emitEvent && existing) {
+      await this.emitEvent('auth.logout.after', {
+        userId: existing.userId,
+        sessionId: existing.id,
+      });
+    }
   }
 
   public async revokeAllSessions(userId: number): Promise<void> {
@@ -559,6 +607,21 @@ export class AuthService {
       };
     }
 
+    if (this.applyHook) {
+      const guard = await this.applyHook<AuthGuardHookState>(
+        'auth.register.before',
+        { allowed: true },
+        { username, email, displayName, ip: input.ip, userAgent: input.userAgent },
+      );
+      if (!guard.allowed) {
+        return {
+          ok: false,
+          code: 'REGISTRATION_BLOCKED',
+          message: guard.reason ?? 'Registration was blocked by site policy.',
+        };
+      }
+    }
+
     const now = this.now();
     const passwordHash = await hashPassword(input.password);
     const status: UserStatus = this.requireEmailVerification ? 'pending' : 'active';
@@ -585,6 +648,13 @@ export class AuthService {
     }
 
     if (this.requireEmailVerification) {
+      if (this.emitEvent) {
+        await this.emitEvent('auth.register.after', {
+          userId: user.id,
+          username: user.username,
+          requiresEmailVerification: true,
+        });
+      }
       return {
         ok: true,
         user,
@@ -608,6 +678,13 @@ export class AuthService {
       revokedAt: null,
     };
     await this.store.createSession(session);
+    if (this.emitEvent) {
+      await this.emitEvent('auth.register.after', {
+        userId: user.id,
+        username: user.username,
+        requiresEmailVerification: false,
+      });
+    }
 
     return {
       ok: true,

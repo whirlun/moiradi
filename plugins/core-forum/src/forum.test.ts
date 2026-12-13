@@ -526,4 +526,81 @@ describe('@moiradi/plugin-forum', () => {
     });
     expect(deletedByMod.status).toBe('deleted');
   });
+
+  it('supports plugin veto hooks on forum.post.beforeSave, forum.post.beforeDelete, and forum.thread.beforeDelete (Unit 8.0)', async () => {
+    const store = createMemoryForumStore({
+      forums: [
+        {
+          id: 2,
+          parentId: null,
+          slug: 'general',
+          name: 'General',
+          description: '',
+          rules: '',
+          iconUrl: null,
+          themeOverrideId: null,
+          isCategory: false,
+          visibility: 'public',
+          displayOrder: 1,
+          threadsCount: 0,
+          postsCount: 0,
+          todayPostsCount: 0,
+          lastPostId: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ],
+    });
+    const kernel = new MoiradiKernel();
+    let blockDelete = false;
+
+    kernel.registerCorePlugin(
+      definePlugin({
+        manifest: { id: '@test/forum-store', name: 'Store', version: '0.1.0' },
+        register(ctx) {
+          ctx.services.provide(FORUM_STORE_TOKEN, store);
+          ctx.hooks.register('forum.post.beforeSave', (payload: { contentRaw: string }) => {
+            if (payload.contentRaw.includes('FORBIDDEN_TOKEN')) {
+              return { ...payload, blocked: true, blockReason: 'Blocked by anti-spam hook' };
+            }
+            return payload;
+          });
+          ctx.hooks.register('forum.post.beforeDelete', (state: { allowed: boolean }) =>
+            blockDelete ? { allowed: false, reason: 'Post delete locked' } : state,
+          );
+          ctx.hooks.register('forum.thread.beforeDelete', (state: { allowed: boolean }) =>
+            blockDelete ? { allowed: false, reason: 'Thread delete locked' } : state,
+          );
+        },
+      }),
+    );
+    kernel.registerCorePlugin(coreForumPlugin);
+    await kernel.start();
+
+    const forumService = kernel.getService<ForumService>(FORUM_SERVICE_TOKEN);
+
+    await expect(
+      forumService.createThread({
+        forumId: 2,
+        actor: { userId: 10 },
+        subject: 'Spam test',
+        contentRaw: 'Contains FORBIDDEN_TOKEN',
+      }),
+    ).rejects.toMatchObject({ code: 'CONTENT_BLOCKED' });
+
+    const created = await forumService.createThread({
+      forumId: 2,
+      actor: { userId: 10 },
+      subject: 'Clean thread',
+      contentRaw: 'Hello world',
+    });
+
+    blockDelete = true;
+    await expect(forumService.deletePost(created.post.id, { userId: 10 })).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+    await expect(
+      forumService.deleteThread(created.thread.id, { userId: 10 }),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
 });

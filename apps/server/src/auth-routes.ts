@@ -107,10 +107,15 @@ export function registerAuthMiddlewareAndRoutes(
 
       if (!result.ok) {
         const status =
-          result.code === 'ACCOUNT_INACTIVE' ? 403 : result.code === 'REQUIRES_SECQUES' ? 428 : 401;
+          result.code === 'ACCOUNT_INACTIVE' || result.code === 'LOGIN_BLOCKED'
+            ? 403
+            : result.code === 'REQUIRES_SECQUES'
+              ? 428
+              : 401;
         return reply.code(status).send({
           error: result.code,
           requiresSecques: result.requiresSecques,
+          ...(result.message !== undefined ? { message: result.message } : {}),
         });
       }
 
@@ -191,9 +196,11 @@ export function registerAuthMiddlewareAndRoutes(
         const status =
           result.code === 'USERNAME_TAKEN' || result.code === 'EMAIL_TAKEN'
             ? 409
-            : result.code === 'REGISTRATION_UNAVAILABLE'
-              ? 503
-              : 400;
+            : result.code === 'REGISTRATION_BLOCKED'
+              ? 403
+              : result.code === 'REGISTRATION_UNAVAILABLE'
+                ? 503
+                : 400;
         return reply.code(status).send({ error: result.code, message: result.message });
       }
 

@@ -379,4 +379,96 @@ describe('AuthService & 128-bit CSRF', () => {
     });
     expect(relogin.ok).toBe(true);
   });
+
+  it('invokes auth.login.before / auth.register.before veto hooks and emits auth lifecycle events (Unit 8.0)', async () => {
+    const baseStore = createInMemoryAuthStore([]);
+    let nextUid = 200;
+    const store: AuthStore = {
+      ...baseStore,
+      async createUser(input) {
+        const user: AuthUserSummary = {
+          id: nextUid++,
+          username: input.username,
+          email: input.email,
+          displayName: input.displayName,
+          status: input.status,
+          primaryRoleId: 2,
+          roleSlugs: ['member'],
+        };
+        baseStore.users.set(user.id, user);
+        baseStore.creds.set(user.id, {
+          passwordHash: input.passwordHash,
+          legacyUcHash: null,
+          legacyUcSalt: null,
+        });
+        return user;
+      },
+    };
+    const emitted: Array<{ event: string; payload: Record<string, unknown> }> = [];
+    let blockNextLogin = false;
+
+    const service = new AuthService({
+      store,
+      sessionSecret: secret,
+      applyHook: async (hookName, initialValue, ctx) => {
+        const { username } = ctx;
+        if (hookName === 'auth.register.before' && username === 'blockeduser') {
+          return { allowed: false, reason: 'Username blocked by plugin' } as typeof initialValue;
+        }
+        if (hookName === 'auth.login.before' && blockNextLogin) {
+          return { allowed: false, reason: 'Login temporarily blocked' } as typeof initialValue;
+        }
+        return initialValue;
+      },
+      emitEvent: async (event, payload) => {
+        emitted.push({ event, payload });
+      },
+    });
+
+    // Blocked registration
+    const blockedReg = await service.registerWithPassword({
+      username: 'blockeduser',
+      email: 'blocked@example.com',
+      password: 'password123',
+      ip: '127.0.0.1',
+      userAgent: 'vitest',
+    });
+    expect(blockedReg).toMatchObject({ ok: false, code: 'REGISTRATION_BLOCKED' });
+
+    // Allowed registration emits auth.register.after
+    const okReg = await service.registerWithPassword({
+      username: 'erin',
+      email: 'erin@example.com',
+      password: 'password123',
+      ip: '127.0.0.1',
+      userAgent: 'vitest',
+    });
+    expect(okReg.ok).toBe(true);
+    expect(emitted.some((e) => e.event === 'auth.register.after')).toBe(true);
+
+    // Blocked login
+    blockNextLogin = true;
+    const blockedLogin = await service.loginWithPassword({
+      identifier: 'erin',
+      password: 'password123',
+      ip: '127.0.0.1',
+      userAgent: 'vitest',
+    });
+    expect(blockedLogin).toMatchObject({ ok: false, code: 'LOGIN_BLOCKED' });
+
+    // Allowed login + logout emit auth.login.after and auth.logout.after
+    blockNextLogin = false;
+    const okLogin = await service.loginWithPassword({
+      identifier: 'erin',
+      password: 'password123',
+      ip: '127.0.0.1',
+      userAgent: 'vitest',
+    });
+    expect(okLogin.ok).toBe(true);
+    if (!okLogin.ok) return;
+    expect(emitted.some((e) => e.event === 'auth.login.after')).toBe(true);
+
+    await service.logout(okLogin.rawToken);
+    expect(emitted.some((e) => e.event === 'auth.logout.after')).toBe(true);
+  });
 });

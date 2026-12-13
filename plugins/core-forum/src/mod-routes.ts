@@ -2,7 +2,7 @@ import type { ModerationStore, PublicUserProfile, UserProfileStore } from '@moir
 import { type PluginContext, type PluginRouteResponse, z } from '@moiradi/plugin-sdk';
 import { validateSafeRegexPattern } from '@moiradi/shared';
 import { toAuthorSummary } from './forum-routes.js';
-import type { ForumService } from './service.js';
+import { FORUM_EVENTS, type ForumService } from './service.js';
 
 const positiveInt = z.coerce.number().int().positive();
 
@@ -312,6 +312,10 @@ export function registerModerationRoutes(
         body: { error: 'THREAD_NOT_FOUND', message: 'Deleted thread not found.' },
       };
     }
+    await ctx.events.emit(FORUM_EVENTS.THREAD_RESTORED, {
+      thread,
+      actorUserId: req.auth.userId,
+    });
     return { status: 200, body: { thread } };
   });
 

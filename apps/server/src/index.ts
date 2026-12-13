@@ -256,6 +256,7 @@ export async function createServer(options: CreateServerOptions = {}) {
         store: authStore,
         sessionSecret,
         applyHook: (name, initialValue, context) => kernel.applyHook(name, initialValue, context),
+        emitEvent: (event, payload) => kernel.emitEvent(event, payload),
       })
     : undefined;
 

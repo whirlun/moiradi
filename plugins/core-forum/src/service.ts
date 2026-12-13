@@ -115,6 +115,9 @@ export interface PostBeforeSavePayload {
   readonly subject: string;
   readonly contentRaw: string;
   readonly contentFormat: ContentFormat;
+  /** Optional veto flag set by a `forum.post.beforeSave` hook handler to reject the post. */
+  readonly blocked?: boolean;
+  readonly blockReason?: string;
 }
 
 export const FORUM_EVENTS = {
@@ -124,13 +127,21 @@ export const FORUM_EVENTS = {
   POST_DELETED: 'forum.post.deleted',
   THREAD_MODERATED: 'forum.thread.moderated',
   THREAD_DELETED: 'forum.thread.deleted',
+  THREAD_RESTORED: 'forum.thread.restored',
 } as const;
 
 export const FORUM_HOOKS = {
   POST_BEFORE_SAVE: 'forum.post.beforeSave',
   POST_AFTER_RENDER: 'forum.post.afterRender',
   HIDE_CAN_VIEW: 'forum.hide.canView',
+  THREAD_BEFORE_DELETE: 'forum.thread.beforeDelete',
+  POST_BEFORE_DELETE: 'forum.post.beforeDelete',
 } as const;
+
+export interface ForumDeleteGuardState {
+  readonly allowed: boolean;
+  readonly reason?: string;
+}
 
 export interface HideCanViewState {
   readonly allowed: boolean;
@@ -460,6 +471,17 @@ export class ForumService {
       throw new ForumError('FORBIDDEN', 'You do not have permission to delete this post');
     }
 
+    if (this.hooks) {
+      const guard = await this.hooks.apply<ForumDeleteGuardState, Record<string, unknown>>(
+        FORUM_HOOKS.POST_BEFORE_DELETE,
+        { allowed: true },
+        { post: existing, actor },
+      );
+      if (!guard.allowed) {
+        throw new ForumError('FORBIDDEN', guard.reason ?? 'Post deletion blocked by plugin policy');
+      }
+    }
+
     await this.store.softDeletePost(postId, this.clock());
     if (this.events) {
       await this.events.emit(FORUM_EVENTS.POST_DELETED, {
@@ -510,6 +532,20 @@ export class ForumService {
     }
     if (existing.authorId !== actor.userId && !actor.isModerator) {
       throw new ForumError('FORBIDDEN', 'You do not have permission to delete this thread');
+    }
+
+    if (this.hooks) {
+      const guard = await this.hooks.apply<ForumDeleteGuardState, Record<string, unknown>>(
+        FORUM_HOOKS.THREAD_BEFORE_DELETE,
+        { allowed: true },
+        { thread: existing, actor },
+      );
+      if (!guard.allowed) {
+        throw new ForumError(
+          'FORBIDDEN',
+          guard.reason ?? 'Thread deletion blocked by plugin policy',
+        );
+      }
     }
 
     const updated = await this.store.moderateThread({
@@ -565,6 +601,13 @@ export class ForumService {
     const transformed = this.hooks
       ? await this.hooks.apply(FORUM_HOOKS.POST_BEFORE_SAVE, payload, hookContext)
       : payload;
+
+    if (transformed.blocked) {
+      throw new ForumError(
+        'CONTENT_BLOCKED',
+        transformed.blockReason ?? 'Content blocked by plugin policy',
+      );
+    }
 
     const rules = await this.store.listEnabledContentFilters();
     const subjectFilter = applyContentFilters(transformed.subject, rules);
