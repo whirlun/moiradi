@@ -90,6 +90,11 @@ final class DB
         return self::$pdo;
     }
 
+    public static function tablePrefix(): string
+    {
+        return self::$tablePrefix;
+    }
+
     public static function table(string $table): string
     {
         if (preg_match('/^[a-zA-Z0-9_]+$/', $table) !== 1) {
@@ -315,6 +320,24 @@ final class DB
     }
 
     /**
+     * Executes a multi-statement Discuz! plugin DDL/DML block (used by `runquery()` in
+     * plugin `install.php` / `upgrade.php` / `uninstall.php`). Splits and rewrites
+     * `cdb_`/`pre_` table prefixes via `SqlGuard::splitAndRewriteStatements()` (AST-based)
+     * and enforces Ring-0 write guardrails on every statement before executing.
+     */
+    public static function runquery(string $sql): int
+    {
+        self::initFromEnv();
+        $statements = SqlGuard::splitAndRewriteStatements($sql, self::$tablePrefix, self::PROTECTED_CORE_TABLES);
+        $executed = 0;
+        foreach ($statements as $statement) {
+            self::query($statement);
+            $executed++;
+        }
+        return $executed;
+    }
+
+    /**
      * Executes a parameterized SQL statement with Discuz!-compatible return semantics:
      *  - `SELECT` / `SHOW` / `DESCRIBE`: returns `PDOStatement`
      *  - `UPDATE` / `DELETE`: returns affected row count (when `!$unbuffered`)
@@ -329,9 +352,6 @@ final class DB
         bool $unbuffered = false
     ): PDOStatement|int|bool {
         self::initFromEnv();
-        if (self::$pdo === null) {
-            throw new RuntimeException('DB connection is not initialized.');
-        }
 
         $params = [];
         if (is_array($arg) && $arg !== []) {
@@ -343,6 +363,10 @@ final class DB
         }
 
         self::assertWriteAllowed($sql);
+
+        if (self::$pdo === null) {
+            throw new RuntimeException('DB connection is not initialized.');
+        }
 
         try {
             $stmt = self::$pdo->prepare($sql);

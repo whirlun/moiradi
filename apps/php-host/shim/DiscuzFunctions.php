@@ -727,3 +727,15 @@ if (!function_exists('showmessage')) {
         );
     }
 }
+
+if (!function_exists('runquery')) {
+    /**
+     * Discuz! plugin lifecycle DDL/DML helper (`install.php`, `upgrade.php`, `uninstall.php`).
+     * Parses multi-statement SQL with `phpmyadmin/sql-parser`, rewrites `cdb_`/`pre_` prefixes,
+     * and enforces Ring-0 write guardrails before executing each statement.
+     */
+    function runquery(string $sql): void
+    {
+        DB::runquery($sql);
+    }
+}

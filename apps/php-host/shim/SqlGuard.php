@@ -89,6 +89,78 @@ final class SqlGuard
     }
 
     /**
+     * Parses a multi-statement Discuz! plugin DDL/DML script (used by `runquery()` in
+     * `install.php` / `upgrade.php` / `uninstall.php`) using `phpmyadmin/sql-parser`'s AST,
+     * rewrites `cdb_` and `pre_` identifier prefixes (never touching string literals),
+     * validates every statement against Ring-0 / protected core view write rules, and
+     * returns the list of safe individual SQL statements.
+     *
+     * @param list<string> $protectedCoreTables
+     * @return list<string>
+     */
+    public static function splitAndRewriteStatements(
+        string $sql,
+        string $tablePrefix,
+        array $protectedCoreTables
+    ): array {
+        if (!class_exists(Parser::class)) {
+            throw new RuntimeException('RING0_WRITE_BLOCKED: SQL parser dependency (phpmyadmin/sql-parser) is not installed.');
+        }
+        if (trim($sql) === '') {
+            return [];
+        }
+
+        $lexer = new Lexer($sql);
+        if ($lexer->errors !== []) {
+            throw new RuntimeException('RING0_WRITE_BLOCKED: Malformed SQL rejected by lexer.');
+        }
+
+        foreach ($lexer->list->tokens as $tok) {
+            if ($tok->type === Token::TYPE_COMMENT && is_string($tok->token) && str_starts_with($tok->token, '/*!')) {
+                throw new RuntimeException('RING0_WRITE_BLOCKED: MySQL conditional SQL comments are forbidden.');
+            }
+            if (
+                ($tok->type === Token::TYPE_KEYWORD || $tok->type === Token::TYPE_NONE) &&
+                is_string($tok->value) &&
+                strcasecmp($tok->value, 'LOAD_FILE') === 0
+            ) {
+                throw new RuntimeException('RING0_WRITE_BLOCKED: LOAD_FILE() is forbidden.');
+            }
+            // Rewrite legacy `cdb_` / `pre_` table identifier prefixes strictly on identifier tokens
+            if ($tok->type === Token::TYPE_NONE || $tok->type === Token::TYPE_SYMBOL) {
+                if (
+                    is_string($tok->value) &&
+                    (str_starts_with(strtolower($tok->value), 'cdb_') || str_starts_with(strtolower($tok->value), 'pre_'))
+                ) {
+                    $newVal = $tablePrefix . substr($tok->value, 4);
+                    $tok->value = $newVal;
+                    $tok->token = is_string($tok->token) && str_starts_with($tok->token, '`')
+                        ? '`' . $newVal . '`'
+                        : $newVal;
+                }
+            }
+        }
+
+        $parser = new Parser($lexer->list);
+        if ($parser->errors !== []) {
+            throw new RuntimeException('RING0_WRITE_BLOCKED: Unparseable or disallowed SQL syntax.');
+        }
+
+        $statements = [];
+        foreach ($parser->statements as $stmt) {
+            $built = trim($stmt->build());
+            if ($built === '') {
+                continue;
+            }
+            // Re-validate each individual statement through the full Ring-0 AST guardrail
+            self::assertAllowed($built, $tablePrefix, $protectedCoreTables);
+            $statements[] = $built;
+        }
+
+        return $statements;
+    }
+
+    /**
      * @param list<Token> $tokens
      * @param list<string> $protectedCoreTables
      */
