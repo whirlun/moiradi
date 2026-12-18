@@ -1,4 +1,4 @@
-import type { AdminStore, ThemeStore } from '@moiradi/db';
+import type { AdminStore, ThemeStore, UserProfileStore } from '@moiradi/db';
 import {
   type MoiradiKernel,
   type RequestAuthContext,
@@ -27,6 +27,7 @@ export interface StranglerGatewayOptions {
   readonly themeRegistry: ThemeRegistry;
   readonly themeStore?: ThemeStore;
   readonly adminStore?: AdminStore;
+  readonly userProfileStore?: UserProfileStore;
   readonly phpHostClient?: PhpHostClient;
   readonly phpHostBaseUrl?: string;
   readonly vendorImportMap?: Readonly<Record<string, string>>;
@@ -138,6 +139,9 @@ async function dispatchToPhpHost(
         kernel: options.kernel,
         auth,
         ...(options.adminStore !== undefined ? { adminStore: options.adminStore } : {}),
+        ...(options.userProfileStore !== undefined
+          ? { userProfileStore: options.userProfileStore }
+          : {}),
       }),
     ]);
     if (Object.keys(collected).length > 0) {
@@ -264,6 +268,12 @@ async function dispatchToPhpHost(
     'vary',
   ]);
   reply.header('x-moiradi-engine', 'discuz-php');
+  // Discuz! X3.5 legacy common.js requires 'unsafe-eval' for showMenu/showWindow;
+  // relax CSP strictly on Classic PHP responses while keeping Native UI CSP strict.
+  reply.header(
+    'content-security-policy',
+    "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'",
+  );
   reply.header('content-type', bridgeRes.contentType);
   for (const [k, v] of Object.entries(bridgeRes.headers)) {
     const lower = k.toLowerCase();
@@ -290,7 +300,7 @@ async function dispatchToPhpHost(
 }
 
 const CLASSIC_STATIC_PATH_RE =
-  /^\/(?:static\/[a-zA-Z0-9_./-]+\.(?:css|js|png|gif|jpe?g|svg|ico|woff2?|ttf|eot)|data\/cache\/style_[a-zA-Z0-9_]+\.css|template\/[a-zA-Z0-9_./-]+\.(?:css|js|png|gif|jpe?g|svg|ico|woff2?))$/i;
+  /^\/(?:static\/[a-zA-Z0-9_./-]+\.(?:css|js|png|gif|jpe?g|svg|ico|woff2?|ttf|eot)|data\/cache\/(?:style_[a-zA-Z0-9_]+\.css|common_[a-zA-Z0-9_]+\.js)|template\/[a-zA-Z0-9_./-]+\.(?:css|js|png|gif|jpe?g|svg|ico|woff2?))$/i;
 
 async function tryProxyClassicStaticAsset(
   request: FastifyRequest,
@@ -313,6 +323,17 @@ async function tryProxyClassicStaticAsset(
     }
     const contentType = upstream.headers.get('content-type') ?? 'application/octet-stream';
     reply.header('content-type', contentType);
+    if (pathname.endsWith('.css')) {
+      reply.header('cache-control', 'public, max-age=60');
+      // Rewrite hardcoded legacy Discuz! origin URLs (e.g. http://127.0.0.1:8888/static/...)
+      // inside cached style_*.css files to root-relative paths so fonts/images load same-origin.
+      const cssText = await upstream.text();
+      const rewritten = cssText.replace(
+        /url\(\s*(['"]?)https?:\/\/[^/'"\s)]+(\/(?:static|template|data)\/[^'"\s)]+)\1\s*\)/gi,
+        "url('$2')",
+      );
+      return reply.code(200).send(rewritten);
+    }
     reply.header('cache-control', 'public, max-age=3600');
     const buf = Buffer.from(await upstream.arrayBuffer());
     return reply.code(200).send(buf);

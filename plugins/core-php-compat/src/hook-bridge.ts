@@ -153,7 +153,19 @@ export async function collectTsPluginHooksForClassic(
   for (const { slotName, discuzHookName } of targets) {
     const html = await input.resolveLegacySlotHtml(slotName, input.viewer);
     if (html) {
-      hooks[discuzHookName] = hooks[discuzHookName] ? `${hooks[discuzHookName]}${html}` : html;
+      let styledHtml = html;
+      if (discuzHookName === 'global_header') {
+        styledHtml = `<div class="wp cl" style="margin:6px auto;text-align:right">${html}</div>`;
+      } else if (
+        discuzHookName === 'index_top' ||
+        discuzHookName === 'forumdisplay_top' ||
+        discuzHookName === 'viewthread_top'
+      ) {
+        styledHtml = `<div class="bm" style="margin-bottom:10px"><div class="bm_c cl">${html}</div></div>`;
+      }
+      hooks[discuzHookName] = hooks[discuzHookName]
+        ? `${hooks[discuzHookName]}${styledHtml}`
+        : styledHtml;
     }
   }
 
