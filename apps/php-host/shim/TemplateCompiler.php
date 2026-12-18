@@ -77,7 +77,7 @@ final class TemplateCompiler
             throw new RuntimeException('Failed to create template cache directory.');
         }
 
-        $cacheKey = hash('sha256', 'v8:' . $sourcePath);
+        $cacheKey = hash('sha256', 'v9:' . $sourcePath);
         $compiledPath = rtrim($dir, '/') . '/' . $cacheKey . '.tpl.php';
         $srcMtime = (int) (filemtime($sourcePath) ?: 0);
         $cacheMtime = is_file($compiledPath) ? (int) (filemtime($compiledPath) ?: 0) : 0;
@@ -210,6 +210,8 @@ final class TemplateCompiler
         );
 
         // 5. Language lookup: `{lang template_key}` or `{lang plugin_id:key}`
+        // If a Discuz! lang string embeds template variables (e.g. `search_result_keyword`, `pm_num`),
+        // expand it inline so subsequent variable rules (#11/#13) interpolate `$keyword` / `{$index['num']}`.
         $template = (string) preg_replace_callback(
             '/\{lang\s+([a-zA-Z0-9_:\/.-]+)\}/',
             static function (array $m): string {
@@ -217,6 +219,12 @@ final class TemplateCompiler
                 if (str_contains($key, ':')) {
                     [$file, $var] = explode(':', $key, 2);
                     return '<?php echo lang(' . var_export('plugin/' . $file, true) . ', ' . var_export($var, true) . '); ?>';
+                }
+                if (function_exists('lang')) {
+                    $resolved = lang('template', $key);
+                    if ($resolved !== $key && str_contains($resolved, '$')) {
+                        return $resolved;
+                    }
                 }
                 return '<?php echo lang(\'template\', ' . var_export($key, true) . '); ?>';
             },
