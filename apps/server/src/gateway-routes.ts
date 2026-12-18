@@ -1,5 +1,6 @@
-import type { AdminStore, ThemeStore, UserProfileStore } from '@moiradi/db';
+import type { AdminStore, ModerationStore, ThemeStore, UserProfileStore } from '@moiradi/db';
 import {
+  type AuthService,
   type MoiradiKernel,
   type RequestAuthContext,
   type ThemeRegistry,
@@ -18,7 +19,8 @@ import {
 } from '@moiradi/plugin-php-compat';
 import { type RenderMode, negotiateAcceptLanguage } from '@moiradi/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { parseCookieHeader } from './auth-routes.js';
+import { SESSION_COOKIE_NAME, parseCookieHeader } from './auth-routes.js';
+import { handleClassicAction } from './classic-actions.js';
 import { buildClassicViewModel } from './classic-viewmodel.js';
 
 export interface StranglerGatewayOptions {
@@ -27,7 +29,10 @@ export interface StranglerGatewayOptions {
   readonly themeRegistry: ThemeRegistry;
   readonly themeStore?: ThemeStore;
   readonly adminStore?: AdminStore;
+  readonly authService?: AuthService;
   readonly userProfileStore?: UserProfileStore;
+  readonly moderationStore?: ModerationStore;
+  readonly isProduction?: boolean;
   readonly phpHostClient?: PhpHostClient;
   readonly phpHostBaseUrl?: string;
   readonly vendorImportMap?: Readonly<Record<string, string>>;
@@ -79,7 +84,8 @@ function filterCookiesForPhp(
 ): Readonly<Record<string, string>> {
   const safe: Record<string, string> = {};
   for (const [name, value] of Object.entries(rawCookies)) {
-    if (name.toLowerCase().startsWith('moiradi_')) {
+    const lower = name.toLowerCase();
+    if (lower.startsWith('moiradi_') || lower === SESSION_COOKIE_NAME) {
       continue;
     }
     safe[name] = value;
@@ -138,6 +144,7 @@ async function dispatchToPhpHost(
         classicRoute,
         kernel: options.kernel,
         auth,
+        ...(typeof request.body === 'string' ? { rawBody: request.body } : {}),
         ...(options.adminStore !== undefined ? { adminStore: options.adminStore } : {}),
         ...(options.userProfileStore !== undefined
           ? { userProfileStore: options.userProfileStore }
@@ -319,6 +326,11 @@ async function tryProxyClassicStaticAsset(
       method: request.method,
     });
     if (!upstream.ok) {
+      if (pathname.startsWith('/data/cache/style_') && pathname.endsWith('.css')) {
+        reply.header('content-type', 'text/css; charset=utf-8');
+        reply.header('cache-control', 'public, max-age=60');
+        return reply.code(200).send('/* no per-module classic css */\n');
+      }
       return reply.code(upstream.status).send({ error: 'NOT_FOUND', message: 'Asset not found.' });
     }
     const contentType = upstream.headers.get('content-type') ?? 'application/octet-stream';
@@ -359,6 +371,15 @@ export function registerStranglerGateway(
       },
     );
   }
+  if (!app.hasContentTypeParser('multipart/form-data')) {
+    app.addContentTypeParser(
+      'multipart/form-data',
+      { parseAs: 'string', bodyLimit: 2 * 1024 * 1024 },
+      (_req, body, done) => {
+        done(null, body);
+      },
+    );
+  }
 
   app.setNotFoundHandler(async (request, reply) => {
     if (
@@ -388,6 +409,20 @@ export function registerStranglerGateway(
       const targetRoute = classicParsed ?? nativeToClassicRoute(request.url);
       if (!targetRoute) {
         return reply.code(404).send({ error: 'NOT_FOUND', message: 'Route not found.' });
+      }
+      const actionReply = await handleClassicAction(request, reply, targetRoute, {
+        kernel: options.kernel,
+        ...(options.authService !== undefined ? { authService: options.authService } : {}),
+        ...(options.userProfileStore !== undefined
+          ? { userProfileStore: options.userProfileStore }
+          : {}),
+        ...(options.moderationStore !== undefined
+          ? { moderationStore: options.moderationStore }
+          : {}),
+        ...(options.isProduction !== undefined ? { isProduction: options.isProduction } : {}),
+      });
+      if (actionReply !== null) {
+        return actionReply;
       }
       return dispatchToPhpHost(request, reply, targetRoute, options);
     }
