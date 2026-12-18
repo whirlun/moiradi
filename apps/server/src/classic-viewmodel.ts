@@ -1,4 +1,11 @@
-import type { AdminStore, ForumRecord, PostRecord, ThreadRecord } from '@moiradi/db';
+import type {
+  AdminStore,
+  ForumRecord,
+  PostRecord,
+  PublicUserProfile,
+  ThreadRecord,
+  UserProfileStore,
+} from '@moiradi/db';
 import type { MoiradiKernel, RequestAuthContext } from '@moiradi/kernel';
 import type { ClassicRoute } from '@moiradi/plugin-php-compat';
 
@@ -29,9 +36,22 @@ interface ClassicForumServicePort {
   ): Promise<{ readonly html: string }>;
 }
 
+interface ClassicCreditServicePort {
+  isEnabled(): boolean;
+  getUserBalances(userId: number): Promise<readonly { readonly balance: number }[]>;
+}
+
 function getForumService(kernel: MoiradiKernel): ClassicForumServicePort | null {
   try {
     return kernel.getService<ClassicForumServicePort>('forum.service');
+  } catch {
+    return null;
+  }
+}
+
+function getCreditService(kernel: MoiradiKernel): ClassicCreditServicePort | null {
+  try {
+    return kernel.getService<ClassicCreditServicePort>('credit.service');
   } catch {
     return null;
   }
@@ -41,6 +61,33 @@ function formatClassicDate(date: Date | string): string {
   const d = date instanceof Date ? date : new Date(date);
   if (Number.isNaN(d.getTime())) return '';
   return d.toISOString().slice(0, 16).replace('T', ' ');
+}
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function roleTitleForProfile(profile: PublicUserProfile | undefined): {
+  readonly title: string;
+  readonly stars: number;
+  readonly adminid: number;
+  readonly groupid: number;
+} {
+  const slugs = profile?.roleSlugs ?? [];
+  if (slugs.includes('admin')) {
+    return { title: '管理员', stars: 9, adminid: 1, groupid: 1 };
+  }
+  if (slugs.includes('super_moderator')) {
+    return { title: '超级版主', stars: 8, adminid: 2, groupid: 2 };
+  }
+  if (slugs.includes('moderator')) {
+    return { title: '版主', stars: 7, adminid: 3, groupid: 3 };
+  }
+  return { title: '注册会员', stars: 2, adminid: 0, groupid: 4 };
 }
 
 /**
@@ -53,24 +100,62 @@ export async function buildClassicViewModel(input: {
   readonly kernel: MoiradiKernel;
   readonly auth: RequestAuthContext;
   readonly adminStore?: AdminStore;
+  readonly userProfileStore?: UserProfileStore;
 }): Promise<Record<string, unknown> | undefined> {
-  const { classicRoute, kernel, auth, adminStore } = input;
+  const { classicRoute, kernel, auth, adminStore, userProfileStore } = input;
   const forumService = getForumService(kernel);
+  const creditService = getCreditService(kernel);
 
   let siteName = 'Moiradi';
+  let totalMembers = 0;
+  let newestUsername = '';
   if (adminStore) {
     try {
-      const setting = await adminStore.getSetting('site.name');
+      const [setting, usersPage] = await Promise.all([
+        adminStore.getSetting('site.name').catch(() => null),
+        adminStore.listUsers({ page: 1, pageSize: 5 }).catch(() => null),
+      ]);
       if (typeof setting?.valueJson === 'string' && setting.valueJson.trim() !== '') {
         siteName = setting.valueJson.trim();
+      }
+      if (usersPage) {
+        totalMembers = usersPage.total;
+        const newest = usersPage.items[usersPage.items.length - 1] ?? usersPage.items[0];
+        if (newest) {
+          newestUsername = newest.username;
+        }
       }
     } catch {
       // Non-fatal fallback
     }
   }
 
+  let viewerCredits = 0;
+  if (auth.userId !== null && creditService?.isEnabled()) {
+    try {
+      const balances = await creditService.getUserBalances(auth.userId);
+      viewerCredits = balances.reduce((sum, b) => sum + b.balance, 0);
+    } catch {
+      // Non-fatal fallback
+    }
+  }
+
+  const isModerator =
+    auth.roleSlugs.includes('admin') ||
+    auth.roleSlugs.includes('super_moderator') ||
+    auth.roleSlugs.includes('moderator');
+
   const baseG: Record<string, unknown> = {
-    setting: { bbname: siteName },
+    setting: { bbname: siteName, sitename: siteName, siteurl: '/' },
+    cache: {
+      userstats: {
+        totalmembers: totalMembers,
+        newsetuser: newestUsername,
+      },
+    },
+    member: {
+      credits: viewerCredits,
+    },
   };
 
   if (classicRoute.script === 'forum' && classicRoute.mod === 'index') {
@@ -89,6 +174,31 @@ export async function buildClassicViewModel(input: {
           childIds.push(board.id);
           totalPosts += board.postsCount;
           totalToday += board.todayPostsCount;
+          let lastPostObj: Record<string, unknown> | string = '';
+          try {
+            const latest = await forumService.listThreads({
+              forumId: board.id,
+              page: 1,
+              pageSize: 1,
+            });
+            const top = latest.items[0];
+            if (top) {
+              let authorName = top.authorId ? `user_${top.authorId}` : 'Guest';
+              if (top.authorId && userProfileStore) {
+                const profs = await userProfileStore.findPublicProfilesByIds([top.authorId]);
+                const p = profs.get(top.authorId);
+                if (p) authorName = p.username;
+              }
+              lastPostObj = {
+                tid: top.id,
+                subject: top.subject,
+                dateline: formatClassicDate(top.lastPostAt),
+                author: `<a href="/home.php?mod=space&username=${encodeURIComponent(authorName)}">${escapeHtml(authorName)}</a>`,
+              };
+            }
+          } catch {
+            // Keep empty lastPostObj so Discuz! renders "从未"
+          }
           forumlist[String(board.id)] = {
             fid: board.id,
             name: board.name,
@@ -100,12 +210,7 @@ export async function buildClassicViewModel(input: {
             folder: '',
             redirect: '',
             extra: {},
-            lastpost: {
-              tid: 0,
-              subject: '',
-              dateline: formatClassicDate(board.updatedAt),
-              author: '',
-            },
+            lastpost: lastPostObj,
           };
         }
         catlist[String(cat.id)] = {
@@ -115,6 +220,7 @@ export async function buildClassicViewModel(input: {
           forumcolumns: 0,
           forumcolwidth: '',
           collapseimg: 'collapsed_no.gif',
+          collapseicon: '_no',
           moderators: '',
           extra: {},
         };
@@ -123,7 +229,7 @@ export async function buildClassicViewModel(input: {
 
     return {
       template: 'forum/discuz',
-      navtitle: 'Forum',
+      navtitle: '论坛',
       announcements: '',
       todayposts: totalToday,
       postdata: { '0': 0 },
@@ -141,6 +247,7 @@ export async function buildClassicViewModel(input: {
     const fid = Number.parseInt(rawFid ?? '0', 10);
     const page = Math.max(1, Number.parseInt(rawPage ?? '1', 10) || 1);
     let forumName = `Forum #${fid}`;
+    let parentCatHtml = '';
     let forumDesc = '';
     let threadsCount = 0;
     let postsCount = 0;
@@ -155,11 +262,36 @@ export async function buildClassicViewModel(input: {
         threadsCount = forum.threadsCount;
         postsCount = forum.postsCount;
         todayPosts = forum.todayPostsCount;
+        if (forum.parentId) {
+          try {
+            const parent = await forumService.getForum(forum.parentId);
+            parentCatHtml = `<em>&rsaquo;</em> <a href="/forum.php?gid=${parent.id}">${escapeHtml(parent.name)}</a>`;
+          } catch {
+            // Omit parent crumb if unavailable
+          }
+        }
         const listed = await forumService.listThreads({ forumId: fid, page, pageSize: 20 });
+
+        const uids = new Set<number>();
         for (const t of listed.items) {
-          const authorLabel = t.authorId ? `user_${t.authorId}` : 'Guest';
+          if (t.authorId) uids.add(t.authorId);
+          if (t.lastPosterId) uids.add(t.lastPosterId);
+        }
+        const profiles =
+          userProfileStore && uids.size > 0
+            ? await userProfileStore.findPublicProfilesByIds([...uids])
+            : new Map<number, PublicUserProfile>();
+
+        for (const t of listed.items) {
+          const authorProfile = t.authorId ? profiles.get(t.authorId) : undefined;
+          const lastProfile = t.lastPosterId ? profiles.get(t.lastPosterId) : authorProfile;
+          const authorLabel =
+            authorProfile?.username ?? (t.authorId ? `user_${t.authorId}` : 'Guest');
+          const lastLabel =
+            lastProfile?.username ?? (t.lastPosterId ? `user_${t.lastPosterId}` : authorLabel);
           threadlist.push({
             tid: t.id,
+            icontid: t.id,
             fid: t.forumId,
             subject: t.subject,
             author: authorLabel,
@@ -167,15 +299,16 @@ export async function buildClassicViewModel(input: {
             dateline: formatClassicDate(t.createdAt),
             views: t.viewsCount,
             replies: t.repliesCount,
-            lastposter: t.lastPosterId ? `user_${t.lastPosterId}` : authorLabel,
-            lastposterenc: encodeURIComponent(
-              t.lastPosterId ? `user_${t.lastPosterId}` : authorLabel,
-            ),
+            allreplies: t.repliesCount,
+            lastposter: lastLabel,
+            lastposterenc: encodeURIComponent(lastLabel),
             lastpost: formatClassicDate(t.lastPostAt),
             displayorder: t.pinScope !== 'none' ? 1 : 0,
             digest: t.isFeatured ? 1 : 0,
             special: 0,
             attachment: 0,
+            icon: -1,
+            stamp: -1,
             folder: 'common',
             id: `normalthread_${t.id}`,
             typehtml: '',
@@ -197,10 +330,13 @@ export async function buildClassicViewModel(input: {
       fid,
       page,
       multipage: '',
-      navigation: '',
+      navigation: `${parentCatHtml} <em>&rsaquo;</em> <a href="/forum.php?mod=forumdisplay&fid=${fid}">${escapeHtml(forumName)}</a>`,
       subexists: false,
       sublist: [],
       forum_threadcount: threadlist.length,
+      fastpost: auth.userId !== null ? 1 : 0,
+      allowfastpost: auth.userId !== null ? 1 : 0,
+      allowpost: auth.userId !== null ? 1 : 0,
       G: {
         ...baseG,
         fid,
@@ -212,7 +348,10 @@ export async function buildClassicViewModel(input: {
           threads: threadsCount,
           posts: postsCount,
           todayposts: todayPosts,
+          rank: 1,
+          oldrank: 1,
           status: 1,
+          ismoderator: isModerator ? 1 : 0,
           picstyle: 0,
           allowspecialonly: 0,
           threadtypes: {},
@@ -233,6 +372,7 @@ export async function buildClassicViewModel(input: {
     let views = 0;
     let replies = 0;
     let authorId = 0;
+    let authorUsername = 'Guest';
     let isLocked = false;
     const postlist: Record<string, Record<string, unknown>> = {};
 
@@ -252,12 +392,31 @@ export async function buildClassicViewModel(input: {
           // Keep fallback forumName
         }
         const listed = await forumService.listPosts({ threadId: tid, page, pageSize: 20 });
+
+        const uids = new Set<number>();
+        if (authorId > 0) uids.add(authorId);
+        for (const p of listed.items) {
+          if (p.authorId) uids.add(p.authorId);
+        }
+        const profiles =
+          userProfileStore && uids.size > 0
+            ? await userProfileStore.findPublicProfilesByIds([...uids])
+            : new Map<number, PublicUserProfile>();
+
+        if (authorId > 0) {
+          authorUsername = profiles.get(authorId)?.username ?? `user_${authorId}`;
+        }
+
         for (const post of listed.items) {
           const rendered = await forumService.renderPostForViewer(post, {
             userId: auth.userId,
             roleSlugs: auth.roleSlugs,
           });
-          const authorName = post.authorId ? `user_${post.authorId}` : 'Guest';
+          const profile = post.authorId ? profiles.get(post.authorId) : undefined;
+          const authorName =
+            profile?.username ?? (post.authorId ? `user_${post.authorId}` : 'Guest');
+          const roleMeta = roleTitleForProfile(profile);
+          const uid = post.authorId ?? 0;
           postlist[String(post.id)] = {
             pid: post.id,
             tid: post.threadId,
@@ -266,21 +425,28 @@ export async function buildClassicViewModel(input: {
             position: post.position,
             number: post.position,
             author: authorName,
-            authorid: post.authorId ?? 0,
+            authorid: uid,
             username: authorName,
+            usernameenc: encodeURIComponent(authorName),
+            avatar:
+              uid > 0
+                ? `<img src="/api/v1/users/${uid}/avatar?size=middle" alt="${escapeHtml(authorName)}" />`
+                : '',
             subject: post.subject,
             message: rendered.html,
             dateline: formatClassicDate(post.createdAt),
             anonymous: post.isAnonymous ? 1 : 0,
             status: 0,
-            groupid: 4,
-            adminid: 0,
-            posts: 1,
-            threads: 1,
+            memberstatus: 0,
+            invisible: 0,
+            groupid: roleMeta.groupid,
+            adminid: roleMeta.adminid,
+            posts: profile?.postsCount ?? 1,
+            threads: profile?.threadsCount ?? 1,
             credits: 0,
-            authortitle: 'Member',
-            stars: 1,
-            signature: '',
+            authortitle: roleMeta.title,
+            stars: roleMeta.stars,
+            signature: profile?.signatureRaw ?? '',
             attachments: {},
           };
         }
@@ -294,10 +460,11 @@ export async function buildClassicViewModel(input: {
       fid,
       subject: threadSubject,
       short_subject: threadSubject,
-      author: authorId ? `user_${authorId}` : 'Guest',
+      author: authorUsername,
       authorid: authorId,
       views,
       replies,
+      allreplies: replies,
       displayorder: 0,
       digest: 0,
       closed: isLocked ? 1 : 0,
@@ -313,15 +480,25 @@ export async function buildClassicViewModel(input: {
       tid,
       page,
       multipage: '',
-      navigation: '',
+      navigation: `<em>&rsaquo;</em> <a href="/forum.php?mod=forumdisplay&fid=${fid}">${escapeHtml(forumName)}</a>`,
       upnavlink: `/forum.php?mod=forumdisplay&fid=${fid}`,
+      showavatars: 1,
       allowpostreply: isLocked ? 0 : 1,
+      allowfastpost: auth.userId !== null && !isLocked ? 1 : 0,
+      fastpost: auth.userId !== null && !isLocked ? 1 : 0,
+      postno: {
+        '0': '楼',
+        '1': '楼主',
+        '2': '沙发',
+        '3': '板凳',
+        '4': '地板',
+      },
       postlist,
       G: {
         ...baseG,
         fid,
         tid,
-        forum: { fid, name: forumName, status: 1 },
+        forum: { fid, name: forumName, status: 1, ismoderator: isModerator ? 1 : 0 },
         thread: threadObj,
         forum_thread: threadObj,
       },
@@ -331,7 +508,7 @@ export async function buildClassicViewModel(input: {
   if (classicRoute.script === 'member') {
     return {
       template: 'member/login',
-      navtitle: 'Sign In',
+      navtitle: '登录',
       loginhash: 'L0001',
       seccodecheck: 0,
       secqaacheck: 0,
@@ -342,8 +519,8 @@ export async function buildClassicViewModel(input: {
   if (classicRoute.script === 'search') {
     return {
       template: 'search/forum',
-      navtitle: 'Search',
-      slist: ['<li><a href="/search.php?mod=forum" class="a">Forum</a></li>'],
+      navtitle: '搜索',
+      slist: ['<li><a href="/search.php?mod=forum" class="a">帖子</a></li>'],
       G: baseG,
     };
   }
@@ -351,7 +528,7 @@ export async function buildClassicViewModel(input: {
   if (classicRoute.script === 'portal') {
     return {
       template: 'portal/index',
-      navtitle: 'Portal',
+      navtitle: '门户',
       G: baseG,
     };
   }
@@ -359,7 +536,7 @@ export async function buildClassicViewModel(input: {
   if (classicRoute.script === 'home') {
     return {
       template: 'portal/index',
-      navtitle: 'Space',
+      navtitle: '家园',
       G: baseG,
     };
   }

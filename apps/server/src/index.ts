@@ -682,6 +682,7 @@ export async function createServer(options: CreateServerOptions = {}) {
     themeRegistry,
     ...(themeStore !== undefined ? { themeStore } : {}),
     ...(adminStore !== undefined ? { adminStore } : {}),
+    ...(userProfileStore !== undefined ? { userProfileStore } : {}),
     ...(resolvedPhpHostClient !== undefined ? { phpHostClient: resolvedPhpHostClient } : {}),
     ...(phpHostUrlForHealth !== undefined ? { phpHostBaseUrl: phpHostUrlForHealth } : {}),
     ...(vendorImportMap !== undefined ? { vendorImportMap } : {}),
