@@ -40,6 +40,45 @@ export interface StranglerGatewayOptions {
 }
 
 const MOBILE_UA_RE = /Mobile|Android|iPhone|iPad|iPod/i;
+const SAFE_CLASSIC_TPL_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+const CLASSIC_TPL_COOKIE_NAME = 'classic_tpl';
+
+function resolveClassicTplSelection(
+  classicRoute: ClassicRoute,
+  cookies: Readonly<Record<string, string>>,
+): { readonly tplDir?: string; readonly setCookieHeader?: string } {
+  const { tpl: queryTpl } = classicRoute.params;
+  if (queryTpl !== undefined) {
+    if (queryTpl === '' || queryTpl === 'default') {
+      return {
+        tplDir: 'template/default',
+        setCookieHeader: `${CLASSIC_TPL_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax`,
+      };
+    }
+    if (SAFE_CLASSIC_TPL_ID_RE.test(queryTpl)) {
+      return {
+        tplDir: `template/${queryTpl}`,
+        setCookieHeader: `${CLASSIC_TPL_COOKIE_NAME}=${encodeURIComponent(queryTpl)}; Path=/; Max-Age=86400; SameSite=Lax`,
+      };
+    }
+  }
+
+  const cookieTpl = cookies[CLASSIC_TPL_COOKIE_NAME];
+  if (cookieTpl && cookieTpl !== 'default' && SAFE_CLASSIC_TPL_ID_RE.test(cookieTpl)) {
+    return { tplDir: `template/${cookieTpl}` };
+  }
+
+  const { CLASSIC_TPL_DIR: rawEnvTpl } = process.env;
+  const envTpl = rawEnvTpl?.trim();
+  if (envTpl) {
+    const bare = envTpl.startsWith('template/') ? envTpl.slice('template/'.length) : envTpl;
+    if (SAFE_CLASSIC_TPL_ID_RE.test(bare)) {
+      return { tplDir: `template/${bare}` };
+    }
+  }
+
+  return {};
+}
 
 function getFallbackGuestAuth(request: FastifyRequest): RequestAuthContext {
   if (request.auth) {
@@ -109,6 +148,7 @@ async function dispatchToPhpHost(
   const mode = classicRoute.script === 'plugin' ? 'run-plugin' : 'render-template';
   const auth = getFallbackGuestAuth(request);
   const cookies = filterCookiesForPhp(parseCookieHeader(request.headers.cookie));
+  const classicTpl = resolveClassicTplSelection(classicRoute, cookies);
 
   let tsPluginHooks: Record<string, string> | undefined;
   let viewModel: Record<string, unknown> | undefined;
@@ -172,6 +212,7 @@ async function dispatchToPhpHost(
     classicRoute,
     headers: normalizeHeadersForPhp(request.headers),
     cookies,
+    ...(classicTpl.tplDir !== undefined ? { tplDir: classicTpl.tplDir } : {}),
     ...(rawBody !== undefined ? { body: rawBody } : {}),
     ...(viewModel !== undefined ? { viewModel } : {}),
     ...(tsPluginHooks !== undefined ? { tsPluginHooks } : {}),
@@ -292,8 +333,11 @@ async function dispatchToPhpHost(
     }
     reply.header(lower, v);
   }
-  if (setCookieHeaders.length > 0) {
-    reply.header('set-cookie', [...setCookieHeaders]);
+  const allCookies = classicTpl.setCookieHeader
+    ? [...setCookieHeaders, classicTpl.setCookieHeader]
+    : [...setCookieHeaders];
+  if (allCookies.length > 0) {
+    reply.header('set-cookie', allCookies);
   }
 
   if (!bridgeRes.ok && bridgeRes.body === undefined) {

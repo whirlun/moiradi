@@ -192,4 +192,55 @@ describe('Strangler-Fig 3-Mode Gateway', () => {
       await app.close();
     }
   });
+
+  it('passes validated third-party Classic tplDir via ?tpl= query, persists classic_tpl cookie, and resets on ?tpl=default', async () => {
+    const mockPhp = createMockPhpHost();
+    const { app } = await createServer({
+      renderMode: 'all-classic',
+      phpHostClient: mockPhp.client,
+    });
+
+    try {
+      const selectRes = await app.inject({
+        method: 'GET',
+        url: '/forum.php?tpl=custom_theme',
+      });
+      expect(selectRes.statusCode).toBe(200);
+      expect(mockPhp.captured[0]?.style.tplDir).toBe('template/custom_theme');
+      const setCookie = selectRes.headers['set-cookie'];
+      const cookieList = Array.isArray(setCookie) ? setCookie : setCookie ? [setCookie] : [];
+      expect(cookieList.some((c) => c.startsWith('classic_tpl=custom_theme;'))).toBe(true);
+
+      // Follow-up request persists via classic_tpl cookie
+      const persistedRes = await app.inject({
+        method: 'GET',
+        url: '/forum.php?mod=forumdisplay&fid=2',
+        headers: { cookie: 'classic_tpl=custom_theme' },
+      });
+      expect(persistedRes.statusCode).toBe(200);
+      expect(mockPhp.captured[1]?.style.tplDir).toBe('template/custom_theme');
+
+      // Reset via ?tpl=default clears cookie and restores default
+      const resetRes = await app.inject({
+        method: 'GET',
+        url: '/forum.php?tpl=default',
+        headers: { cookie: 'classic_tpl=custom_theme' },
+      });
+      expect(resetRes.statusCode).toBe(200);
+      expect(mockPhp.captured[2]?.style.tplDir).toBe('template/default');
+      const resetCookie = resetRes.headers['set-cookie'];
+      const resetList = Array.isArray(resetCookie) ? resetCookie : resetCookie ? [resetCookie] : [];
+      expect(resetList.some((c) => c.startsWith('classic_tpl=; Path=/; Max-Age=0'))).toBe(true);
+
+      // Malicious traversal query is ignored
+      const evilRes = await app.inject({
+        method: 'GET',
+        url: '/forum.php?tpl=../etc',
+      });
+      expect(evilRes.statusCode).toBe(200);
+      expect(mockPhp.captured[3]?.style.tplDir).toBeUndefined();
+    } finally {
+      await app.close();
+    }
+  });
 });

@@ -41,6 +41,10 @@ export const ContextEnvelopeSchema = z.object({
   }),
   style: z.object({
     styleId: z.number().int().positive(),
+    tplDir: z
+      .string()
+      .regex(/^template\/[a-zA-Z0-9_-]{1,64}$/)
+      .optional(),
     colorScheme: z.string().optional(),
     isMobile: z.boolean(),
     isAjax: z.boolean(),

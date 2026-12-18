@@ -32,6 +32,7 @@ export interface BuildEnvelopeInput {
   readonly cookies: Readonly<Record<string, string>>;
   readonly body?: string;
   readonly styleId?: number;
+  readonly tplDir?: string;
   readonly colorScheme?: string;
   readonly viewModel?: Readonly<Record<string, unknown>>;
   readonly tsPluginHooks?: Readonly<Record<string, string | Readonly<Record<string, string>>>>;
@@ -62,6 +63,7 @@ export function buildContextEnvelope(input: BuildEnvelopeInput): ContextEnvelope
     },
     style: {
       styleId: input.styleId ?? 1,
+      ...(input.tplDir !== undefined ? { tplDir: input.tplDir } : {}),
       ...(input.colorScheme !== undefined ? { colorScheme: input.colorScheme } : {}),
       isMobile: input.classicRoute.isMobile,
       isAjax: input.classicRoute.isAjax,

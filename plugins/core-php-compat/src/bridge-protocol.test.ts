@@ -5,6 +5,7 @@ import {
   BRIDGE_HEADER_SIGNATURE,
   BRIDGE_HEADER_TIMESTAMP,
   type ContextEnvelope,
+  ContextEnvelopeSchema,
   signBridgeRequest,
   verifyBridgeSignature,
 } from './bridge-protocol.js';
@@ -241,5 +242,26 @@ describe('PhpHostClient', () => {
     ]);
     expect(dms).toEqual([expect.objectContaining({ fromUserId: 1, toUserId: 42 })]);
     expect(audits).toEqual([expect.objectContaining({ action: 'legacy.mod.pin', entityId: 99 })]);
+  });
+
+  it('validates optional style.tplDir against path traversal', () => {
+    const valid = ContextEnvelopeSchema.safeParse({
+      ...makeEnvelope(),
+      style: {
+        styleId: 1,
+        tplDir: 'template/custom_theme',
+        isMobile: false,
+        isAjax: false,
+      },
+    });
+    expect(valid.success).toBe(true);
+
+    for (const badTplDir of ['template/../etc', '../evil', 'other/dir', 'template/a/b']) {
+      const invalid = ContextEnvelopeSchema.safeParse({
+        ...makeEnvelope(),
+        style: { styleId: 1, tplDir: badTplDir, isMobile: false, isAjax: false },
+      });
+      expect(invalid.success).toBe(false);
+    }
   });
 });
