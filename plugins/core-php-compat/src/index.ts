@@ -40,6 +40,6 @@ export const phpCompatPlugin = definePlugin({
   },
 
   boot(ctx) {
-    ctx.logger.info('PHP Compatibility Host plugin booted (Phase 0 skeleton)');
+    ctx.logger.info('PHP Compatibility Host plugin booted');
   },
 });

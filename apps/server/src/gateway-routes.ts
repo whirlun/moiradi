@@ -108,12 +108,17 @@ async function dispatchToPhpHost(
     const { fid, tid } = classicRoute.params;
     const fidNum = fid ? Number.parseInt(fid, 10) : Number.NaN;
     const tidNum = tid ? Number.parseInt(tid, 10) : Number.NaN;
+    const diyRegionIds = options.kernel
+      .getRegisteredSlotNames()
+      .filter((name) => name.startsWith('classic.diy.'))
+      .map((name) => name.slice('classic.diy.'.length));
     const collected = await collectTsPluginHooksForClassic({
       resolveLegacySlotHtml: (slotName, viewer) =>
         options.kernel.resolveLegacySlotHtml(slotName, viewer),
       applyHook: (hookName, initialValue, ctx) =>
         options.kernel.applyHook(hookName, initialValue, ctx),
       classicRoute,
+      ...(diyRegionIds.length > 0 ? { diyRegionIds } : {}),
       viewer: {
         userId: auth.userId,
         username: auth.username || null,
@@ -129,6 +134,13 @@ async function dispatchToPhpHost(
     }
   }
 
+  const rawBody =
+    typeof request.body === 'string'
+      ? request.body
+      : request.body !== undefined && request.body !== null
+        ? JSON.stringify(request.body)
+        : undefined;
+
   const envelope = buildContextEnvelope({
     mode,
     auth,
@@ -137,7 +149,7 @@ async function dispatchToPhpHost(
     classicRoute,
     headers: normalizeHeadersForPhp(request.headers),
     cookies,
-    ...(typeof request.body === 'string' ? { body: request.body } : {}),
+    ...(rawBody !== undefined ? { body: rawBody } : {}),
     ...(tsPluginHooks !== undefined ? { tsPluginHooks } : {}),
   });
 
@@ -265,6 +277,16 @@ export function registerStranglerGateway(
   app: FastifyInstance,
   options: StranglerGatewayOptions,
 ): void {
+  if (!app.hasContentTypeParser('application/x-www-form-urlencoded')) {
+    app.addContentTypeParser(
+      'application/x-www-form-urlencoded',
+      { parseAs: 'string', bodyLimit: 16 * 1024 * 1024 },
+      (_req, body, done) => {
+        done(null, body);
+      },
+    );
+  }
+
   app.setNotFoundHandler(async (request, reply) => {
     if (
       request.url.startsWith('/api/') ||
