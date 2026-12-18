@@ -104,6 +104,319 @@ if (!function_exists('cutstr')) {
     }
 }
 
+if (!function_exists('formhash')) {
+    function formhash(string $specialadd = ''): string
+    {
+        return (string) ($GLOBALS['_G']['formhash'] ?? '');
+    }
+}
+
+if (!function_exists('avatar')) {
+    function avatar(
+        int $uid,
+        string $size = 'middle',
+        bool $returnsrc = false,
+        bool $real = false,
+        bool $static = false,
+        string $ucenterurl = ''
+    ): string {
+        $safeSize = in_array($size, ['small', 'middle', 'big'], true) ? $size : 'middle';
+        $url = '/api/v1/users/' . max(0, $uid) . '/avatar?size=' . $safeSize;
+        if ($returnsrc) {
+            return $url;
+        }
+        return '<img src="' . htmlspecialchars($url, ENT_QUOTES, 'UTF-8') . '" alt="avatar" />';
+    }
+}
+
+if (!function_exists('random')) {
+    function random(int $length, int $numeric = 0): string
+    {
+        $length = max(1, min(256, $length));
+        $chars = $numeric === 1
+            ? '0123456789'
+            : '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+        $max = strlen($chars) - 1;
+        $out = '';
+        for ($i = 0; $i < $length; $i++) {
+            $out .= $chars[random_int(0, $max)];
+        }
+        return $out;
+    }
+}
+
+if (!function_exists('dunserialize')) {
+    /**
+     * Safe Discuz! unserialize wrapper with `allowed_classes => false` to prevent
+     * PHP Object Injection (POP chain) exploits from untrusted DB/cache blobs.
+     */
+    function dunserialize(mixed $data): mixed
+    {
+        if (!is_string($data) || $data === '') {
+            return is_array($data) ? $data : false;
+        }
+        $result = @unserialize($data, ['allowed_classes' => false]);
+        return $result !== false || $data === 'b:0;' ? $result : false;
+    }
+}
+
+if (!function_exists('dnumber')) {
+    function dnumber(int|float|string $number): string
+    {
+        $n = (float) $number;
+        if ($n >= 10000) {
+            return round($n / 10000, 1) . '万';
+        }
+        return (string) (int) $n;
+    }
+}
+
+if (!function_exists('sizecount')) {
+    function sizecount(int|float $size): string
+    {
+        if ($size >= 1073741824) {
+            return round($size / 1073741824, 2) . ' GB';
+        }
+        if ($size >= 1048576) {
+            return round($size / 1048576, 2) . ' MB';
+        }
+        if ($size >= 1024) {
+            return round($size / 1024, 2) . ' KB';
+        }
+        return (int) $size . ' Bytes';
+    }
+}
+
+if (!function_exists('dstrlen')) {
+    function dstrlen(string $str): int
+    {
+        return mb_strlen($str, 'UTF-8');
+    }
+}
+
+if (!function_exists('strexists')) {
+    function strexists(string $string, string $find): bool
+    {
+        return $find !== '' && str_contains($string, $find);
+    }
+}
+
+if (!function_exists('diconv')) {
+    function diconv(string $str, string $inCharset, string $outCharset = 'UTF-8', bool $forceTable = false): string
+    {
+        if (strcasecmp($inCharset, $outCharset) === 0 || $str === '') {
+            return $str;
+        }
+        if (function_exists('mb_convert_encoding')) {
+            return (string) mb_convert_encoding($str, $outCharset, $inCharset);
+        }
+        return $str;
+    }
+}
+
+if (!function_exists('dimplode')) {
+    /**
+     * @param array<mixed> $array
+     */
+    function dimplode(array $array): string
+    {
+        if ($array === []) {
+            return '0';
+        }
+        return implode(',', array_map(static fn ($v): string => (string) DB::quote(is_scalar($v) ? $v : '', true), $array));
+    }
+}
+
+if (!function_exists('daddslashes')) {
+    /**
+     * @param string|array<mixed> $string
+     * @return string|array<mixed>
+     */
+    function daddslashes(string|array $string, int $force = 1): string|array
+    {
+        if (is_array($string)) {
+            $out = [];
+            foreach ($string as $k => $v) {
+                $out[$k] = is_string($v) || is_array($v) ? daddslashes($v, $force) : $v;
+            }
+            return $out;
+        }
+        return addslashes($string);
+    }
+}
+
+if (!function_exists('dstripslashes')) {
+    /**
+     * @param string|array<mixed> $string
+     * @return string|array<mixed>
+     */
+    function dstripslashes(string|array $string): string|array
+    {
+        if (is_array($string)) {
+            $out = [];
+            foreach ($string as $k => $v) {
+                $out[$k] = is_string($v) || is_array($v) ? dstripslashes($v) : $v;
+            }
+            return $out;
+        }
+        return stripslashes($string);
+    }
+}
+
+if (!function_exists('loadcache')) {
+    /**
+     * @param string|list<string> $cachenames
+     */
+    function loadcache(string|array $cachenames, bool $force = false): bool
+    {
+        if (!isset($GLOBALS['_G']['cache']) || !is_array($GLOBALS['_G']['cache'])) {
+            $GLOBALS['_G']['cache'] = [];
+        }
+        $names = is_array($cachenames) ? $cachenames : [$cachenames];
+        foreach ($names as $name) {
+            if (!is_string($name) || $name === '') {
+                continue;
+            }
+            if (!$force && array_key_exists($name, $GLOBALS['_G']['cache'])) {
+                continue;
+            }
+            $GLOBALS['_G']['cache'][$name] = [];
+        }
+        return true;
+    }
+}
+
+if (!function_exists('memory')) {
+    /**
+     * In-request memory cache shim (`get`, `set`, `rm`, `check`).
+     */
+    function memory(string $cmd, string $key = '', mixed $value = '', int $ttl = 0, string $prefix = ''): mixed
+    {
+        if (!isset($GLOBALS['__MOIRADI_MEMCACHE']) || !is_array($GLOBALS['__MOIRADI_MEMCACHE'])) {
+            $GLOBALS['__MOIRADI_MEMCACHE'] = [];
+        }
+        $fullKey = $prefix . $key;
+        return match ($cmd) {
+            'check' => 'moiradi',
+            'get' => $GLOBALS['__MOIRADI_MEMCACHE'][$fullKey] ?? false,
+            'set' => ($GLOBALS['__MOIRADI_MEMCACHE'][$fullKey] = $value) !== null,
+            'rm' => (function () use ($fullKey): bool {
+                unset($GLOBALS['__MOIRADI_MEMCACHE'][$fullKey]);
+                return true;
+            })(),
+            default => false,
+        };
+    }
+}
+
+if (!function_exists('multi')) {
+    /**
+     * Minimal Discuz! `multi()` pagination HTML builder.
+     */
+    function multi(
+        int $num,
+        int $perpage,
+        int $curpage,
+        string $mpurl,
+        int $maxpages = 0,
+        int $page = 10
+    ): string {
+        if ($num <= $perpage || $perpage <= 0) {
+            return '';
+        }
+        $totalPages = (int) ceil($num / $perpage);
+        if ($maxpages > 0) {
+            $totalPages = min($totalPages, $maxpages);
+        }
+        $curpage = max(1, min($totalPages, $curpage));
+        $sep = str_contains($mpurl, '?') ? '&' : '?';
+        $parts = ['<div class="pg">'];
+        for ($i = 1; $i <= min($totalPages, $page); $i++) {
+            $href = htmlspecialchars($mpurl . $sep . 'page=' . $i, ENT_QUOTES, 'UTF-8');
+            $parts[] = $i === $curpage
+                ? '<strong>' . $i . '</strong>'
+                : '<a href="' . $href . '">' . $i . '</a>';
+        }
+        $parts[] = '</div>';
+        return implode('', $parts);
+    }
+}
+
+if (!function_exists('libfile')) {
+    /**
+     * Resolves a Discuz! `source/<folder>/<name>.php` file strictly inside `MOIRADI_LEGACY_ROOT`.
+     */
+    function libfile(string $libname, string $folder = ''): string
+    {
+        $legacyRoot = (string) ($GLOBALS['__MOIRADI_LEGACY_ROOT'] ?? getenv('MOIRADI_LEGACY_ROOT') ?: '');
+        $realRoot = $legacyRoot !== '' ? realpath($legacyRoot) : false;
+        if ($realRoot === false) {
+            throw new RuntimeException('LEGACY_ROOT_NOT_MOUNTED: Cannot resolve libfile.');
+        }
+
+        $folder = trim($folder, '/');
+        if ($folder !== '' && preg_match('/^[a-zA-Z0-9_\/]+$/', $folder) !== 1) {
+            throw new InvalidArgumentException('Invalid libfile folder.');
+        }
+
+        $parts = explode('/', $libname, 2);
+        if (count($parts) === 2) {
+            [$prefix, $name] = $parts;
+            $relPath = 'source/' . ($folder !== '' ? $folder . '/' : '') . $prefix . '_' . $name . '.php';
+        } else {
+            $relPath = 'source/' . ($folder !== '' ? $folder . '/' : '') . $libname . '.php';
+        }
+        if (str_contains($relPath, '..') || preg_match('/^[a-zA-Z0-9_\/.]+$/', $relPath) !== 1) {
+            throw new InvalidArgumentException('Invalid libfile path.');
+        }
+
+        $fullPath = $realRoot . '/' . $relPath;
+        $realFile = is_file($fullPath) ? realpath($fullPath) : false;
+        if ($realFile === false || !str_starts_with($realFile, $realRoot . DIRECTORY_SEPARATOR)) {
+            throw new RuntimeException('LIBFILE_NOT_FOUND: ' . $relPath);
+        }
+        return $realFile;
+    }
+}
+
+if (!function_exists('block_display')) {
+    /**
+     * Read-only Discuz! DIY block renderer (`<!--{block/123}-->`).
+     * Renders cached HTML from `$_G['cache']['blocks'][$bid]` if available; degrades cleanly otherwise.
+     */
+    function block_display(int $bid): void
+    {
+        if ($bid <= 0) {
+            return;
+        }
+        $blocks = $GLOBALS['_G']['cache']['blocks'] ?? null;
+        if (is_array($blocks) && isset($blocks[$bid]) && is_string($blocks[$bid])) {
+            echo $blocks[$bid];
+        }
+    }
+}
+
+if (!function_exists('template')) {
+    /**
+     * Compiles and returns the cached `.tpl.php` path for a Classic Discuz! `.htm` template.
+     */
+    function template(
+        string $file,
+        int $templateid = 0,
+        string $tpldir = '',
+        int $gettplfile = 0,
+        string $primaltpl = ''
+    ): string {
+        $legacyRoot = (string) ($GLOBALS['__MOIRADI_LEGACY_ROOT'] ?? getenv('MOIRADI_LEGACY_ROOT') ?: '/var/www/legacy');
+        $effectiveDir = $tpldir !== '' ? $tpldir : (string) ($GLOBALS['_G']['style']['tpldir'] ?? 'template/default');
+        $sourcePath = TemplateCompiler::resolveSourcePath($file, $legacyRoot, $effectiveDir);
+        if ($gettplfile === 1) {
+            return $sourcePath;
+        }
+        return TemplateCompiler::compileToCache($sourcePath);
+    }
+}
+
 /**
  * Thrown by `showmessage()` to terminate legacy script execution cleanly
  * inside `DiscuzShim::executeBufferedPhp()` without calling `exit`.
