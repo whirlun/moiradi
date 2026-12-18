@@ -867,9 +867,9 @@ if (!function_exists('viewthread_profile_node')) {
         $html = '<div class="tns xg2"><table cellspacing="0" cellpadding="0"><tr>'
             . '<th><p><a href="/forum.php" class="xi2">' . $threads . '</a></p>主题</th>'
             . '<th><p><a href="/forum.php" class="xi2">' . $posts . '</a></p>帖子</th>'
-            . '<td><p><a href="/settings/credits" class="xi2">' . $credits . '</a></p>积分</td>'
+            . '<td><p><a href="home.php?mod=spacecp&ac=credit" class="xi2">' . $credits . '</a></p>积分</td>'
             . '</tr></table></div>'
-            . '<p><em><a href="/settings/profile" class="xi2">' . $title . '</a></em></p>'
+            . '<p><em><a href="home.php?mod=spacecp&ac=usergroup" class="xi2">' . $title . '</a></em></p>'
             . ($stars !== '' ? '<p><span class="fc-l">' . $stars . '</span></p>' : '');
         echo $html;
         return $html;
@@ -934,8 +934,76 @@ if (!class_exists('helper_access', false)) {
     {
         public static function check_module(string $module): bool
         {
-            return in_array($module, ['forum', 'home', 'portal', 'group', 'feed'], true);
+            return in_array($module, ['forum', 'guide', 'home', 'portal', 'group', 'feed'], true);
         }
+    }
+}
+
+if (!function_exists('checkperm')) {
+    function checkperm(string $perm): mixed
+    {
+        return $GLOBALS['_G']['group'][$perm] ?? 0;
+    }
+}
+
+if (!function_exists('getuserprofile')) {
+    function getuserprofile(string $field): mixed
+    {
+        return $GLOBALS['_G']['member'][$field] ?? 0;
+    }
+}
+
+if (!function_exists('makecreditlog')) {
+    /**
+     * @param array<string, mixed> $log
+     * @param array<string, mixed> $otherinfo
+     * @return array<string, mixed>
+     */
+    function makecreditlog(array $log, array $otherinfo = []): array
+    {
+        return array_merge([
+            'operation' => '',
+            'optype' => (string) ($log['title'] ?? '积分变动'),
+            'title' => (string) ($log['title'] ?? '积分变动'),
+            'credit' => (string) ($log['credit'] ?? ''),
+            'opinfo' => (string) ($log['text'] ?? ''),
+            'text' => (string) ($log['text'] ?? ''),
+            'dateline' => (string) ($log['dateline'] ?? ''),
+        ], $log);
+    }
+}
+
+if (!function_exists('dimplode')) {
+    /** @param array<mixed> $array */
+    function dimplode(array $array): string
+    {
+        if ($array === []) {
+            return '0';
+        }
+        return "'" . implode("','", array_map(static fn (mixed $v): string => addslashes((string) $v), $array)) . "'";
+    }
+}
+
+if (!function_exists('allowverify')) {
+    function allowverify(): bool
+    {
+        return false;
+    }
+}
+
+if (!function_exists('ckfollow')) {
+    function ckfollow(int $uid): bool
+    {
+        return false;
+    }
+}
+
+if (!function_exists('swapclass')) {
+    function swapclass(string $classname): string
+    {
+        static $swap = false;
+        $swap = !$swap;
+        return $swap ? $classname : '';
     }
 }
 

@@ -760,6 +760,16 @@ $ajaxPostModal = DiscuzShim::dispatch('route', [
     'request' => ['method' => 'GET', 'url' => '/forum.php?mod=post&action=newthread&fid=2&inajax=1', 'script' => 'forum', 'mod' => 'post', 'query' => ['mod' => 'post', 'action' => 'newthread', 'fid' => '2', 'inajax' => '1'], 'headers' => [], 'cookies' => []],
     'style' => ['styleId' => 1, 'isMobile' => false, 'isAjax' => true],
 ], new SideEffectCollector(), null);
-assert($ajaxPostModal['ok'] === true && $ajaxPostModal['status'] === 200 && str_contains((string) $ajaxPostModal['body'], '/f/2/new'), 'Expected 200 XML modal linking to /f/2/new');
+assert($ajaxPostModal['ok'] === true && $ajaxPostModal['status'] === 200 && str_contains((string) $ajaxPostModal['body'], 'classicpostmodal'), 'Expected 200 XML modal with Classic posting form');
+
+$diyHelpScript = DiscuzShim::dispatch('route', [
+    'auth' => ['userId' => 1, 'username' => 'admin', 'primaryRoleId' => 1, 'adminRole' => 1, 'formhash' => 'a1b2c3d4', 'sessionId' => 's1', 'clientIp' => '127.0.0.1'],
+    'request' => ['method' => 'GET', 'url' => '/misc.php?mod=diyhelp&action=get&type=index', 'script' => 'misc', 'mod' => 'diyhelp', 'query' => ['mod' => 'diyhelp', 'action' => 'get', 'type' => 'index'], 'headers' => [], 'cookies' => []],
+    'style' => ['styleId' => 1, 'isMobile' => false, 'isAjax' => false],
+], new SideEffectCollector(), null);
+assert($diyHelpScript['ok'] === true && str_contains($diyHelpScript['contentType'], 'javascript'), 'Expected 200 JS from non-ajax misc.php?mod=diyhelp');
+assert(helper_access::check_module('guide') === true, 'Expected guide module enabled in helper_access');
+$compiledEvalLang = TemplateCompiler::compileSource("<!--{eval \$_G['home_tpl_titles'] = array('{lang pm}');}-->\n\$lang['guide_'.\$view]");
+assert(!str_contains($compiledEvalLang, '<?php echo lang') && str_contains($compiledEvalLang, "\$lang['guide_'.\$view] ?? ''"), 'Expected {eval} with nested {lang} and concat subscript to compile cleanly: ' . $compiledEvalLang);
 
 echo "All PHP shim tests passed!\n";

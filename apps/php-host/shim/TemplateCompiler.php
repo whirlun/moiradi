@@ -77,7 +77,7 @@ final class TemplateCompiler
             throw new RuntimeException('Failed to create template cache directory.');
         }
 
-        $cacheKey = hash('sha256', 'v7:' . $sourcePath);
+        $cacheKey = hash('sha256', 'v8:' . $sourcePath);
         $compiledPath = rtrim($dir, '/') . '/' . $cacheKey . '.tpl.php';
         $srcMtime = (int) (filemtime($sourcePath) ?: 0);
         $cacheMtime = is_file($compiledPath) ? (int) (filemtime($compiledPath) ?: 0) : 0;
@@ -174,6 +174,41 @@ final class TemplateCompiler
             $template
         );
 
+        // 4b. Inline eval & echo directives (MUST run BEFORE `{lang}` so `{eval ... '{lang key}'}` stays valid PHP)
+        // Supports Discuz! `{eval}...{/eval}`, multiline `{eval\n...\n}`, and single-line `{eval ...}`.
+        $template = (string) preg_replace_callback(
+            '/\{eval\}(.*?)\{\/eval\}/is',
+            static function (array $m): string {
+                $body = str_replace(['<!--', '-->'], '', $m[1]);
+                $body = self::resolveEvalLang($body);
+                return '<?php ' . self::quoteArrayKeys(trim($body)) . ' ?>';
+            },
+            $template
+        );
+        $template = (string) preg_replace_callback(
+            '/\{eval[ \t]*\r?\n(.*?)\r?\n[ \t]*\}/is',
+            static function (array $m): string {
+                $body = trim(self::resolveEvalLang($m[1]));
+                $suffix = ($body === '' || str_ends_with($body, ';') || str_ends_with($body, '{') || str_ends_with($body, '}')) ? '' : ';';
+                return '<?php ' . self::quoteArrayKeys($body) . $suffix . ' ?>';
+            },
+            $template
+        );
+        $template = (string) preg_replace_callback(
+            '/\{eval[ \t]+((?:[^{}\r\n]|\{[^{}\r\n]*\})+)\}/i',
+            static function (array $m): string {
+                $body = trim(self::resolveEvalLang($m[1]));
+                $suffix = ($body === '' || str_ends_with($body, ';') || str_ends_with($body, '{') || str_ends_with($body, '}')) ? '' : ';';
+                return '<?php ' . self::quoteArrayKeys($body) . $suffix . ' ?>';
+            },
+            $template
+        );
+        $template = (string) preg_replace_callback(
+            '/\{echo\s+(.+?)\}/is',
+            static fn (array $m): string => '<?php echo ' . self::quoteArrayKeys($m[1]) . '; ?>',
+            $template
+        );
+
         // 5. Language lookup: `{lang template_key}` or `{lang plugin_id:key}`
         $template = (string) preg_replace_callback(
             '/\{lang\s+([a-zA-Z0-9_:\/.-]+)\}/',
@@ -215,17 +250,7 @@ final class TemplateCompiler
         );
         $template = str_ireplace('{/loop}', '<?php } } ?>', $template);
 
-        // 8. Inline eval & echo directives
-        $template = (string) preg_replace_callback(
-            '/\{eval\s+(.+?)\}/is',
-            static fn (array $m): string => '<?php ' . self::quoteArrayKeys($m[1]) . '; ?>',
-            $template
-        );
-        $template = (string) preg_replace_callback(
-            '/\{echo\s+(.+?)\}/is',
-            static fn (array $m): string => '<?php echo ' . self::quoteArrayKeys($m[1]) . '; ?>',
-            $template
-        );
+        // 8. (Inline eval & echo handled in step 4b above)
 
         // 9. Helper call tags: `{avatar($uid, 'small')}` and `{date($ts, 'u')}`
         $template = (string) preg_replace_callback(
@@ -273,7 +298,7 @@ final class TemplateCompiler
                     $rebuilt .= $segment;
                 } else {
                     $rebuilt .= (string) preg_replace_callback(
-                        '/(\$[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*(?:\[(?:[a-zA-Z0-9_\'"$-]+|\[[a-zA-Z0-9_\'"$-]+\])+\])*)/',
+                        '/(\$[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*(?:\[(?:[a-zA-Z0-9_\'"$.-]+|\[[a-zA-Z0-9_\'"$-]+\])+\])*)/',
                         static fn (array $m): string => '<?php echo ' . self::quoteArrayKeys($m[1]) . ' ?? \'\'; ?>',
                         $segment
                     );
@@ -283,6 +308,39 @@ final class TemplateCompiler
         }
 
         return "<?php if (!defined('IN_DISCUZ')) { exit('Access Denied'); } ?>\n" . $template;
+    }
+
+    /**
+     * Resolves `{lang ...}` placeholders nested inside `{eval ...}` blocks at compile time
+     * (matching Discuz! `class_template.php` behavior for `array('{lang pm}')` and `array({lang timezone})`).
+     */
+    private static function resolveEvalLang(string $code): string
+    {
+        return (string) preg_replace_callback(
+            '/\{lang\s+([a-zA-Z0-9_:\/.-]+)\}/',
+            static function (array $m): string {
+                $key = $m[1];
+                if ($key === 'timezone') {
+                    $resolved = function_exists('lang') ? lang('template', 'timezone') : 'timezone';
+                    if ($resolved === 'timezone' || !str_contains($resolved, '=>')) {
+                        return "'9999' => '使用系统默认', '0' => '(GMT) UTC', '8' => '(GMT +08:00) 北京, 香港, 台北'";
+                    }
+                    return $resolved;
+                }
+                if (function_exists('lang')) {
+                    if (str_contains($key, ':')) {
+                        [$file, $var] = explode(':', $key, 2);
+                        $val = lang('plugin/' . $file, $var);
+                    } else {
+                        $val = lang('template', $key);
+                    }
+                } else {
+                    $val = $key;
+                }
+                return str_replace(["\\", "'", '"'], ["\\\\", "\\'", '\\"'], $val);
+            },
+            $code
+        );
     }
 
     /**

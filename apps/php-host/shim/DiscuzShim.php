@@ -149,6 +149,13 @@ final class DiscuzShim
                 'sitename' => 'Moiradi',
                 'siteurl' => '/',
                 'version' => 'X3.5',
+                'reglinkname' => '立即注册',
+                'anonymoustext' => '匿名',
+                'homepagestyle' => 0,
+                'homestyle' => 0,
+                'allowviewuserthread' => 1,
+                'creditstrans' => 1,
+                'extcredits' => [],
                 'seohead' => '',
                 'forumstatus' => 1,
                 'portalstatus' => 0,
@@ -203,14 +210,14 @@ final class DiscuzShim
                 ],
                 'mynavs' => [
                     ['available' => 1, 'level' => 0, 'code' => '<a href="/forum.php" style="background-image:url(/static/image/feed/thread_b.png) !important">论坛</a>'],
-                    ['available' => 1, 'level' => 0, 'code' => '<a href="/guide" style="background-image:url(/static/image/feed/guide_b.png) !important">导读</a>'],
-                    ['available' => 1, 'level' => 0, 'code' => '<a href="/bookmarks" style="background-image:url(/static/image/feed/favorite_b.png) !important">收藏</a>'],
+                    ['available' => 1, 'level' => 0, 'code' => '<a href="/forum.php?mod=guide&view=new" style="background-image:url(/static/image/feed/guide_b.png) !important">导读</a>'],
+                    ['available' => 1, 'level' => 0, 'code' => '<a href="/home.php?mod=space&do=favorite" style="background-image:url(/static/image/feed/favorite_b.png) !important">收藏</a>'],
                     ['available' => 1, 'level' => 0, 'code' => '<a href="/search.php" style="background-image:url(/static/image/feed/magic_b.png) !important">搜索</a>'],
-                    ['available' => 1, 'level' => 0, 'code' => '<a href="/settings" style="background-image:url(/static/image/feed/task_b.png) !important">设置</a>'],
+                    ['available' => 1, 'level' => 0, 'code' => '<a href="/home.php?mod=spacecp" style="background-image:url(/static/image/feed/task_b.png) !important">设置</a>'],
                 ],
                 'footernavs' => [
                     ['available' => 1, 'type' => 1, 'level' => 0, 'id' => 'native', 'code' => '<a href="/">现代版</a>'],
-                    ['available' => 1, 'type' => 1, 'level' => 0, 'id' => 'guide', 'code' => '<a href="/guide">导读</a>'],
+                    ['available' => 1, 'type' => 1, 'level' => 0, 'id' => 'guide', 'code' => '<a href="/forum.php?mod=guide&view=new">导读</a>'],
                     ['available' => 1, 'type' => 1, 'level' => 0, 'id' => 'tags', 'code' => '<a href="/tags">标签</a>'],
                 ],
                 'plugins' => ['available' => [], 'spacecp' => []],
@@ -431,12 +438,17 @@ final class DiscuzShim
         }
         if ($script === 'misc' && in_array($mod, ['patch', 'diyhelp', 'ranklist'], true)) {
             $isAjaxReq = (int) ($G['inajax'] ?? 0) === 1;
+            $isScript = $mod === 'diyhelp' && !$isAjaxReq;
             return [
                 'ok' => true,
                 'status' => 200,
-                'contentType' => $isAjaxReq ? 'text/xml; charset=utf-8' : 'text/html; charset=utf-8',
+                'contentType' => $isAjaxReq
+                    ? 'text/xml; charset=utf-8'
+                    : ($isScript ? 'application/javascript; charset=utf-8' : 'text/html; charset=utf-8'),
                 'headers' => new stdClass(),
-                'body' => $isAjaxReq ? '<?xml version="1.0" encoding="utf-8"?><root><![CDATA[]]></root>' : '',
+                'body' => $isAjaxReq
+                    ? '<?xml version="1.0" encoding="utf-8"?><root><![CDATA[]]></root>'
+                    : ($isScript ? '/* moiradi-compat */' : ''),
                 'sideEffects' => $collector->toArray(),
             ];
         }
@@ -445,14 +457,26 @@ final class DiscuzShim
             $tid = max(0, (int) ($queryMap['tid'] ?? 0));
             $action = strtolower((string) ($queryMap['action'] ?? 'newthread'));
             $isAjaxReq = (int) ($G['inajax'] ?? 0) === 1;
-            $targetHref = $action === 'reply' && $tid > 0 ? '/t/' . $tid : ($fid > 0 ? '/f/' . $fid . '/new' : '/');
+            $isReply = $action === 'reply' && $tid > 0;
+            $formAction = $isReply
+                ? '/forum.php?mod=post&amp;action=reply&amp;fid=' . $fid . '&amp;tid=' . $tid . '&amp;replysubmit=yes&amp;inajax=1'
+                : '/forum.php?mod=post&amp;action=newthread&amp;fid=' . $fid . '&amp;topicsubmit=yes&amp;inajax=1';
+            $nativeFallback = $isReply ? '/t/' . $tid : ($fid > 0 ? '/f/' . $fid . '/new' : '/');
+            $subjectRow = $isReply
+                ? ''
+                : '<p class="mbn"><input type="text" name="subject" class="px" style="width:360px" placeholder="请输入主题标题..." required="required" /></p>';
+            $formInner = '<form id="classicpostmodal" method="post" autocomplete="off" action="' . $formAction . '" onsubmit="ajaxpost(\'classicpostmodal\', \'return_classicpost\', \'return_classicpost\', \'onerror\');return false;">'
+                . '<input type="hidden" name="formhash" value="' . htmlspecialchars((string) ($G['formhash'] ?? ''), ENT_QUOTES, 'UTF-8') . '" />'
+                . '<div id="return_classicpost"></div>'
+                . $subjectRow
+                . '<p class="mbn"><textarea name="message" rows="5" cols="50" class="pt" style="width:360px" placeholder="请输入帖子内容..." required="required"></textarea></p>'
+                . '<p class="mtm"><button type="submit" class="pn pnc"><strong>' . ($isReply ? '发表回复' : '发表新帖') . '</strong></button> '
+                . '<a href="' . $nativeFallback . '" class="xi2" style="margin-left:10px">使用现代版高级编辑器</a></p>'
+                . '</form>';
             if ($isAjaxReq) {
-                $modalHtml = '<h3 class="flb"><em>' . ($action === 'reply' ? '回复主题' : '发表新帖') . '</em>'
+                $modalHtml = '<div class="f_c"><h3 class="flb"><em>' . ($isReply ? '回复主题' : '发表新帖') . '</em>'
                     . '<span><a href="javascript:;" class="flbc" onclick="hideWindow(\'newthread\');hideWindow(\'reply\');" title="关闭">关闭</a></span></h3>'
-                    . '<div class="c" style="padding:16px 20px;min-width:340px">'
-                    . '<p style="margin-bottom:12px">请前往编辑器发表内容：</p>'
-                    . '<p><a href="' . $targetHref . '" class="pn pnc" style="display:inline-block;padding:4px 14px;color:#fff;text-decoration:none">'
-                    . ($action === 'reply' ? '打开回复编辑器' : '打开新帖编辑器') . '</a></p></div>';
+                    . '<div class="c" style="padding:14px 18px;min-width:380px">' . $formInner . '</div></div>';
                 return [
                     'ok' => true,
                     'status' => 200,
@@ -462,11 +486,12 @@ final class DiscuzShim
                     'sideEffects' => $collector->toArray(),
                 ];
             }
+            $nonAjaxTarget = $isReply ? '/forum.php?mod=viewthread&tid=' . $tid . '#f_pst' : ($fid > 0 ? '/forum.php?mod=forumdisplay&fid=' . $fid . '#f_pst' : '/forum.php');
             return [
                 'ok' => true,
                 'status' => 302,
                 'contentType' => 'text/html; charset=utf-8',
-                'headers' => ['location' => $targetHref],
+                'headers' => ['location' => $nonAjaxTarget],
                 'body' => '',
                 'sideEffects' => $collector->toArray(),
             ];
@@ -490,9 +515,17 @@ final class DiscuzShim
         // If `viewModel.template` is provided, compile and render the Classic `.htm` template directly
         // with `viewModel` variables bound in scope (injecting `tsPluginHooks` + legacy PHP hooks & DIY regions).
         if ($viewModel !== null && isset($viewModel['template']) && is_string($viewModel['template']) && $viewModel['template'] !== '') {
+            if (isset($viewModel['GET']) && is_array($viewModel['GET'])) {
+                foreach ($viewModel['GET'] as $getKey => $getVal) {
+                    if (is_string($getKey) && preg_match('/^[a-zA-Z0-9_]+$/', $getKey) === 1 && !isset($_GET[$getKey])) {
+                        $_GET[$getKey] = $getVal;
+                        $G['gp_' . $getKey] = $getVal;
+                    }
+                }
+            }
             if (isset($viewModel['G']) && is_array($viewModel['G'])) {
                 foreach ($viewModel['G'] as $gKey => $gVal) {
-                    if (is_string($gKey) && in_array($gKey, ['fid', 'tid', 'forum', 'forum_thread', 'forum_threadlist', 'forum_threadcount', 'thread', 'setting', 'cache', 'member', 'group'], true)) {
+                    if (is_string($gKey) && in_array($gKey, ['fid', 'tid', 'forum', 'forum_thread', 'forum_threadlist', 'forum_threadcount', 'thread', 'setting', 'cache', 'member', 'group', 'notice_structure'], true)) {
                         if (is_array($gVal) && isset($G[$gKey]) && is_array($G[$gKey])) {
                             $G[$gKey] = array_replace_recursive($G[$gKey], $gVal);
                         } else {
@@ -595,6 +628,7 @@ final class DiscuzShim
                         !in_array($__k, ['_G', 'G', '__filePath', '__templateVars', '__k', '__v', 'GLOBALS', '_SERVER', '_GET', '_POST', '_COOKIE', 'this'], true)
                     ) {
                         ${$__k} = $__v;
+                        $GLOBALS[$__k] = $__v;
                     }
                 }
                 include $__filePath;
