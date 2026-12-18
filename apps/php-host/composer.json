@@ -1,0 +1,14 @@
+{
+  "name": "moiradi/php-host",
+  "description": "Moiradi PHP Compatibility Host sidecar for legacy Discuz! X3.5 templates and plugins",
+  "type": "project",
+  "license": "MIT",
+  "require": {
+    "php": ">=8.2",
+    "phpmyadmin/sql-parser": "^5.10"
+  },
+  "config": {
+    "optimize-autoloader": true,
+    "sort-packages": true
+  }
+}

@@ -1,5 +1,6 @@
 # Dependencies & build outputs
 node_modules/
+vendor/
 dist/
 dist-vendor/
 build/
