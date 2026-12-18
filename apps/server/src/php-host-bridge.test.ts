@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MoiradiKernel } from '@moiradi/kernel';
+import type { AdminStore } from '@moiradi/db';
+import { MoiradiKernel, ThemeRegistry } from '@moiradi/kernel';
 import {
   BRIDGE_HEADER_MODE,
   BRIDGE_HEADER_SIGNATURE,
@@ -15,7 +16,9 @@ import {
   signBridgeRequest,
 } from '@moiradi/plugin-php-compat';
 import { definePlugin } from '@moiradi/plugin-sdk';
+import Fastify from 'fastify';
 import { describe, expect, it } from 'vitest';
+import { registerStranglerGateway } from './gateway-routes.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const phpHostDir = path.resolve(__dirname, '../../php-host');
@@ -341,6 +344,246 @@ describe('Node <-> PHP Bridge Cross-Language HMAC & Envelope Interop (Unit 8.1)'
         expect(pharRes.status).toBe(500);
         expect(pharRes.error?.code).toBe('LIFECYCLE_CRON_EXCEPTION');
       } finally {
+        await rm(tmpRoot, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(!hasPhp)(
+    'renders Classic .htm templates end-to-end through Fastify gateway with coexisting TS hooks, legacy PHP hooks, and DIY slots (Unit 8.6)',
+    async () => {
+      const secret = 'cross-lang-unit-8-6-classic';
+      const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'moiradi-e2e-classic-'));
+      await mkdir(path.join(tmpRoot, 'source/plugin/legacy_bar'), { recursive: true });
+      await mkdir(path.join(tmpRoot, 'template/default/forum'), { recursive: true });
+      await writeFile(
+        path.join(tmpRoot, 'source/plugin/legacy_bar/legacy_bar.class.php'),
+        `<?php
+          class plugin_legacy_bar {
+            public function global_header(): string {
+              return '<span class="legacy-bar">Legacy Bar</span>';
+            }
+          }`,
+      );
+      await writeFile(
+        path.join(tmpRoot, 'template/default/forum/discuz.htm'),
+        `<!doctype html><html><body>
+          <header><!--{hook/global_header}--></header>
+          <section><!--[diy=diy_top]--><div id="diy_top"></div><!--[/diy]--></section>
+          <main>Welcome {$_G['username']}</main>
+        </body></html>`,
+      );
+      await writeFile(
+        path.join(tmpRoot, 'forum.php'),
+        `<?php
+          include template('forum/discuz');`,
+      );
+
+      const kernel = new MoiradiKernel();
+      kernel.registerPlugin(
+        definePlugin({
+          manifest: { id: '@test/ts-classic-hooks', name: 'TS Classic Hooks', version: '0.1.0' },
+          register(ctx) {
+            ctx.slots.register('header.actions', {
+              legacyHtml: () => '<a href="/p/checkin">TS Check-in</a>',
+            });
+            ctx.slots.register('classic.diy.diy_top', {
+              legacyHtml: () => '<div class="ts-diy">TS DIY Banner</div>',
+            });
+          },
+        }),
+      );
+      await kernel.start();
+
+      const app = Fastify();
+      app.addHook('onRequest', async (req) => {
+        req.auth = {
+          userId: 7,
+          username: 'alice',
+          primaryRoleId: 2,
+          roleSlugs: ['member'],
+          sessionId: 'sid-classic',
+          csrfToken: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
+          clientIp: '127.0.0.1',
+        };
+      });
+
+      const client = new PhpHostClient({
+        baseUrl: 'http://127.0.0.1:9',
+        secret,
+        transport: async (rawBody, headers) => {
+          const res = await runPhpBridgeCli({ secret, rawBody, headers, legacyRoot: tmpRoot });
+          return { statusCode: 200, body: JSON.stringify(res.response) };
+        },
+      });
+
+      registerStranglerGateway(app, {
+        renderMode: 'all-classic',
+        kernel,
+        themeRegistry: new ThemeRegistry(),
+        phpHostClient: client,
+      });
+
+      try {
+        const res = await app.inject({
+          method: 'GET',
+          url: '/forum.php?mod=index',
+        });
+        expect(res.statusCode).toBe(200);
+        expect(res.headers['x-moiradi-engine']).toBe('discuz-php');
+        expect(res.body).toContain('TS Check-in');
+        expect(res.body).toContain('Legacy Bar');
+        expect(res.body).toContain('TS DIY Banner');
+        expect(res.body).toContain('Welcome alice');
+      } finally {
+        await app.close();
+        await rm(tmpRoot, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(!hasPhp)(
+    'submits form-urlencoded POST to /plugin.php and replays credit, notification, DM, audit, and safe cookie side effects into Ring-1 services (Unit 8.6)',
+    async () => {
+      const secret = 'cross-lang-unit-8-6-plugin';
+      const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'moiradi-e2e-plugin-'));
+      await mkdir(path.join(tmpRoot, 'source/plugin/reward_demo'), { recursive: true });
+      await writeFile(
+        path.join(tmpRoot, 'source/plugin/reward_demo/claim.inc.php'),
+        `<?php
+          if (!defined('IN_DISCUZ')) exit('Access Denied');
+          if (!submitcheck('claimsubmit')) {
+            showmessage('invalid_formhash');
+          }
+          $leakedSession = isset($_COOKIE['moiradi_session']) ? 'LEAKED' : 'STRIPPED';
+          updatemembercount($_G['uid'], ['extcredits2' => 15], false, 'RWD', 0, '', 'Legacy plugin reward');
+          notification_add($_G['uid'], 'system', 'You received 15 gold from reward_demo', [], 1);
+          uc_pm_send(1, (string) $_G['uid'], 'Reward Notice', 'Enjoy your reward!');
+          writelog('reward_claim', 'claimed_by_' . $_G['uid']);
+          dsetcookie('demo_claimed', '1', 3600);
+          dsetcookie('moiradi_session', 'forged_token', 3600);
+          echo 'CLAIMED:' . $leakedSession . ':' . ($_COOKIE['theme'] ?? 'none');`,
+      );
+
+      const creditCalls: unknown[] = [];
+      const notifCalls: unknown[] = [];
+      const dmCalls: unknown[] = [];
+      const auditCalls: unknown[] = [];
+
+      const kernel = new MoiradiKernel();
+      kernel.registerPlugin(
+        definePlugin({
+          manifest: { id: '@test/mock-ring1', name: 'Mock Ring 1', version: '0.1.0' },
+          register(ctx) {
+            ctx.services.provide('credit.service', {
+              isEnabled: () => true,
+              adjustBalance: async (req: unknown) => {
+                creditCalls.push(req);
+              },
+            });
+            ctx.services.provide('notifications.service', {
+              notify: async (req: unknown) => {
+                notifCalls.push(req);
+              },
+            });
+            ctx.services.provide('dm.service', {
+              startDirectConversation: async (from: number, to: number) => {
+                dmCalls.push({ kind: 'start', from, to });
+                return { id: 99 };
+              },
+              sendMessage: async (convId: number, senderId: number, body: string) => {
+                dmCalls.push({ kind: 'send', convId, senderId, body });
+              },
+            });
+          },
+        }),
+      );
+      await kernel.start();
+
+      const mockAdminStore = {
+        appendAuditLog: async (entry: unknown) => {
+          auditCalls.push(entry);
+        },
+      } as unknown as AdminStore;
+
+      const app = Fastify();
+      app.addHook('onRequest', async (req) => {
+        req.auth = {
+          userId: 7,
+          username: 'alice',
+          primaryRoleId: 2,
+          roleSlugs: ['member'],
+          sessionId: 'sid-plugin',
+          csrfToken: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
+          clientIp: '127.0.0.1',
+        };
+      });
+
+      const client = new PhpHostClient({
+        baseUrl: 'http://127.0.0.1:9',
+        secret,
+        transport: async (rawBody, headers) => {
+          const res = await runPhpBridgeCli({ secret, rawBody, headers, legacyRoot: tmpRoot });
+          return { statusCode: 200, body: JSON.stringify(res.response) };
+        },
+      });
+
+      registerStranglerGateway(app, {
+        renderMode: 'hybrid',
+        kernel,
+        themeRegistry: new ThemeRegistry(),
+        adminStore: mockAdminStore,
+        phpHostClient: client,
+      });
+
+      try {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/plugin.php?id=reward_demo:claim',
+          headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            cookie: 'moiradi_session=TOP_SECRET; theme=dark',
+          },
+          payload: 'claimsubmit=1&formhash=a1b2c3d4',
+        });
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body).toBe('CLAIMED:STRIPPED:dark');
+
+        expect(creditCalls).toEqual([
+          {
+            userId: 7,
+            currencyCode: 'gold',
+            delta: 15,
+            operation: 'legacy_rwd',
+            reason: 'Legacy plugin reward',
+          },
+        ]);
+        expect(notifCalls).toHaveLength(1);
+        expect(notifCalls[0]).toMatchObject({
+          userId: 7,
+          type: 'system',
+        });
+        expect(dmCalls).toEqual([
+          { kind: 'start', from: 1, to: 7 },
+          { kind: 'send', convId: 99, senderId: 1, body: '[Reward Notice] Enjoy your reward!' },
+        ]);
+        expect(auditCalls).toHaveLength(1);
+        expect(auditCalls[0]).toMatchObject({
+          actorUserId: 7,
+          action: 'legacy.log.reward_claim',
+        });
+
+        const rawSetCookie = res.headers['set-cookie'];
+        const setCookies = Array.isArray(rawSetCookie)
+          ? rawSetCookie
+          : rawSetCookie
+            ? [rawSetCookie]
+            : [];
+        expect(setCookies.some((c) => c.startsWith('demo_claimed=1;'))).toBe(true);
+        expect(setCookies.some((c) => c.toLowerCase().includes('moiradi_session'))).toBe(false);
+      } finally {
+        await app.close();
         await rm(tmpRoot, { recursive: true, force: true });
       }
     },
