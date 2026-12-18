@@ -125,11 +125,19 @@ export async function replayBridgeSideEffects(
     await hooks.emitEvent(event.name, event.payload);
   }
 
-  return sideEffects.setCookies.map((cookie) => {
-    const parts = [
-      `${cookie.name}=${encodeURIComponent(cookie.value)}`,
-      `Path=${cookie.path ?? '/'}`,
-    ];
+  const SAFE_COOKIE_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+  const setCookieHeaders: string[] = [];
+  for (const cookie of sideEffects.setCookies) {
+    // Never allow legacy PHP to overwrite Ring-0 auth/session/CSRF cookies
+    if (
+      !SAFE_COOKIE_NAME_RE.test(cookie.name) ||
+      cookie.name.toLowerCase().startsWith('moiradi_')
+    ) {
+      continue;
+    }
+    const safePath =
+      cookie.path?.startsWith('/') && !/[\r\n;]/.test(cookie.path) ? cookie.path : '/';
+    const parts = [`${cookie.name}=${encodeURIComponent(cookie.value)}`, `Path=${safePath}`];
     if (cookie.maxAge !== undefined) {
       parts.push(`Max-Age=${cookie.maxAge}`);
     }
@@ -137,6 +145,7 @@ export async function replayBridgeSideEffects(
       parts.push('HttpOnly');
     }
     parts.push('SameSite=Lax');
-    return parts.join('; ');
-  });
+    setCookieHeaders.push(parts.join('; '));
+  }
+  return setCookieHeaders;
 }

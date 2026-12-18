@@ -48,16 +48,40 @@ function getFallbackGuestAuth(request: FastifyRequest): RequestAuthContext {
   };
 }
 
-function normalizeHeaders(raw: FastifyRequest['headers']): Readonly<Record<string, string>> {
+const STRIPPED_PHP_HEADERS = new Set([
+  'cookie',
+  'authorization',
+  'proxy-authorization',
+  'x-csrf-token',
+]);
+
+function normalizeHeadersForPhp(raw: FastifyRequest['headers']): Readonly<Record<string, string>> {
   const result: Record<string, string> = {};
   for (const [k, v] of Object.entries(raw)) {
+    const lower = k.toLowerCase();
+    if (STRIPPED_PHP_HEADERS.has(lower) || lower.startsWith('x-moiradi-')) {
+      continue;
+    }
     if (typeof v === 'string') {
-      result[k] = v;
+      result[lower] = v;
     } else if (Array.isArray(v)) {
-      result[k] = v.join(', ');
+      result[lower] = v.join(', ');
     }
   }
   return result;
+}
+
+function filterCookiesForPhp(
+  rawCookies: Readonly<Record<string, string>>,
+): Readonly<Record<string, string>> {
+  const safe: Record<string, string> = {};
+  for (const [name, value] of Object.entries(rawCookies)) {
+    if (name.toLowerCase().startsWith('moiradi_')) {
+      continue;
+    }
+    safe[name] = value;
+  }
+  return safe;
 }
 
 async function dispatchToPhpHost(
@@ -75,7 +99,7 @@ async function dispatchToPhpHost(
 
   const mode = classicRoute.script === 'plugin' ? 'run-plugin' : 'render-template';
   const auth = getFallbackGuestAuth(request);
-  const cookies = parseCookieHeader(request.headers.cookie);
+  const cookies = filterCookiesForPhp(parseCookieHeader(request.headers.cookie));
 
   let tsPluginHooks: Record<string, string> | undefined;
   if (mode === 'render-template') {
@@ -111,7 +135,7 @@ async function dispatchToPhpHost(
     method: request.method,
     url: request.url,
     classicRoute,
-    headers: normalizeHeaders(request.headers),
+    headers: normalizeHeadersForPhp(request.headers),
     cookies,
     ...(typeof request.body === 'string' ? { body: request.body } : {}),
     ...(tsPluginHooks !== undefined ? { tsPluginHooks } : {}),

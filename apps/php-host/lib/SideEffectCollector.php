@@ -56,7 +56,10 @@ final class SideEffectCollector
         bool $httpOnly = false,
         string $path = '/'
     ): void {
-        if ($name === '') {
+        if (
+            preg_match('/^[a-zA-Z0-9_-]{1,64}$/', $name) !== 1 ||
+            str_starts_with(strtolower($name), 'moiradi_')
+        ) {
             return;
         }
         $cookie = [
