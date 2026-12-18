@@ -1009,6 +1009,29 @@ if (!function_exists('swapclass')) {
     }
 }
 
+if (!function_exists('userappprompt')) {
+    /**
+     * Discuz! X3.1–X3.4 legacy Manyou userapp prompt no-op shim.
+     */
+    function userappprompt(): void
+    {
+        // Deprecated in Discuz! X3.5; no-op for third-party X3.1-X3.4 theme compatibility.
+    }
+}
+
+if (!class_exists('helper_manyou', false)) {
+    /**
+     * Discuz! X3.1–X3.4 legacy Manyou helper stub.
+     */
+    final class helper_manyou
+    {
+        public static function checkupdate(): void
+        {
+            // Deprecated in Discuz! X3.5; no-op for third-party X3.1-X3.4 theme compatibility.
+        }
+    }
+}
+
 if (!function_exists('runquery')) {
     /**
      * Discuz! plugin lifecycle DDL/DML helper (`install.php`, `upgrade.php`, `uninstall.php`).

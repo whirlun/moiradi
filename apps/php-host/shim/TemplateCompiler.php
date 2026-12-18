@@ -77,7 +77,7 @@ final class TemplateCompiler
             throw new RuntimeException('Failed to create template cache directory.');
         }
 
-        $cacheKey = hash('sha256', 'v9:' . $sourcePath);
+        $cacheKey = hash('sha256', 'v10:' . $sourcePath);
         $compiledPath = rtrim($dir, '/') . '/' . $cacheKey . '.tpl.php';
         $srcMtime = (int) (filemtime($sourcePath) ?: 0);
         $cacheMtime = is_file($compiledPath) ? (int) (filemtime($compiledPath) ?: 0) : 0;
@@ -113,9 +113,14 @@ final class TemplateCompiler
         $template = (string) preg_replace('/\{ad(?:\s+[a-zA-Z0-9_]+)?\/[^}]+\}/i', '', $template);
         $template = str_replace(
             '{csstemplate}',
-            '<link rel="stylesheet" type="text/css" href="/data/cache/style_1_common.css?<?php echo VERHASH; ?>" />'
-            . '<?php $__moiradiModCss = \'/data/cache/style_1_\' . CURSCRIPT . \'_\' . CURMODULE . \'.css\';'
-            . ' echo \'<link rel="stylesheet" type="text/css" href="\' . htmlspecialchars($__moiradiModCss, ENT_QUOTES, \'UTF-8\') . \'?\' . VERHASH . \'" />\'; ?>',
+            '<?php echo ClassicStyleLoader::renderStyleTags('
+            . '(string) ($GLOBALS[\'__MOIRADI_LEGACY_ROOT\'] ?? \'/var/www/legacy\'), '
+            . '(string) ($_G[\'style\'][\'tpldir\'] ?? \'template/default\'), '
+            . 'is_array($_G[\'style\'] ?? null) ? $_G[\'style\'] : [], '
+            . '(string) ($GLOBALS[\'__MOIRADI_CURSCRIPT\'] ?? $_G[\'basescript\'] ?? (defined(\'CURSCRIPT\') ? CURSCRIPT : \'forum\')), '
+            . '(string) ($GLOBALS[\'__MOIRADI_CURMODULE\'] ?? (defined(\'CURMODULE\') ? CURMODULE : \'index\')), '
+            . 'defined(\'VERHASH\') ? (string) VERHASH : \'moiradi2\''
+            . '); ?>',
             $template
         );
 
@@ -290,7 +295,17 @@ final class TemplateCompiler
             $template
         );
 
-        // 12. Uppercase constants: `{FORMHASH}`, `{IMGDIR}` (only if defined)
+        // 12. Uppercase constants: `{FORMHASH}`, `{IMGDIR}`, `{STYLEIMGDIR}`, `{TPLDIR}`
+        // Style path constants prefer `$_G['style']` so per-request third-party themes work cleanly.
+        $template = str_replace(
+            ['{IMGDIR}', '{STYLEIMGDIR}', '{TPLDIR}'],
+            [
+                '<?php echo (string) ($_G[\'style\'][\'imgdir\'] ?? (defined(\'IMGDIR\') ? IMGDIR : \'/static/image/common\')); ?>',
+                '<?php echo (string) ($_G[\'style\'][\'styleimgdir\'] ?? (defined(\'STYLEIMGDIR\') ? STYLEIMGDIR : \'/static/image/common\')); ?>',
+                '<?php echo (string) ($_G[\'style\'][\'tpldir\'] ?? (defined(\'TPLDIR\') ? TPLDIR : \'template/default\')); ?>',
+            ],
+            $template
+        );
         $template = (string) preg_replace(
             '/\{([A-Z][A-Z0-9_]{2,})\}/',
             '<?php echo defined(\'$1\') ? constant(\'$1\') : \'\'; ?>',

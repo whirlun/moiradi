@@ -755,6 +755,13 @@ $ajaxPatch = DiscuzShim::dispatch('route', [
 ], new SideEffectCollector(), null);
 assert($ajaxPatch['ok'] === true && $ajaxPatch['status'] === 200 && str_contains($ajaxPatch['contentType'], 'xml'), 'Expected 200 XML from misc.php?mod=patch');
 
+$scriptPatch = DiscuzShim::dispatch('route', [
+    'auth' => ['userId' => 1, 'username' => 'admin', 'primaryRoleId' => 1, 'adminRole' => 1, 'formhash' => 'a1b2c3d4', 'sessionId' => 's1', 'clientIp' => '127.0.0.1'],
+    'request' => ['method' => 'GET', 'url' => '/misc.php?mod=patch&action=checkpatch', 'script' => 'misc', 'mod' => 'patch', 'query' => ['mod' => 'patch', 'action' => 'checkpatch'], 'headers' => [], 'cookies' => []],
+    'style' => ['styleId' => 1, 'isMobile' => false, 'isAjax' => false],
+], new SideEffectCollector(), null);
+assert($scriptPatch['ok'] === true && $scriptPatch['status'] === 200 && str_contains($scriptPatch['contentType'], 'javascript'), 'Expected 200 JS from non-ajax misc.php?mod=patch');
+
 $ajaxPostModal = DiscuzShim::dispatch('route', [
     'auth' => ['userId' => 1, 'username' => 'admin', 'primaryRoleId' => 1, 'adminRole' => 1, 'formhash' => 'a1b2c3d4', 'sessionId' => 's1', 'clientIp' => '127.0.0.1'],
     'request' => ['method' => 'GET', 'url' => '/forum.php?mod=post&action=newthread&fid=2&inajax=1', 'script' => 'forum', 'mod' => 'post', 'query' => ['mod' => 'post', 'action' => 'newthread', 'fid' => '2', 'inajax' => '1'], 'headers' => [], 'cookies' => []],
@@ -771,5 +778,90 @@ assert($diyHelpScript['ok'] === true && str_contains($diyHelpScript['contentType
 assert(helper_access::check_module('guide') === true, 'Expected guide module enabled in helper_access');
 $compiledEvalLang = TemplateCompiler::compileSource("<!--{eval \$_G['home_tpl_titles'] = array('{lang pm}');}-->\n\$lang['guide_'.\$view]");
 assert(!str_contains($compiledEvalLang, '<?php echo lang') && str_contains($compiledEvalLang, "\$lang['guide_'.\$view] ?? ''"), 'Expected {eval} with nested {lang} and concat subscript to compile cleanly: ' . $compiledEvalLang);
+
+// 14. Third-party Classic Discuz! Theme Loading (`ClassicStyleLoader` + `tplDir` fallback + X3.1 shims)
+$themeRoot = sys_get_temp_dir() . '/moiradi_theme_test_' . bin2hex(random_bytes(4));
+mkdir($themeRoot . '/template/default/common', 0755, true);
+mkdir($themeRoot . '/template/custom_anime/common', 0755, true);
+mkdir($themeRoot . '/template/custom_anime/forum', 0755, true);
+mkdir($themeRoot . '/template/custom_anime/img/common', 0755, true);
+mkdir($themeRoot . '/template/custom_anime/img/extend', 0755, true);
+file_put_contents($themeRoot . '/template/custom_anime/img/extend/logo.gif', 'GIF89a');
+file_put_contents($themeRoot . '/template/custom_anime/img/extend/t9_bg.gif', 'GIF89a');
+file_put_contents($themeRoot . '/template/default/common/common.css', "@font-face { font-family: \"dzicon\"; src: url('{IMGDIR}/dzicon.woff2') format('woff2'); }\nbody { {BGCODE}; }\na { color: {LINK}; }\n.xi2 { color: {HIGHLIGHTLINK}; }\n.ct2_a { background-image: linear-gradient(0deg, {SIDEBGCOLOR}, {SIDEBGCOLOR}); }\n");
+file_put_contents($themeRoot . '/template/default/common/module.css', "/** forum::index **/\n.fl_base { border-color: {COMMONBORDER}; }\n/** end **/\n/** portal::index **/\n.portal_only { color: red; }\n/** end **/\n");
+file_put_contents($themeRoot . '/template/custom_anime/common/extend_common.css', ".t9_nav { border-bottom: 3px solid {HIGHLIGHTLINK}; }\n/* </style> escape test */\n.t9_safe { content: '</style><script>alert(1)</script>'; }\n");
+file_put_contents($themeRoot . '/template/custom_anime/common/extend_module.css', "/** forum::index **/\n.fl .bm_h { background: url({STYLEIMGDIR}/t9_bg.gif); }\n/** end **/\n/** portal::index **/\n.portal_ext { display: none; }\n/** end **/\n");
+$gbkXml = mb_convert_encoding(
+    '<?xml version="1.0" encoding="ISO-8859-1"?><root><item id="Data"><item id="style">'
+    . '<item id="highlightlink"><![CDATA[#CC0000]]></item>'
+    . '<item id="menubgcolor"><![CDATA[#FFF]]></item>'
+    . '<item id="menuhoverbgcolor"><![CDATA[#CC0000]]></item>'
+    . '<item id="link"><![CDATA[#333333]]></item>'
+    . '<item id="bgcolor"><![CDATA[#FFFFFF t9_bg.gif repeat-x 0 0]]></item>'
+    . '<item id="sidebgcolor"><![CDATA[#FFF side.gif repeat-y 0 0]]></item>'
+    . '<item id="imgdir"><![CDATA[./template/custom_anime/img/common]]></item>'
+    . '<item id="styleimgdir"><![CDATA[./template/custom_anime/img/extend]]></item>'
+    . '<item id="boardimg"><![CDATA[logo.gif]]></item>'
+    . '</item></item></root>',
+    'GBK',
+    'UTF-8'
+);
+file_put_contents($themeRoot . '/template/custom_anime/discuz_style_custom.xml', $gbkXml);
+file_put_contents($themeRoot . '/template/default/common/fallback_part.htm', '<span class="fallback-part">{IMGDIR}</span>');
+file_put_contents(
+    $themeRoot . '/template/custom_anime/forum/discuz.htm',
+    '<!--{csstemplate}--><div class="custom-anime">{$_G[\'style\'][\'boardlogo\']}<!--{subtemplate common/fallback_part}--><!--{eval helper_manyou::checkupdate(); userappprompt();}--></div>'
+);
+
+try {
+    // Path traversal falls back to template/default
+    assert(ClassicStyleLoader::normalizeTplDir('template/../etc', $themeRoot) === 'template/default', 'Expected traversal tplDir rejected');
+    assert(ClassicStyleLoader::normalizeTplDir('template/custom_anime', $themeRoot) === 'template/custom_anime', 'Expected valid tplDir accepted');
+
+    // Loads GBK style XML & compiles CSS tokens cleanly
+    $loadedAnimeStyle = ClassicStyleLoader::loadStyle($themeRoot, 'template/custom_anime', 'AnimeSite');
+    assert($loadedAnimeStyle['highlightlink'] === '#CC0000', 'Expected highlightlink loaded from GBK XML');
+    assert($loadedAnimeStyle['imgdir'] === '/template/custom_anime/img/common', 'Expected imgdir normalized');
+    assert($loadedAnimeStyle['styleimgdir'] === '/template/custom_anime/img/extend', 'Expected styleimgdir normalized');
+    assert(str_contains((string) $loadedAnimeStyle['boardlogo'], '/template/custom_anime/img/extend/logo.gif'), 'Expected boardlogo resolved to extend/logo.gif');
+    assert(str_contains((string) $loadedAnimeStyle['searchlogo'], '/template/custom_anime/img/extend/logo.gif'), 'Expected searchlogo resolved to extend/logo.gif');
+
+    // Dispatches render-template with custom tplDir, fallback subtemplate, compiled CSS, and X3.1 shims
+    $themeRes = DiscuzShim::dispatch('render-template', [
+        'auth' => ['userId' => 1, 'username' => 'admin', 'primaryRoleId' => 1, 'adminRole' => 1, 'formhash' => 'a1b2c3d4', 'sessionId' => 's1', 'clientIp' => '127.0.0.1'],
+        'request' => ['method' => 'GET', 'url' => '/forum.php?tpl=custom_anime', 'script' => 'forum', 'mod' => 'index', 'query' => ['tpl' => 'custom_anime'], 'headers' => [], 'cookies' => []],
+        'style' => ['styleId' => 1, 'tplDir' => 'template/custom_anime', 'isMobile' => false, 'isAjax' => false],
+        'viewModel' => ['template' => 'forum/discuz'],
+    ], new SideEffectCollector(), $themeRoot);
+    assert($themeRes['ok'] === true && $themeRes['status'] === 200, 'Expected 200 rendering custom_anime theme');
+    $themeHtml = (string) ($themeRes['body'] ?? '');
+    assert(str_contains($themeHtml, '<style id="moiradi-classic-theme"'), 'Expected compiled inline theme CSS');
+    assert(str_contains($themeHtml, "url('/template/custom_anime/img/extend/t9_bg.gif')"), 'Expected BGCODE resolved to extend/t9_bg.gif');
+    assert(str_contains($themeHtml, "url('/static/image/common/dzicon.woff2')"), 'Expected missing theme dzicon.woff2 to fall back to /static/image/common');
+    assert(str_contains($themeHtml, '#scbar_btn, #scform_submit, .pgsbtn { background: #CC0000; color: #FFF; }'), 'Expected white-navbar button accent override');
+    assert(str_contains($themeHtml, 'border-bottom: 3px solid #CC0000'), 'Expected {HIGHLIGHTLINK} substituted in extend_common.css');
+    assert(str_contains($themeHtml, 'linear-gradient(0deg, #FFF, #FFF)'), 'Expected {SIDEBGCOLOR} color-only substitution');
+    assert(str_contains($themeHtml, '.fl_base') && !str_contains($themeHtml, '.portal_only') && !str_contains($themeHtml, '.portal_ext'), 'Expected only matching forum::index module CSS');
+    assert(!str_contains($themeHtml, '</style><script>'), 'Expected </style escaped inside compiled CSS');
+    assert(str_contains($themeHtml, '<span class="fallback-part">/template/custom_anime/img/common</span>'), 'Expected un-overridden subtemplate to fall back to template/default with active {IMGDIR}');
+
+    // XML-less third-party theme with conventional images/ folder & full common/common.css override
+    mkdir($themeRoot . '/template/minimal_xml_less/common', 0755, true);
+    mkdir($themeRoot . '/template/minimal_xml_less/images', 0755, true);
+    file_put_contents($themeRoot . '/template/minimal_xml_less/images/logo.png', 'PNG');
+    file_put_contents($themeRoot . '/template/minimal_xml_less/common/common.css', '.custom_base { background: url({STYLEIMGDIR}/logo.png); }');
+    $xmlLessStyle = ClassicStyleLoader::loadStyle($themeRoot, 'template/minimal_xml_less', 'XmlLessSite');
+    assert($xmlLessStyle['styleimgdir'] === '/template/minimal_xml_less/images', 'Expected XML-less theme to auto-detect images/ as styleimgdir');
+    assert(str_contains((string) $xmlLessStyle['boardlogo'], '/template/minimal_xml_less/images/logo.png'), 'Expected XML-less theme to resolve images/logo.png');
+    $xmlLessCss = ClassicStyleLoader::compileThemeCss($themeRoot, 'template/minimal_xml_less', $xmlLessStyle, 'forum', 'index');
+    assert(str_contains($xmlLessCss, '.custom_base') && str_contains($xmlLessCss, '/template/minimal_xml_less/images/logo.png'), 'Expected theme-supplied common/common.css to replace default base CSS');
+} finally {
+    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($themeRoot, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
+    foreach ($it as $entry) {
+        $entry->isDir() ? @rmdir($entry->getPathname()) : @unlink($entry->getPathname());
+    }
+    @rmdir($themeRoot);
+}
 
 echo "All PHP shim tests passed!\n";

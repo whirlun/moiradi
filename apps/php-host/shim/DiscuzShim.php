@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/SideEffectCollector.php';
 require_once __DIR__ . '/../lib/UcenterStubs.php';
 require_once __DIR__ . '/DiscuzDb.php';
+require_once __DIR__ . '/ClassicStyleLoader.php';
 require_once __DIR__ . '/TemplateCompiler.php';
 require_once __DIR__ . '/LegacyPluginRunner.php';
 require_once __DIR__ . '/LifecycleCronRunner.php';
@@ -68,14 +69,29 @@ final class DiscuzShim
      * @param array<string, mixed> $envelope
      * @return array<string, mixed>
      */
-    public static function hydrateGlobals(array $envelope, SideEffectCollector $collector): array
-    {
+    public static function hydrateGlobals(
+        array $envelope,
+        SideEffectCollector $collector,
+        ?string $legacyRoot = null
+    ): array {
         /** @var array<string, mixed> $auth */
         $auth = is_array($envelope['auth'] ?? null) ? $envelope['auth'] : [];
         /** @var array<string, mixed> $req */
         $req = is_array($envelope['request'] ?? null) ? $envelope['request'] : [];
         /** @var array<string, mixed> $style */
         $style = is_array($envelope['style'] ?? null) ? $envelope['style'] : [];
+        /** @var array<string, mixed> $vmSetting */
+        $vmSetting = (is_array($envelope['viewModel'] ?? null)
+            && is_array($envelope['viewModel']['G'] ?? null)
+            && is_array($envelope['viewModel']['G']['setting'] ?? null))
+            ? $envelope['viewModel']['G']['setting']
+            : [];
+        $bbname = isset($vmSetting['bbname']) && is_string($vmSetting['bbname']) && $vmSetting['bbname'] !== ''
+            ? $vmSetting['bbname']
+            : 'Moiradi';
+        $root = $legacyRoot ?? (string) ($GLOBALS['__MOIRADI_LEGACY_ROOT'] ?? getenv('MOIRADI_LEGACY_ROOT') ?: '/var/www/legacy');
+        $requestedTplDir = isset($style['tplDir']) && is_string($style['tplDir']) ? $style['tplDir'] : 'template/default';
+        $loadedStyle = ClassicStyleLoader::loadStyle($root, $requestedTplDir, $bbname);
 
         $uid = isset($auth['userId']) && is_int($auth['userId']) ? $auth['userId'] : 0;
         $username = (string) ($auth['username'] ?? '');
@@ -134,16 +150,11 @@ final class DiscuzShim
                 'cookie' => ['cookiepre' => 'dz_', 'cookiedomain' => '', 'cookiepath' => '/'],
                 'security' => ['attackevasive' => 0, 'authkey' => 'moiradi-compat'],
             ],
-            'style' => [
+            'style' => array_merge($loadedStyle, [
                 'styleid' => $styleId,
-                'tpldir' => 'template/default',
                 'extstyle' => isset($style['colorScheme']) ? (string) $style['colorScheme'] : '',
                 'defaultextstyle' => '',
-                'boardlogo' => '<img src="/static/image/common/logo.svg" alt="Moiradi" border="0" />',
-                'specialborder' => '#CDCDCD',
-                'commonbg' => '#FFFFFF',
-                'tabletext' => '#444444',
-            ],
+            ]),
             'setting' => [
                 'bbname' => 'Moiradi',
                 'sitename' => 'Moiradi',
@@ -172,6 +183,17 @@ final class DiscuzShim
                 'friendstatus' => 0,
                 'followstatus' => 0,
                 'bbclosed' => 0,
+                'shortcut' => 0,
+                'site_qq' => '',
+                'icp' => '',
+                'statcode' => '',
+                'showpatchnotice' => 0,
+                'disableipnotice' => 1,
+                'disfixednv_forumindex' => 1,
+                'navlogos' => [],
+                'menunavs' => '',
+                'subnavs' => [],
+                'grid' => ['showgrid' => 0],
                 'fastsmilies' => 0,
                 'smcols' => 8,
                 'smrows' => 5,
@@ -250,7 +272,10 @@ final class DiscuzShim
                 'credits' => 0,
                 'newpm' => 0,
                 'newprompt' => 0,
+                'newprompt_num' => ['follower' => 0, 'follow' => 0],
+                'category_num' => [],
                 'freeze' => 0,
+                'groupexpiry' => 0,
             ],
             'forum' => [],
             'thread' => [],
@@ -305,12 +330,14 @@ final class DiscuzShim
     ): array {
         $root = $legacyRoot ?? (getenv('MOIRADI_LEGACY_ROOT') ?: '/var/www/legacy');
         $GLOBALS['__MOIRADI_LEGACY_ROOT'] = $root;
-        $G = self::hydrateGlobals($envelope, $collector);
+        $G = self::hydrateGlobals($envelope, $collector, $root);
 
         /** @var array<string, mixed> $req */
         $req = is_array($envelope['request'] ?? null) ? $envelope['request'] : [];
         $script = strtolower((string) ($req['script'] ?? 'forum'));
         $mod = (string) ($req['mod'] ?? 'index');
+        $GLOBALS['__MOIRADI_CURSCRIPT'] = $script;
+        $GLOBALS['__MOIRADI_CURMODULE'] = $mod;
 
         // Define standard Discuz! X3.5 runtime constants expected by templates and plugins
         if (!defined('DISCUZ_ROOT')) {
@@ -332,7 +359,10 @@ final class DiscuzShim
             define('STATICURL', '/static/');
         }
         if (!defined('IMGDIR')) {
-            define('IMGDIR', 'static/image/common');
+            define('IMGDIR', (string) ($G['style']['imgdir'] ?? '/static/image/common'));
+        }
+        if (!defined('STYLEIMGDIR')) {
+            define('STYLEIMGDIR', (string) ($G['style']['styleimgdir'] ?? '/static/image/common'));
         }
         if (!defined('VERHASH')) {
             define('VERHASH', 'moiradi2');
@@ -341,7 +371,7 @@ final class DiscuzShim
             define('CHARSET', 'utf-8');
         }
         if (!defined('TPLDIR')) {
-            define('TPLDIR', 'template/default');
+            define('TPLDIR', (string) ($G['style']['tpldir'] ?? 'template/default'));
         }
         if (!defined('IS_ROBOT')) {
             define('IS_ROBOT', false);
@@ -439,7 +469,7 @@ final class DiscuzShim
         }
         if ($script === 'misc' && in_array($mod, ['patch', 'diyhelp', 'ranklist'], true)) {
             $isAjaxReq = (int) ($G['inajax'] ?? 0) === 1;
-            $isScript = $mod === 'diyhelp' && !$isAjaxReq;
+            $isScript = in_array($mod, ['diyhelp', 'patch'], true) && !$isAjaxReq;
             return [
                 'ok' => true,
                 'status' => 200,

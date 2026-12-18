@@ -801,6 +801,13 @@ final class C
     /** @var array<string, discuz_table> */
     private static array $instances = [];
 
+    public static function memory(): object
+    {
+        $obj = new stdClass();
+        $obj->type = '';
+        return $obj;
+    }
+
     /** @var array<string, string> Known primary keys for standard Discuz! tables. */
     private const KNOWN_PKS = [
         'common_member' => 'uid',
