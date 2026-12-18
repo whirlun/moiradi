@@ -10,7 +10,7 @@ import {
   BRIDGE_HEADER_TIMESTAMP,
   BridgeResponseSchema,
   type ContextEnvelope,
-  type PhpHostClient,
+  PhpHostClient,
   registerLegacyPhpSlotBridge,
   signBridgeRequest,
 } from '@moiradi/plugin-php-compat';
@@ -58,7 +58,7 @@ async function runPhpBridgeCli(input: {
     }
     echo json_encode($out);
   `;
-  const child = execFile('php', ['-r', phpCode]);
+  const child = execFile('php', ['-c', path.join(phpHostDir, 'php.ini'), '-r', phpCode]);
   const stdoutPromise = new Promise<string>((resolve, reject) => {
     let out = '';
     let err = '';
@@ -212,6 +212,134 @@ describe('Node <-> PHP Bridge Cross-Language HMAC & Envelope Interop (Unit 8.1)'
           expect(nodes[0].html).toContain('打卡签到');
           expect(nodes[0].html).not.toContain('<script>');
         }
+      } finally {
+        await rm(tmpRoot, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(!hasPhp)(
+    'runs confined lifecycle/cron via PhpHostClient under hardened php.ini and blocks OS exec (Unit 8.5)',
+    async () => {
+      const secret = 'cross-lang-unit-8-5-secret';
+      const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'moiradi-php-cron-'));
+      await mkdir(path.join(tmpRoot, 'source/plugin/safe_plug/cron'), { recursive: true });
+      await mkdir(path.join(tmpRoot, 'source/plugin/rce_plug/cron'), { recursive: true });
+      await writeFile(
+        path.join(tmpRoot, 'source/plugin/safe_plug/install.php'),
+        `<?php
+          if (!defined('IN_DISCUZ')) exit('Access Denied');
+          echo 'installed-ok';
+          $finish = true;`,
+      );
+      await writeFile(
+        path.join(tmpRoot, 'source/plugin/safe_plug/cron/cron_ping.php'),
+        `<?php
+          updatemembercount(42, ['extcredits2' => 10], false, 'CRON', 0, '', 'Ping reward');
+          echo 'pong';`,
+      );
+      await writeFile(
+        path.join(tmpRoot, 'source/plugin/rce_plug/cron/cron_exec.php'),
+        `<?php
+          echo shell_exec('id');`,
+      );
+      await writeFile(
+        path.join(tmpRoot, 'source/plugin/rce_plug/cron/cron_ffi.php'),
+        `<?php
+          $ffi = FFI::cdef('int getpid(void);');
+          echo $ffi->getpid();`,
+      );
+      await writeFile(
+        path.join(tmpRoot, 'source/plugin/rce_plug/cron/cron_phar.php'),
+        `<?php
+          if (in_array('phar', stream_get_wrappers(), true)) {
+            echo 'PHAR_ACTIVE';
+          } else {
+            throw new RuntimeException('PHAR_DISABLED');
+          }`,
+      );
+
+      try {
+        const client = new PhpHostClient({
+          baseUrl: 'http://127.0.0.1:9',
+          secret,
+          transport: async (rawBody, headers) => {
+            const res = await runPhpBridgeCli({ secret, rawBody, headers, legacyRoot: tmpRoot });
+            return { statusCode: 200, body: JSON.stringify(res.response) };
+          },
+        });
+
+        const adminAuth = {
+          userId: 1,
+          username: 'admin',
+          primaryRoleId: 1,
+          adminRole: 1 as const,
+          roleSlugs: ['admin'],
+          formhash: 'a1b2c3d4',
+          sessionId: 'sid-admin',
+          clientIp: '127.0.0.1',
+        };
+
+        const installRes = await client.runLegacyLifecycle({
+          auth: adminAuth,
+          pluginId: 'safe_plug',
+          lifecycle: 'install',
+        });
+        expect(installRes.ok).toBe(true);
+        expect(JSON.parse(installRes.body ?? '{}')).toMatchObject({
+          executed: true,
+          kind: 'lifecycle',
+          pluginId: 'safe_plug',
+          lifecycle: 'install',
+          finished: true,
+          output: 'installed-ok',
+        });
+
+        const cronList = await client.listLegacyCrons(['safe_plug']);
+        expect(cronList.ok).toBe(true);
+        expect(JSON.parse(cronList.body ?? '{}')).toEqual({
+          crons: [{ target: 'safe_plug:cron_ping.php', scope: 'plugin', pluginId: 'safe_plug' }],
+        });
+
+        const cronRes = await client.runLegacyCron({
+          target: 'safe_plug:cron_ping.php',
+          enabledPlugins: ['safe_plug'],
+        });
+        expect(cronRes.ok).toBe(true);
+        expect(cronRes.sideEffects.creditAdjustments).toEqual([
+          {
+            userId: 42,
+            currencyCode: 'gold',
+            delta: 10,
+            operation: 'legacy_cron',
+            reason: 'Ping reward',
+          },
+        ]);
+
+        // Under hardened php.ini, shell_exec and FFI::cdef are disabled and phar:// is unregistered
+        const rceRes = await client.runLegacyCron({
+          target: 'rce_plug:cron_exec.php',
+          enabledPlugins: ['rce_plug'],
+        });
+        expect(rceRes.ok).toBe(false);
+        expect(rceRes.status).toBe(500);
+        expect(rceRes.error?.code).toBe('LIFECYCLE_CRON_EXCEPTION');
+
+        const ffiRes = await client.runLegacyCron({
+          target: 'rce_plug:cron_ffi.php',
+          enabledPlugins: ['rce_plug'],
+        });
+        expect(ffiRes.ok).toBe(false);
+        expect(ffiRes.status).toBe(500);
+        expect(ffiRes.error?.code).toBe('LIFECYCLE_CRON_EXCEPTION');
+
+        const pharRes = await client.runLegacyCron({
+          target: 'rce_plug:cron_phar.php',
+          enabledPlugins: ['rce_plug'],
+        });
+        expect(pharRes.ok).toBe(false);
+        expect(pharRes.status).toBe(500);
+        expect(pharRes.error?.code).toBe('LIFECYCLE_CRON_EXCEPTION');
       } finally {
         await rm(tmpRoot, { recursive: true, force: true });
       }

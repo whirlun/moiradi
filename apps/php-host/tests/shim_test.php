@@ -524,4 +524,208 @@ DiscuzShim::hydrateGlobals([
 assert(memory('get', 'user_secret') === false, 'Expected memory() reset between requests');
 assert(!isset($_REQUEST['foo']), 'Expected $_REQUEST reset between requests');
 
+// 13. AST-based SqlGuard::splitAndRewriteStatements() & runquery() (Unit 8.5)
+$ddlScript = <<<'SQL'
+DROP TABLE IF EXISTS cdb_myrepeats;
+CREATE TABLE `cdb_myrepeats` (
+  `uid` mediumint(8) unsigned NOT NULL,
+  `note` varchar(64) NOT NULL DEFAULT 'cdb_literal_untouched',
+  PRIMARY KEY (`uid`)
+) ENGINE=INNODB;
+SQL;
+$rewritten = SqlGuard::splitAndRewriteStatements($ddlScript, 'dz_', ['common_member']);
+assert(count($rewritten) === 2, 'Expected 2 DDL statements parsed');
+assert(str_contains($rewritten[0], 'dz_myrepeats'), 'Expected cdb_ rewritten to dz_ on DROP TABLE');
+assert(str_contains($rewritten[1], '`dz_myrepeats`'), 'Expected backticked cdb_ rewritten on CREATE TABLE');
+assert(str_contains($rewritten[1], "'cdb_literal_untouched'"), 'Expected string literal untouched by prefix rewrite');
+
+$blockedRunquery = false;
+try {
+    SqlGuard::splitAndRewriteStatements('DROP TABLE IF EXISTS cdb_common_member;', 'pre_', ['common_member']);
+} catch (RuntimeException $e) {
+    $blockedRunquery = str_contains($e->getMessage(), 'RING0_WRITE_BLOCKED');
+}
+assert($blockedRunquery, 'Expected runquery targeting cdb_common_member blocked by SqlGuard');
+
+$blockedMrRunquery = false;
+try {
+    SqlGuard::splitAndRewriteStatements('CREATE TABLE mr_rogue (id INT);', 'pre_', ['common_member']);
+} catch (RuntimeException $e) {
+    $blockedMrRunquery = str_contains($e->getMessage(), 'RING0_WRITE_BLOCKED');
+}
+assert($blockedMrRunquery, 'Expected runquery targeting mr_* blocked by SqlGuard');
+
+// 14. LifecycleCronRunner (install/upgrade/cron/list-crons + authorization + confinement + Ring-0 guard)
+$lifeRoot = sys_get_temp_dir() . '/moiradi_life_test_' . bin2hex(random_bytes(4));
+$outsideFile = sys_get_temp_dir() . '/moiradi_outside_' . bin2hex(random_bytes(4)) . '.php';
+mkdir($lifeRoot . '/source/plugin/demo_life/cron', 0755, true);
+mkdir($lifeRoot . '/source/plugin/evil_life', 0755, true);
+mkdir($lifeRoot . '/source/include/cron', 0755, true);
+file_put_contents($outsideFile, '<?php echo "ESCAPED";');
+file_put_contents($lifeRoot . '/source/plugin/demo_life/install.php', <<<'PHP'
+<?php
+if (!defined('IN_DISCUZ')) exit('Access Denied');
+runquery("CREATE TABLE cdb_demo_life_items (id INTEGER PRIMARY KEY, label TEXT); INSERT INTO cdb_demo_life_items (id, label) VALUES (1, 'installed');");
+$finish = true;
+PHP);
+file_put_contents($lifeRoot . '/source/plugin/demo_life/upgrade.php', <<<'PHP'
+<?php
+echo "upgraded:{$fromversion}->{$toversion}";
+$finish = true;
+PHP);
+file_put_contents($lifeRoot . '/source/plugin/evil_life/install.php', <<<'PHP'
+<?php
+runquery("DROP TABLE mr_sessions;");
+$finish = true;
+PHP);
+file_put_contents($lifeRoot . '/source/plugin/demo_life/cron/cron_daily.php', <<<'PHP'
+<?php
+updatemembercount(7, ['extcredits2' => 5], false, 'CRON', 0, '', 'Daily cron bonus');
+savecache('demo_life_cron', ['ok' => true]);
+echo "plugin-cron-ok";
+PHP);
+file_put_contents($lifeRoot . '/source/include/cron/cron_cleanup.php', <<<'PHP'
+<?php
+updatecache('cleanup_done');
+echo "sys-cron-ok";
+PHP);
+symlink($outsideFile, $lifeRoot . '/source/include/cron/cron_escape.php');
+
+$lifePdo = new PDO('sqlite::memory:');
+$lifePdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+DB::init($lifePdo, 'pre_');
+
+try {
+    $baseReq = ['method' => 'POST', 'url' => '/admin.php', 'script' => 'admin', 'mod' => 'plugins', 'query' => [], 'headers' => [], 'cookies' => []];
+    $baseStyle = ['styleId' => 1, 'isMobile' => false, 'isAjax' => true];
+    $adminAuth = ['userId' => 1, 'username' => 'root', 'primaryRoleId' => 1, 'adminRole' => 1, 'formhash' => 'fh', 'sessionId' => 's', 'clientIp' => '127.0.0.1'];
+    $memberAuth = ['userId' => 7, 'username' => 'alice', 'primaryRoleId' => 2, 'adminRole' => 0, 'formhash' => 'fh', 'sessionId' => 's', 'clientIp' => '127.0.0.1'];
+
+    // Missing action rejected
+    $badAction = DiscuzShim::dispatch('lifecycle-cron', ['auth' => $adminAuth, 'request' => $baseReq, 'style' => $baseStyle, 'viewModel' => []], new SideEffectCollector(), $lifeRoot);
+    assert($badAction['ok'] === false && $badAction['status'] === 400 && $badAction['error']['code'] === 'INVALID_LIFECYCLE_ACTION', 'Expected 400 on missing lifecycle action');
+
+    // Non-admin lifecycle rejected
+    $nonAdminLife = DiscuzShim::dispatch('lifecycle-cron', [
+        'auth' => $memberAuth,
+        'request' => $baseReq,
+        'style' => $baseStyle,
+        'viewModel' => ['action' => 'lifecycle', 'pluginId' => 'demo_life', 'lifecycle' => 'install'],
+    ], new SideEffectCollector(), $lifeRoot);
+    assert($nonAdminLife['ok'] === false && $nonAdminLife['status'] === 403 && $nonAdminLife['error']['code'] === 'ADMIN_REQUIRED', 'Expected 403 ADMIN_REQUIRED for non-admin lifecycle');
+
+    // Admin install executes runquery() and returns finished=true + audit log
+    $installCollector = new SideEffectCollector();
+    $installRes = DiscuzShim::dispatch('lifecycle-cron', [
+        'auth' => $adminAuth,
+        'request' => $baseReq,
+        'style' => $baseStyle,
+        'viewModel' => ['action' => 'lifecycle', 'pluginId' => 'demo_life', 'lifecycle' => 'install'],
+    ], $installCollector, $lifeRoot);
+    assert($installRes['ok'] === true && $installRes['status'] === 200, 'Expected 200 on demo_life install');
+    $installBody = json_decode((string) $installRes['body'], true);
+    assert($installBody['finished'] === true && $installBody['pluginId'] === 'demo_life', 'Expected install finished=true');
+    assert(DB::result_first('SELECT label FROM %t WHERE id=%d', ['demo_life_items', 1]) === 'installed', 'Expected runquery() to create and seed pre_demo_life_items');
+    assert(count($installRes['sideEffects']['auditLogs']) === 1 && $installRes['sideEffects']['auditLogs'][0]['action'] === 'legacy_plugin_install', 'Expected audit log for lifecycle install');
+
+    // Upgrade binds fromversion/toversion
+    $upgradeRes = DiscuzShim::dispatch('lifecycle-cron', [
+        'auth' => $adminAuth,
+        'request' => $baseReq,
+        'style' => $baseStyle,
+        'viewModel' => ['action' => 'lifecycle', 'pluginId' => 'demo_life', 'lifecycle' => 'upgrade', 'fromVersion' => '1.0', 'toVersion' => '2.0'],
+    ], new SideEffectCollector(), $lifeRoot);
+    assert($upgradeRes['ok'] === true, 'Expected upgrade ok');
+    $upgradeBody = json_decode((string) $upgradeRes['body'], true);
+    assert($upgradeBody['output'] === 'upgraded:1.0->2.0', 'Expected upgrade version vars bound');
+
+    // Evil lifecycle attempting DROP TABLE mr_sessions blocked with 403 RING0_WRITE_BLOCKED
+    $evilLifeRes = DiscuzShim::dispatch('lifecycle-cron', [
+        'auth' => $adminAuth,
+        'request' => $baseReq,
+        'style' => $baseStyle,
+        'viewModel' => ['action' => 'lifecycle', 'pluginId' => 'evil_life', 'lifecycle' => 'install'],
+    ], new SideEffectCollector(), $lifeRoot);
+    assert($evilLifeRes['ok'] === false && $evilLifeRes['status'] === 403 && $evilLifeRes['error']['code'] === 'RING0_WRITE_BLOCKED', 'Expected 403 RING0_WRITE_BLOCKED for evil_life install');
+
+    // Path traversal rejected
+    $travRes = DiscuzShim::dispatch('lifecycle-cron', [
+        'auth' => $adminAuth,
+        'request' => $baseReq,
+        'style' => $baseStyle,
+        'viewModel' => ['action' => 'lifecycle', 'pluginId' => '../evil', 'lifecycle' => 'install'],
+    ], new SideEffectCollector(), $lifeRoot);
+    assert($travRes['ok'] === false && $travRes['status'] === 400, 'Expected 400 on lifecycle pluginId traversal');
+
+    // Plugin cron runs via systemCron=true, collects credit + cache + audit side effects
+    $cronRes = DiscuzShim::dispatch('lifecycle-cron', [
+        'auth' => $memberAuth,
+        'request' => $baseReq,
+        'style' => $baseStyle,
+        'viewModel' => ['action' => 'cron', 'target' => 'demo_life:cron_daily.php', 'systemCron' => true, 'enabledPlugins' => ['demo_life']],
+    ], new SideEffectCollector(), $lifeRoot);
+    assert($cronRes['ok'] === true && $cronRes['status'] === 200, 'Expected 200 on plugin cron');
+    $cronBody = json_decode((string) $cronRes['body'], true);
+    assert($cronBody['output'] === 'plugin-cron-ok' && $cronBody['scope'] === 'plugin', 'Expected plugin cron output');
+    assert(count($cronRes['sideEffects']['creditAdjustments']) === 1 && $cronRes['sideEffects']['creditAdjustments'][0]['delta'] === 5, 'Expected credit side effect from cron');
+    assert(in_array('legacy:demo_life_cron', $cronRes['sideEffects']['invalidateCaches'], true), 'Expected cache invalidation from cron');
+
+    // Disabled plugin cron rejected with 403
+    $disabledCron = DiscuzShim::dispatch('lifecycle-cron', [
+        'auth' => $adminAuth,
+        'request' => $baseReq,
+        'style' => $baseStyle,
+        'viewModel' => ['action' => 'cron', 'target' => 'demo_life:cron_daily.php', 'enabledPlugins' => ['other_plugin']],
+    ], new SideEffectCollector(), $lifeRoot);
+    assert($disabledCron['ok'] === false && $disabledCron['status'] === 403 && $disabledCron['error']['code'] === 'PLUGIN_NOT_ENABLED', 'Expected 403 on disabled plugin cron');
+
+    // System cron runs & symlink escape blocked
+    $sysCron = DiscuzShim::dispatch('lifecycle-cron', [
+        'auth' => $adminAuth,
+        'request' => $baseReq,
+        'style' => $baseStyle,
+        'viewModel' => ['action' => 'cron', 'target' => 'cron_cleanup.php'],
+    ], new SideEffectCollector(), $lifeRoot);
+    assert($sysCron['ok'] === true && str_contains((string) $sysCron['body'], 'sys-cron-ok'), 'Expected system cron execution');
+
+    $symlinkEscape = DiscuzShim::dispatch('lifecycle-cron', [
+        'auth' => $adminAuth,
+        'request' => $baseReq,
+        'style' => $baseStyle,
+        'viewModel' => ['action' => 'cron', 'target' => 'cron_escape.php'],
+    ], new SideEffectCollector(), $lifeRoot);
+    assert($symlinkEscape['ok'] === false && $symlinkEscape['status'] === 404, 'Expected symlink cron escape blocked');
+
+    // list-crons discovers confined system & plugin crons (excluding symlink escape)
+    $listRes = DiscuzShim::dispatch('lifecycle-cron', [
+        'auth' => $adminAuth,
+        'request' => $baseReq,
+        'style' => $baseStyle,
+        'viewModel' => ['action' => 'list-crons', 'enabledPlugins' => ['demo_life']],
+    ], new SideEffectCollector(), $lifeRoot);
+    assert($listRes['ok'] === true, 'Expected list-crons ok');
+    $listBody = json_decode((string) $listRes['body'], true);
+    $targets = array_map(static fn (array $c): string => $c['target'], $listBody['crons']);
+    assert(in_array('cron_cleanup.php', $targets, true), 'Expected cron_cleanup.php in list-crons');
+    assert(in_array('demo_life:cron_daily.php', $targets, true), 'Expected demo_life:cron_daily.php in list-crons');
+    assert(!in_array('cron_escape.php', $targets, true), 'Expected symlink cron_escape.php excluded from list-crons');
+} finally {
+    DB::init(null, 'pre_');
+    @unlink($outsideFile);
+    @unlink($lifeRoot . '/source/include/cron/cron_escape.php');
+    @unlink($lifeRoot . '/source/include/cron/cron_cleanup.php');
+    @unlink($lifeRoot . '/source/plugin/demo_life/cron/cron_daily.php');
+    @unlink($lifeRoot . '/source/plugin/demo_life/install.php');
+    @unlink($lifeRoot . '/source/plugin/demo_life/upgrade.php');
+    @unlink($lifeRoot . '/source/plugin/evil_life/install.php');
+    @rmdir($lifeRoot . '/source/plugin/demo_life/cron');
+    @rmdir($lifeRoot . '/source/plugin/demo_life');
+    @rmdir($lifeRoot . '/source/plugin/evil_life');
+    @rmdir($lifeRoot . '/source/plugin');
+    @rmdir($lifeRoot . '/source/include/cron');
+    @rmdir($lifeRoot . '/source/include');
+    @rmdir($lifeRoot . '/source');
+    @rmdir($lifeRoot);
+}
+
 echo "All PHP shim tests passed!\n";
