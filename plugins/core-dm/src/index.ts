@@ -1,9 +1,10 @@
-import type { DmStore } from '@moiradi/db';
+import type { DmStore, UserProfileStore } from '@moiradi/db';
 import { type PluginRouteResponse, definePlugin, z } from '@moiradi/plugin-sdk';
 import { DmError, DmService } from './service.js';
 
 export const DM_SERVICE_TOKEN = 'dm.service';
 export const DM_STORE_TOKEN = 'db.dmStore';
+export const DM_USER_PROFILE_STORE_TOKEN = 'db.userProfileStore';
 
 const positiveInt = z.coerce.number().int().positive();
 
@@ -16,9 +17,14 @@ const conversationIdParamsSchema = z.object({
   conversationId: positiveInt,
 });
 
-const startDirectDmBodySchema = z.object({
-  targetUserId: z.number().int().positive(),
-});
+const startDirectDmBodySchema = z
+  .object({
+    targetUserId: z.number().int().positive().optional(),
+    targetUsername: z.string().trim().min(1).max(64).optional(),
+  })
+  .refine((v) => v.targetUserId !== undefined || v.targetUsername !== undefined, {
+    message: 'Provide targetUserId or targetUsername',
+  });
 
 const sendDmBodySchema = z.object({
   body: z.string().min(1).max(10_000),
@@ -56,6 +62,9 @@ export const coreDmPlugin = definePlugin({
     }
 
     const store = ctx.services.get<DmStore>(DM_STORE_TOKEN);
+    const userProfileStore = ctx.services.has(DM_USER_PROFILE_STORE_TOKEN)
+      ? ctx.services.get<UserProfileStore>(DM_USER_PROFILE_STORE_TOKEN)
+      : undefined;
     const service = new DmService({ store, events: ctx.events });
     ctx.services.provide(DM_SERVICE_TOKEN, service);
 
@@ -70,13 +79,46 @@ export const coreDmPlugin = definePlugin({
           },
         };
       }
+      const listed = await service.listConversations(
+        req.auth.userId,
+        parsed.data.page,
+        parsed.data.pageSize,
+      );
+      if (!userProfileStore || listed.items.length === 0) {
+        return { status: 200, body: listed };
+      }
+
+      // Enrich unnamed direct conversations with the peer member's username/displayName
+      const peerByConvId = new Map<number, number>();
+      const peerIds = new Set<number>();
+      for (const conv of listed.items) {
+        if (conv.type === 'direct' && !conv.subject.trim()) {
+          const participants = await store.listParticipants(conv.id);
+          const peer = participants.find((p) => p.userId !== req.auth.userId);
+          if (peer) {
+            peerByConvId.set(conv.id, peer.userId);
+            peerIds.add(peer.userId);
+          }
+        }
+      }
+      if (peerIds.size === 0) {
+        return { status: 200, body: listed };
+      }
+      const profiles = await userProfileStore.findPublicProfilesByIds([...peerIds]);
+      const enrichedItems = listed.items.map((conv) => {
+        const peerId = peerByConvId.get(conv.id);
+        if (peerId === undefined) return conv;
+        const peerProfile = profiles.get(peerId);
+        if (!peerProfile) return conv;
+        const label =
+          peerProfile.displayName && peerProfile.displayName !== peerProfile.username
+            ? `${peerProfile.displayName} (@${peerProfile.username})`
+            : `@${peerProfile.username}`;
+        return { ...conv, subject: label };
+      });
       return {
         status: 200,
-        body: await service.listConversations(
-          req.auth.userId,
-          parsed.data.page,
-          parsed.data.pageSize,
-        ),
+        body: { ...listed, items: enrichedItems },
       };
     });
 
@@ -91,10 +133,41 @@ export const coreDmPlugin = definePlugin({
           },
         };
       }
+      let resolvedTargetId = parsed.data.targetUserId;
+      if (resolvedTargetId === undefined && parsed.data.targetUsername) {
+        const raw = parsed.data.targetUsername.replace(/^@/, '').trim();
+        if (userProfileStore && raw) {
+          const found = await userProfileStore.findPublicProfileByUsername(raw);
+          if (found) {
+            resolvedTargetId = found.id;
+          }
+        }
+        if (resolvedTargetId === undefined && /^\d+$/.test(raw)) {
+          const asNum = Number.parseInt(raw, 10);
+          if (Number.isSafeInteger(asNum) && asNum > 0) {
+            resolvedTargetId = asNum;
+          }
+        }
+        if (resolvedTargetId === undefined) {
+          return {
+            status: 404,
+            body: {
+              error: 'USER_NOT_FOUND',
+              message: `Member "${parsed.data.targetUsername}" not found.`,
+            },
+          };
+        }
+      }
+      if (resolvedTargetId === undefined) {
+        return {
+          status: 400,
+          body: { error: 'VALIDATION_ERROR', message: 'Invalid recipient.' },
+        };
+      }
       try {
         const conversation = await service.startDirectConversation(
           req.auth.userId,
-          parsed.data.targetUserId,
+          resolvedTargetId,
         );
         return { status: 201, body: { conversation } };
       } catch (err) {

@@ -547,7 +547,7 @@ export interface MessagesPageProps {
   readonly sending: boolean;
   readonly error: string | null;
   readonly onSelectConversation: (conversationId: number) => void;
-  readonly onStartDirect: (targetUserId: number) => Promise<void> | void;
+  readonly onStartDirect: (target: number | string) => Promise<void> | void;
   readonly onSendMessage: (conversationId: number, body: string) => Promise<void> | void;
   readonly onNavigate: (path: string) => void;
 }

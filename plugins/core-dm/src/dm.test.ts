@@ -223,4 +223,66 @@ describe('@moiradi/plugin-dm', () => {
     const remaining = await dm.listMessages(conv1.id, 10);
     expect(remaining.total).toBe(1);
   });
+
+  it('starts direct DM by targetUsername and enriches direct conversation subjects with peer username', async () => {
+    const store = createMemoryDmStore();
+    const fakeProfiles = new Map([
+      [
+        20,
+        {
+          id: 20,
+          username: 'alice',
+          displayName: 'Alice Wonderland',
+          avatarUrl: null,
+          bio: null,
+          location: null,
+          website: null,
+          signatureRaw: null,
+          roleSlugs: ['member'],
+          threadsCount: 0,
+          postsCount: 0,
+          followersCount: 0,
+          followingCount: 0,
+          createdAt: new Date(),
+        },
+      ],
+    ]);
+
+    const harness = definePlugin({
+      manifest: { id: 'dm-profile-harness', name: 'Harness', version: '0.1.0' },
+      register(ctx) {
+        ctx.services.provide(DM_STORE_TOKEN, store);
+        ctx.services.provide('db.userProfileStore', {
+          findPublicProfileByUsername: async (u: string) =>
+            u === 'alice' ? (fakeProfiles.get(20) ?? null) : null,
+          findPublicProfilesByIds: async () => fakeProfiles,
+        });
+      },
+    });
+
+    const kernel = new MoiradiKernel();
+    kernel.registerPlugin(harness);
+    kernel.registerCorePlugin(coreDmPlugin);
+    await kernel.start();
+
+    const createRes = await kernel.dispatchCoreRoute('POST', '/dm/conversations/direct', {
+      query: {},
+      body: { targetUsername: '@alice' },
+      headers: {},
+      auth: { userId: 10, username: 'admin', roleSlugs: ['admin'] },
+      locale: 'en-US',
+    });
+    expect(createRes?.status).toBe(201);
+
+    const listRes = await kernel.dispatchCoreRoute('GET', '/dm/conversations', {
+      query: {},
+      body: undefined,
+      headers: {},
+      auth: { userId: 10, username: 'admin', roleSlugs: ['admin'] },
+      locale: 'en-US',
+    });
+    expect(listRes?.status).toBe(200);
+    const body = listRes?.body as { items: Array<{ subject: string }> };
+    expect(body.items[0]?.subject).toBe('Alice Wonderland (@alice)');
+  });
 });

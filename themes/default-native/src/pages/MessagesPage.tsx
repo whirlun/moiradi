@@ -43,9 +43,11 @@ export function MessagesPage({
 
   const handleStartDirect = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const uid = Number.parseInt(targetUserInput.trim(), 10);
-    if (!Number.isSafeInteger(uid) || uid <= 0) return;
-    void onStartDirect(uid);
+    const raw = targetUserInput.trim();
+    if (!raw) return;
+    const target = /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : raw;
+    if (typeof target === 'number' && (!Number.isSafeInteger(target) || target <= 0)) return;
+    void onStartDirect(target);
     setTargetUserInput('');
   };
 
@@ -74,8 +76,7 @@ export function MessagesPage({
             className="p-3 border-b border-base-200 flex items-center gap-2"
           >
             <input
-              type="number"
-              min={1}
+              type="text"
               value={targetUserInput}
               onChange={(e) => setTargetUserInput(e.target.value)}
               placeholder={t('messages.memberIdPlaceholder')}

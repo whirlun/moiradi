@@ -1124,10 +1124,10 @@ function AppShell({
   }, [store, loadNotifications, notifUnreadOnly, notifPage]);
 
   const handleStartDirectDm = useCallback(
-    async (targetUserId: number) => {
+    async (target: number | string) => {
       setDmError(null);
       try {
-        const res = await store.api.startDirectDm(targetUserId);
+        const res = await store.api.startDirectDm(target);
         await loadDmConversations();
         store.navigate(`/messages/${res.conversation.id}`);
       } catch (err) {

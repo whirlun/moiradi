@@ -332,9 +332,16 @@ export class MoiradiApiClient {
   }
 
   async startDirectDm(
-    targetUserId: number,
+    target: number | string,
   ): Promise<{ readonly conversation: { readonly id: number } }> {
-    return this.request('POST', '/dm/conversations/direct', { targetUserId });
+    const trimmed = typeof target === 'string' ? target.trim() : '';
+    const payload =
+      typeof target === 'number'
+        ? { targetUserId: target }
+        : /^\d+$/.test(trimmed)
+          ? { targetUserId: Number.parseInt(trimmed, 10) }
+          : { targetUsername: trimmed.replace(/^@/, '') };
+    return this.request('POST', '/dm/conversations/direct', payload);
   }
 
   async listDmMessages(
