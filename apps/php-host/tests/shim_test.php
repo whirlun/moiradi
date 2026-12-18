@@ -94,4 +94,225 @@ assert($mutArr['directMessages'][0]['toUserId'] === 42, 'Expected DM recipient 4
 assert(count($mutArr['auditLogs']) === 1, 'Expected 1 audit log');
 assert($mutArr['auditLogs'][0]['action'] === 'legacy.mod.pin', 'Expected audit action');
 
+// 7. DB::* PDO prepared-statement wrapper + Discuz! compliance + Ring-0 guardrails (Unit 8.2)
+$pdo = new PDO('sqlite::memory:');
+$pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$pdo->exec('CREATE TABLE pre_zqlj_sign (uid INTEGER PRIMARY KEY, days INTEGER NOT NULL, note TEXT)');
+$pdo->exec('CREATE TABLE pre_common_member (uid INTEGER PRIMARY KEY, username TEXT NOT NULL)');
+$pdo->exec('CREATE TABLE pre_forum_thread (tid INTEGER PRIMARY KEY, subject TEXT NOT NULL)');
+$pdo->exec("INSERT INTO pre_common_member (uid, username) VALUES (7, 'alice'), (8, 'bob')");
+$pdo->exec("INSERT INTO pre_forum_thread (tid, subject) VALUES (101, 'Hello Thread')");
+DB::init($pdo, 'pre_');
+C::reset();
+
+// Parameterized prepareFormatted() binds values as `?` placeholders (never concatenating values)
+[$prepSql, $prepParams] = DB::prepareFormatted(
+    'SELECT * FROM %t WHERE uid IN (%n) AND note = %s',
+    ['zqlj_sign', [7, 8], "O'Reilly; DROP TABLE pre_zqlj_sign; --"]
+);
+assert($prepSql === 'SELECT * FROM pre_zqlj_sign WHERE uid IN (?,?) AND note = ?', 'Expected parameterized SQL');
+assert($prepParams === [7, 8, "O'Reilly; DROP TABLE pre_zqlj_sign; --"], 'Expected bound params');
+
+// Discuz! compliance: fetch_first returns [] on miss, fetch_all supports $keyfield, DB::fetch iterates
+$memberRow = DB::fetch_first('SELECT uid, username FROM %t WHERE uid = %d', ['common_member', 7]);
+assert($memberRow['username'] === 'alice', 'Expected read from pre_common_member');
+$missingRow = DB::fetch_first('SELECT uid FROM %t WHERE uid = %d', ['common_member', 999]);
+assert($missingRow === [], 'Expected Discuz!-compliant empty array [] on miss');
+
+$indexedMembers = DB::fetch_all('SELECT uid, username FROM %t WHERE uid IN (%n)', ['common_member', [7, 8]], 'uid');
+assert($indexedMembers[7]['username'] === 'alice' && $indexedMembers[8]['username'] === 'bob', 'Expected keyfield indexing');
+
+$cursor = DB::query('SELECT uid FROM %t ORDER BY uid ASC', ['common_member']);
+$firstFromCursor = DB::fetch($cursor);
+assert(is_array($firstFromCursor) && (int) $firstFromCursor['uid'] === 7, 'Expected DB::fetch() cursor iteration');
+DB::free_result($cursor);
+
+// C::t() uses real Discuz! primary keys (uid for common_member, tid for forum_thread)
+$proxyMember = C::t('common_member')->fetch(7);
+assert($proxyMember['username'] === 'alice', 'Expected C::t(common_member)->fetch()');
+$proxyThread = C::t('forum_thread')->fetch(101);
+assert($proxyThread['subject'] === 'Hello Thread', 'Expected C::t(forum_thread)->fetch() using tid PK');
+$proxyMulti = C::t('common_member')->fetch_all([7, 8]);
+assert(count($proxyMulti) === 2 && $proxyMulti[8]['username'] === 'bob', 'Expected C::t()->fetch_all()');
+
+// Parameterized writes to plugin-owned table pre_zqlj_sign succeed even with SQLi-like payload
+$sqliNote = "'; DROP TABLE pre_zqlj_sign; --";
+DB::insert('zqlj_sign', ['uid' => 7, 'days' => 1, 'note' => $sqliNote]);
+DB::update('zqlj_sign', ['days' => 2], ['uid' => 7]);
+assert((int) DB::result_first('SELECT days FROM %t WHERE uid = %d', ['zqlj_sign', 7]) === 2, 'Expected updated plugin row');
+assert(DB::result_first('SELECT note FROM %t WHERE uid = %d', ['zqlj_sign', 7]) === $sqliNote, 'Expected literal SQLi string stored safely');
+DB::insert('zqlj_sign', ['uid' => 7, 'days' => 3, 'note' => 'replaced'], false, true);
+assert((int) DB::result_first('SELECT days FROM %t WHERE uid = %d', ['zqlj_sign', 7]) === 3, 'Expected REPLACE INTO update');
+DB::delete('zqlj_sign', ['where' => 'uid = %d', 'arg' => [7]]);
+assert(DB::fetch_first('SELECT * FROM %t WHERE uid = %d', ['zqlj_sign', 7]) === [], 'Expected deleted plugin row');
+
+// Discuz! core constants & helpers: IN_DISCUZ, getglobal/setglobal, dintval, submitcheck
+assert(defined('IN_DISCUZ') && IN_DISCUZ === true, 'Expected IN_DISCUZ constant');
+assert(dintval('42') === 42 && dintval(['1', '2'], true) === [1, 2], 'Expected dintval compliance');
+
+// Writes to Ring-0 mr_* tables, protected core pre_* views, and SQL bypass vectors are blocked
+foreach ([
+    "UPDATE mr_users SET status = 'banned' WHERE id = 1",
+    "/* bypass */ UPDATE mr_users SET status = 'banned'",
+    "/*!50000 UPDATE mr_users SET status = 'banned' */",
+    "UPDATE LOW_PRIORITY mr_users SET status = 'banned'",
+    "UPDATE moiradi.mr_users SET status = 'banned'",
+    "SELECT 1; DROP TABLE mr_users",
+    "SELECT * FROM pre_common_member INTO OUTFILE '/tmp/pwn'",
+    "SELECT LOAD_FILE('/etc/passwd')",
+    "LOAD DATA INFILE '/etc/passwd' INTO TABLE pre_zqlj_sign",
+    "CALL dangerous_proc()",
+    "GRANT ALL ON *.* TO 'evil'@'%'",
+    "WITH cte AS (SELECT 1) DELETE FROM pre_common_member",
+    "DELETE FROM pre_common_member WHERE uid = 7",
+    "DROP TABLE mr_sessions",
+    "INSERT INTO pre_forum_thread (tid) VALUES (1)",
+] as $blockedSql) {
+    $blocked = false;
+    try {
+        DB::assertWriteAllowed($blockedSql);
+    } catch (RuntimeException $e) {
+        $blocked = str_contains($e->getMessage(), 'RING0_WRITE_BLOCKED');
+    }
+    assert($blocked, 'Expected RING0_WRITE_BLOCKED for: ' . $blockedSql);
+}
+
+// String literal mentioning 'mr_users' in a legitimate plugin table write is still allowed
+DB::assertWriteAllowed("INSERT INTO pre_zqlj_sign (uid, note) VALUES (7, 'mentions mr_users safely')");
+
+// dheader() blocks open redirects and security-header overrides while allowing safe relative redirects
+$GLOBALS['__MOIRADI_RESPONSE_HEADERS'] = [];
+$GLOBALS['__MOIRADI_RESPONSE_STATUS'] = 0;
+dheader('Location: https://evil.example/phish');
+dheader('Location: //evil.example/phish');
+dheader('Location: javascript:alert(1)');
+dheader('Content-Security-Policy: default-src *');
+dheader('Set-Cookie: moiradi_session=forged');
+assert($GLOBALS['__MOIRADI_RESPONSE_HEADERS'] === [], 'Expected unsafe redirects and security headers to be blocked');
+dheader('Location: plugin.php?id=zqlj_sign');
+assert(($GLOBALS['__MOIRADI_RESPONSE_HEADERS']['location'] ?? '') === '/plugin.php?id=zqlj_sign', 'Expected normalized relative Location');
+assert($GLOBALS['__MOIRADI_RESPONSE_STATUS'] === 302, 'Expected 302 status on safe Location');
+
+// 8. Discuz! global helpers (submitcheck, getglobal, updatemembercount, notification_add, writelog, dsetcookie, savecache, showmessage)
+$tmpLegacy = sys_get_temp_dir() . '/moiradi-shim-test-' . bin2hex(random_bytes(4));
+mkdir($tmpLegacy . '/source/plugin/demo_sign', 0755, true);
+file_put_contents(
+    $tmpLegacy . '/source/plugin/demo_sign/sign.inc.php',
+    <<<'PHP'
+<?php
+if (!defined('IN_DISCUZ')) { exit('Access Denied'); }
+if (!submitcheck('signsubmit')) { showmessage('Invalid formhash'); }
+$uid = (int) getglobal('uid');
+updatemembercount($uid, ['extcredits1' => 5], true, 'SIGN', 0, 'Daily check-in');
+notification_add($uid, 'system', 'Signed in for {pts} points', ['pts' => 5], 1);
+writelog('sign', 'User checked in');
+dsetcookie('demo_signed', '1', 86400, 1, true);
+savecache('demo_sign_rank', ['top' => $uid]);
+showmessage('Check-in succeeded!', '/p/checkin');
+PHP
+);
+
+try {
+    $pluginCollector = new SideEffectCollector();
+    $pluginRes = DiscuzShim::dispatch(
+        'run-plugin',
+        [
+            'auth' => ['userId' => 7, 'username' => 'alice', 'primaryRoleId' => 1, 'adminRole' => 1, 'formhash' => 'deadbeef', 'sessionId' => 's1', 'clientIp' => '127.0.0.1'],
+            'request' => [
+                'method' => 'POST',
+                'url' => '/plugin.php?id=demo_sign:sign',
+                'script' => 'plugin',
+                'mod' => 'sign',
+                'query' => ['id' => 'demo_sign:sign'],
+                'headers' => ['content-type' => 'application/x-www-form-urlencoded'],
+                'cookies' => [],
+                'body' => 'signsubmit=yes&formhash=deadbeef',
+            ],
+            'style' => ['styleId' => 1, 'isMobile' => false, 'isAjax' => false],
+        ],
+        $pluginCollector,
+        $tmpLegacy
+    );
+    assert($pluginRes['ok'] === true, 'Expected ok response from showmessage');
+    assert($pluginRes['status'] === 302, 'Expected 302 redirect from showmessage with urlForward');
+    assert(($pluginRes['headers']['location'] ?? '') === '/p/checkin', 'Expected Location header');
+    assert($pluginRes['sideEffects']['creditAdjustments'][0]['currencyCode'] === 'points', 'Expected extcredits1 -> points');
+    assert($pluginRes['sideEffects']['creditAdjustments'][0]['delta'] === 5, 'Expected +5 credit delta');
+    assert($pluginRes['sideEffects']['notifications'][0]['title'] === 'Signed in for 5 points', 'Expected interpolated notification');
+    assert($pluginRes['sideEffects']['auditLogs'][0]['action'] === 'legacy.log.sign', 'Expected writelog audit entry');
+    assert($pluginRes['sideEffects']['setCookies'][0]['name'] === 'demo_signed', 'Expected dsetcookie entry');
+    assert($pluginRes['sideEffects']['invalidateCaches'] === ['legacy:demo_sign_rank'], 'Expected savecache invalidation');
+
+    // Wrong formhash must be rejected by submitcheck()
+    $badFormRes = DiscuzShim::dispatch(
+        'run-plugin',
+        [
+            'auth' => ['userId' => 7, 'username' => 'alice', 'primaryRoleId' => 1, 'adminRole' => 1, 'formhash' => 'deadbeef', 'sessionId' => 's1', 'clientIp' => '127.0.0.1'],
+            'request' => [
+                'method' => 'POST',
+                'url' => '/plugin.php?id=demo_sign:sign',
+                'script' => 'plugin',
+                'mod' => 'sign',
+                'query' => ['id' => 'demo_sign:sign'],
+                'headers' => ['content-type' => 'application/x-www-form-urlencoded'],
+                'cookies' => [],
+                'body' => 'signsubmit=yes&formhash=wronghash',
+            ],
+            'style' => ['styleId' => 1, 'isMobile' => false, 'isAjax' => false],
+        ],
+        new SideEffectCollector(),
+        $tmpLegacy
+    );
+    assert($badFormRes['status'] === 200 && str_contains((string) $badFormRes['body'], 'Invalid formhash'), 'Expected submitcheck failure on bad formhash');
+    assert($badFormRes['sideEffects']['creditAdjustments'] === [], 'Expected no side effects on rejected submitcheck');
+
+    // Symlink escaping legacyRoot must be blocked by resolveConfinedFile()
+    $outsideSecretFile = sys_get_temp_dir() . '/moiradi-outside-' . bin2hex(random_bytes(4)) . '.php';
+    file_put_contents($outsideSecretFile, '<?php echo "LEAKED_OUTSIDE";');
+    mkdir($tmpLegacy . '/source/plugin/evil_link', 0755, true);
+    symlink($outsideSecretFile, $tmpLegacy . '/source/plugin/evil_link/escape.inc.php');
+    try {
+        $escapeRes = DiscuzShim::dispatch(
+            'run-plugin',
+            [
+                'auth' => ['userId' => 7, 'username' => 'alice', 'primaryRoleId' => 1, 'adminRole' => 1, 'formhash' => 'deadbeef', 'sessionId' => 's1', 'clientIp' => '127.0.0.1'],
+                'request' => ['method' => 'GET', 'url' => '/plugin.php?id=evil_link:escape', 'script' => 'plugin', 'mod' => 'escape', 'query' => ['id' => 'evil_link:escape'], 'headers' => [], 'cookies' => []],
+                'style' => ['styleId' => 1, 'isMobile' => false, 'isAjax' => false],
+            ],
+            new SideEffectCollector(),
+            $tmpLegacy
+        );
+        assert($escapeRes['ok'] === false && $escapeRes['status'] === 404, 'Expected symlink escape to be rejected with 404');
+    } finally {
+        unlink($tmpLegacy . '/source/plugin/evil_link/escape.inc.php');
+        rmdir($tmpLegacy . '/source/plugin/evil_link');
+        unlink($outsideSecretFile);
+    }
+
+    // Internal PHP exception details must not leak to HTTP response
+    file_put_contents($tmpLegacy . '/source/plugin/demo_sign/crash.inc.php', '<?php throw new RuntimeException("SENSITIVE_DB_PASSWORD_LEAK");');
+    try {
+        $crashRes = DiscuzShim::dispatch(
+            'run-plugin',
+            [
+                'auth' => ['userId' => 7, 'username' => 'alice', 'primaryRoleId' => 1, 'adminRole' => 1, 'formhash' => 'deadbeef', 'sessionId' => 's1', 'clientIp' => '127.0.0.1'],
+                'request' => ['method' => 'GET', 'url' => '/plugin.php?id=demo_sign:crash', 'script' => 'plugin', 'mod' => 'crash', 'query' => ['id' => 'demo_sign:crash'], 'headers' => [], 'cookies' => []],
+                'style' => ['styleId' => 1, 'isMobile' => false, 'isAjax' => false],
+            ],
+            new SideEffectCollector(),
+            $tmpLegacy
+        );
+        assert($crashRes['ok'] === false && $crashRes['status'] === 500, 'Expected 500 on uncaught exception');
+        assert(!str_contains((string) ($crashRes['error']['message'] ?? ''), 'SENSITIVE_DB_PASSWORD_LEAK'), 'Expected raw exception message to be redacted');
+    } finally {
+        unlink($tmpLegacy . '/source/plugin/demo_sign/crash.inc.php');
+    }
+} finally {
+    unlink($tmpLegacy . '/source/plugin/demo_sign/sign.inc.php');
+    rmdir($tmpLegacy . '/source/plugin/demo_sign');
+    rmdir($tmpLegacy . '/source/plugin');
+    rmdir($tmpLegacy . '/source');
+    rmdir($tmpLegacy);
+}
+
 echo "All PHP shim tests passed!\n";

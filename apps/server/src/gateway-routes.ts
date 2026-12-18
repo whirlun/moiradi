@@ -206,10 +206,25 @@ async function dispatchToPhpHost(
       : {}),
   });
 
+  const SAFE_PHP_RESPONSE_HEADERS = new Set([
+    'location',
+    'cache-control',
+    'content-disposition',
+    'etag',
+    'last-modified',
+    'vary',
+  ]);
   reply.header('x-moiradi-engine', 'discuz-php');
   reply.header('content-type', bridgeRes.contentType);
   for (const [k, v] of Object.entries(bridgeRes.headers)) {
-    reply.header(k, v);
+    const lower = k.toLowerCase();
+    if (!SAFE_PHP_RESPONSE_HEADERS.has(lower) && !lower.startsWith('x-legacy-')) {
+      continue;
+    }
+    if (lower === 'location' && (!v.startsWith('/') || v.startsWith('//') || v.startsWith('/\\'))) {
+      continue;
+    }
+    reply.header(lower, v);
   }
   if (setCookieHeaders.length > 0) {
     reply.header('set-cookie', [...setCookieHeaders]);

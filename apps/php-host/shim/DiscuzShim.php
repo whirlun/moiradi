@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../lib/SideEffectCollector.php';
 require_once __DIR__ . '/../lib/UcenterStubs.php';
+require_once __DIR__ . '/DiscuzDb.php';
+require_once __DIR__ . '/DiscuzFunctions.php';
 
 /**
  * Discuz! X3.5 Compatibility Shim for Moiradi PHP Host.
@@ -116,13 +118,32 @@ final class DiscuzShim
 
         self::enforceNoArchiveSplits($G);
 
-        $GLOBALS['_G'] = $G;
-        $GLOBALS['__MOIRADI_SIDE_EFFECTS'] = $collector;
+        $postData = [];
+        $rawBody = isset($req['body']) && is_string($req['body']) ? $req['body'] : '';
+        if ($rawBody !== '' && strtoupper((string) ($req['method'] ?? 'GET')) === 'POST') {
+            $contentType = strtolower((string) ($req['headers']['content-type'] ?? ''));
+            if ($contentType === '' || str_contains($contentType, 'application/x-www-form-urlencoded')) {
+                parse_str($rawBody, $postData);
+            }
+        }
+
         $_GET = $query;
+        $_POST = $postData;
         $_COOKIE = $cookies;
         $_SERVER['REQUEST_METHOD'] = strtoupper((string) ($req['method'] ?? 'GET'));
         $_SERVER['REQUEST_URI'] = (string) ($req['url'] ?? '/');
         $_SERVER['REMOTE_ADDR'] = $clientIp;
+
+        foreach (array_merge($query, $postData) as $gpKey => $gpVal) {
+            if (is_string($gpKey) && preg_match('/^[a-zA-Z0-9_]+$/', $gpKey) === 1) {
+                $G['gp_' . $gpKey] = $gpVal;
+            }
+        }
+
+        $GLOBALS['_G'] = $G;
+        $GLOBALS['__MOIRADI_SIDE_EFFECTS'] = $collector;
+        $GLOBALS['__MOIRADI_RESPONSE_HEADERS'] = [];
+        $GLOBALS['__MOIRADI_RESPONSE_STATUS'] = 0;
 
         return $G;
     }
@@ -140,6 +161,7 @@ final class DiscuzShim
         ?string $legacyRoot = null
     ): array {
         $root = $legacyRoot ?? (getenv('MOIRADI_LEGACY_ROOT') ?: '/var/www/legacy');
+        $GLOBALS['__MOIRADI_LEGACY_ROOT'] = $root;
         $G = self::hydrateGlobals($envelope, $collector);
 
         /** @var array<string, mixed> $req */
@@ -165,7 +187,8 @@ final class DiscuzShim
             }
 
             $pluginFile = rtrim($root, '/') . '/source/plugin/' . $pluginId . '/' . $module . '.inc.php';
-            if (!is_file($pluginFile)) {
+            $confined = self::resolveConfinedFile($pluginFile, $root);
+            if ($confined === null) {
                 return self::errorResponse(
                     is_dir($root) ? 404 : 503,
                     is_dir($root) ? 'PLUGIN_FILE_NOT_FOUND' : 'LEGACY_ROOT_NOT_MOUNTED',
@@ -176,7 +199,7 @@ final class DiscuzShim
                 );
             }
 
-            return self::executeBufferedPhp($pluginFile, $G, $collector);
+            return self::executeBufferedPhp($confined, $G, $collector);
         }
 
         if ($mode === 'invoke-hooks') {
@@ -206,7 +229,8 @@ final class DiscuzShim
             ? rtrim($root, '/') . '/archiver/index.php'
             : rtrim($root, '/') . '/' . $script . '.php';
 
-        if (!is_file($entryFile)) {
+        $confinedEntry = self::resolveConfinedFile($entryFile, $root);
+        if ($confinedEntry === null) {
             return self::errorResponse(
                 503,
                 'LEGACY_ROOT_NOT_MOUNTED',
@@ -215,7 +239,24 @@ final class DiscuzShim
             );
         }
 
-        return self::executeBufferedPhp($entryFile, $G, $collector);
+        return self::executeBufferedPhp($confinedEntry, $G, $collector);
+    }
+
+    /**
+     * Resolves a PHP file path strictly within `$rootDir` via `realpath()`,
+     * preventing symlink escapes outside the mounted legacy root.
+     */
+    private static function resolveConfinedFile(string $filePath, string $rootDir): ?string
+    {
+        $realRoot = realpath($rootDir);
+        if ($realRoot === false || !is_file($filePath)) {
+            return null;
+        }
+        $realFile = realpath($filePath);
+        if ($realFile === false || !str_starts_with($realFile, $realRoot . DIRECTORY_SEPARATOR)) {
+            return null;
+        }
+        return $realFile;
     }
 
     /**
@@ -228,20 +269,66 @@ final class DiscuzShim
         SideEffectCollector $collector
     ): array {
         $_G = $G;
+        $GLOBALS['__MOIRADI_RESPONSE_HEADERS'] = [];
+        $GLOBALS['__MOIRADI_RESPONSE_STATUS'] = 0;
         ob_start();
         try {
             include $filePath;
             $html = (string) ob_get_clean();
+        } catch (DiscuzShowMessageException $msg) {
+            ob_end_clean();
+            $capturedHeaders = is_array($GLOBALS['__MOIRADI_RESPONSE_HEADERS'] ?? null)
+                ? $GLOBALS['__MOIRADI_RESPONSE_HEADERS']
+                : [];
+            $status = (int) ($GLOBALS['__MOIRADI_RESPONSE_STATUS'] ?: $msg->statusCode);
+            $renderedMsg = lang('message', $msg->messageKey, $msg->values, $msg->messageKey);
+            $isAjax = (int) ($G['inajax'] ?? 0) === 1;
+            if ($isAjax) {
+                return [
+                    'ok' => $status < 400,
+                    'status' => $status,
+                    'contentType' => 'application/json; charset=utf-8',
+                    'headers' => $capturedHeaders !== [] ? $capturedHeaders : new stdClass(),
+                    'body' => json_encode([
+                        'message' => $renderedMsg,
+                        'urlForward' => $msg->urlForward,
+                    ]),
+                    'sideEffects' => $collector->toArray(),
+                ];
+            }
+            $escaped = htmlspecialchars($renderedMsg, ENT_QUOTES, 'UTF-8');
+            return [
+                'ok' => $status < 400,
+                'status' => $status,
+                'contentType' => 'text/html; charset=utf-8',
+                'headers' => $capturedHeaders !== [] ? $capturedHeaders : new stdClass(),
+                'body' => '<div class="moiradi-legacy-message">' . $escaped . '</div>',
+                'sideEffects' => $collector->toArray(),
+            ];
         } catch (Throwable $e) {
             ob_end_clean();
-            return self::errorResponse(500, 'LEGACY_PHP_EXCEPTION', $e->getMessage(), $collector);
+            error_log('[moiradi:php-host] Legacy PHP exception: ' . $e->getMessage());
+            $isGuardrail = str_contains($e->getMessage(), 'RING0_WRITE_BLOCKED');
+            return self::errorResponse(
+                $isGuardrail ? 403 : 500,
+                $isGuardrail ? 'RING0_WRITE_BLOCKED' : 'LEGACY_PHP_EXCEPTION',
+                $isGuardrail
+                    ? 'Direct write to protected Moiradi core table is forbidden.'
+                    : 'Internal legacy PHP execution error.',
+                $collector
+            );
         }
+
+        $capturedHeaders = is_array($GLOBALS['__MOIRADI_RESPONSE_HEADERS'] ?? null)
+            ? $GLOBALS['__MOIRADI_RESPONSE_HEADERS']
+            : [];
+        $capturedStatus = (int) ($GLOBALS['__MOIRADI_RESPONSE_STATUS'] ?? 0);
 
         return [
             'ok' => true,
-            'status' => http_response_code() ?: 200,
+            'status' => $capturedStatus > 0 ? $capturedStatus : (http_response_code() ?: 200),
             'contentType' => 'text/html; charset=utf-8',
-            'headers' => new stdClass(),
+            'headers' => $capturedHeaders !== [] ? $capturedHeaders : new stdClass(),
             'body' => $html,
             'sideEffects' => $collector->toArray(),
         ];

@@ -49,7 +49,23 @@ if ($requestMethod !== 'POST') {
 }
 
 $secret = getenv('PHP_BRIDGE_SECRET') ?: '';
-$rawBody = file_get_contents('php://input') ?: '';
+$maxBodyBytes = 16 * 1024 * 1024; // 16 MiB cap
+$rawBody = (string) file_get_contents('php://input', false, null, 0, $maxBodyBytes + 1);
+if (strlen($rawBody) > $maxBodyBytes) {
+    http_response_code(413);
+    echo json_encode([
+        'ok' => false,
+        'status' => 413,
+        'contentType' => 'application/json; charset=utf-8',
+        'headers' => new stdClass(),
+        'sideEffects' => (new SideEffectCollector())->toArray(),
+        'error' => [
+            'code' => 'PAYLOAD_TOO_LARGE',
+            'message' => 'Bridge request body exceeds maximum size.',
+        ],
+    ]);
+    exit;
+}
 $collector = new SideEffectCollector();
 
 $auth = BridgeAuth::verify($_SERVER, $rawBody, $secret);
