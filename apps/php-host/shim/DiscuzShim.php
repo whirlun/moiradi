@@ -5,6 +5,7 @@ require_once __DIR__ . '/../lib/SideEffectCollector.php';
 require_once __DIR__ . '/../lib/UcenterStubs.php';
 require_once __DIR__ . '/DiscuzDb.php';
 require_once __DIR__ . '/TemplateCompiler.php';
+require_once __DIR__ . '/LegacyPluginRunner.php';
 require_once __DIR__ . '/DiscuzFunctions.php';
 
 /**
@@ -84,10 +85,18 @@ final class DiscuzShim
 
         /** @var array<string, string> $query */
         $query = is_array($req['query'] ?? null) ? $req['query'] : [];
-        /** @var array<string, string> $cookies */
-        $cookies = is_array($req['cookies'] ?? null) ? $req['cookies'] : [];
+        /** @var array<string, string> $rawCookies */
+        $rawCookies = is_array($req['cookies'] ?? null) ? $req['cookies'] : [];
+        // Defense-in-depth: never hydrate Ring-0 moiradi_* session/CSRF cookies into PHP
+        $cookies = [];
+        foreach ($rawCookies as $cName => $cVal) {
+            if (is_string($cName) && !str_starts_with(strtolower($cName), 'moiradi_')) {
+                $cookies[$cName] = (string) $cVal;
+            }
+        }
         /** @var array<string, mixed> $tsPluginHooks */
         $tsPluginHooks = is_array($envelope['tsPluginHooks'] ?? null) ? $envelope['tsPluginHooks'] : [];
+        $tablePrefix = getenv('LEGACY_TABLE_PREFIX') ?: 'pre_';
 
         $G = [
             'uid' => $uid,
@@ -98,15 +107,23 @@ final class DiscuzShim
             'sid' => $sid,
             'clientip' => $clientIp,
             'timestamp' => time(),
+            'charset' => 'utf-8',
+            'siteroot' => '/',
             'inajax' => $isAjax ? 1 : 0,
             'mobile' => $isMobile ? '2' : '',
             'basescript' => (string) ($req['script'] ?? 'forum'),
             'cookie' => $cookies,
+            'cache' => [],
+            'config' => [
+                'db' => [1 => ['tablepre' => $tablePrefix]],
+            ],
             'style' => [
                 'styleid' => $styleId,
+                'tpldir' => 'template/default',
                 'extstyle' => isset($style['colorScheme']) ? (string) $style['colorScheme'] : '',
             ],
             'setting' => [
+                'bbname' => 'Moiradi',
                 'pluginhooks' => $tsPluginHooks,
             ],
             'member' => [
@@ -130,6 +147,7 @@ final class DiscuzShim
 
         $_GET = $query;
         $_POST = $postData;
+        $_REQUEST = array_merge($query, $postData);
         $_COOKIE = $cookies;
         $_SERVER['REQUEST_METHOD'] = strtoupper((string) ($req['method'] ?? 'GET'));
         $_SERVER['REQUEST_URI'] = (string) ($req['url'] ?? '/');
@@ -141,8 +159,10 @@ final class DiscuzShim
             }
         }
 
+        // Reset all per-request globals cleanly so persistent workers never leak cross-user state
         $GLOBALS['_G'] = $G;
         $GLOBALS['__MOIRADI_SIDE_EFFECTS'] = $collector;
+        $GLOBALS['__MOIRADI_MEMCACHE'] = [];
         $GLOBALS['__MOIRADI_RESPONSE_HEADERS'] = [];
         $GLOBALS['__MOIRADI_RESPONSE_STATUS'] = 0;
 
@@ -187,13 +207,12 @@ final class DiscuzShim
                 return self::errorResponse(400, 'INVALID_PLUGIN_TARGET', 'Invalid plugin identifier or module.', $collector);
             }
 
-            $pluginFile = rtrim($root, '/') . '/source/plugin/' . $pluginId . '/' . $module . '.inc.php';
-            $confined = self::resolveConfinedFile($pluginFile, $root);
+            $confined = LegacyPluginRunner::resolveConfinedPluginFile($root, $pluginId, $module . '.inc.php');
             if ($confined === null) {
                 return self::errorResponse(
-                    is_dir($root) ? 404 : 503,
-                    is_dir($root) ? 'PLUGIN_FILE_NOT_FOUND' : 'LEGACY_ROOT_NOT_MOUNTED',
-                    is_dir($root)
+                    LegacyPluginRunner::getPluginRoots($root) !== [] ? 404 : 503,
+                    LegacyPluginRunner::getPluginRoots($root) !== [] ? 'PLUGIN_FILE_NOT_FOUND' : 'LEGACY_ROOT_NOT_MOUNTED',
+                    LegacyPluginRunner::getPluginRoots($root) !== []
                         ? 'Legacy plugin script not found.'
                         : 'Legacy Discuz! root directory is not mounted.',
                     $collector
@@ -203,13 +222,34 @@ final class DiscuzShim
             return self::executeBufferedPhp($confined, $G, $collector);
         }
 
+        /** @var array<string, mixed>|null $viewModel */
+        $viewModel = is_array($envelope['viewModel'] ?? null) ? $envelope['viewModel'] : null;
+        $isMobile = ($G['mobile'] ?? '') !== '';
+        $enabledPlugins = (is_array($viewModel['enabledPlugins'] ?? null))
+            ? array_values(array_filter($viewModel['enabledPlugins'], 'is_string'))
+            : null;
+        $requestedHooks = (is_array($viewModel['hooks'] ?? null))
+            ? array_values(array_filter($viewModel['hooks'], 'is_string'))
+            : null;
+
         if ($mode === 'invoke-hooks') {
+            /** @var array<string, string|array<string|int, string>> $existingHooks */
+            $existingHooks = is_array($G['setting']['pluginhooks'] ?? null) ? $G['setting']['pluginhooks'] : [];
+            $resolvedHooks = LegacyPluginRunner::invokeHooks(
+                $root,
+                $script,
+                $mod,
+                $isMobile,
+                $existingHooks,
+                $requestedHooks,
+                $enabledPlugins
+            );
             return [
                 'ok' => true,
                 'status' => 200,
                 'contentType' => 'application/json; charset=utf-8',
                 'headers' => new stdClass(),
-                'pluginHooks' => $G['setting']['pluginhooks'],
+                'pluginHooks' => $resolvedHooks !== [] ? $resolvedHooks : new stdClass(),
                 'sideEffects' => $collector->toArray(),
             ];
         }
@@ -226,10 +266,22 @@ final class DiscuzShim
         }
 
         // Default: render-template
+        // Merge legacy PHP plugin hooks alongside TS `tsPluginHooks` before rendering Classic templates.
+        /** @var array<string, string|array<string|int, string>> $tsHooks */
+        $tsHooks = is_array($G['setting']['pluginhooks'] ?? null) ? $G['setting']['pluginhooks'] : [];
+        $G['setting']['pluginhooks'] = LegacyPluginRunner::invokeHooks(
+            $root,
+            $script,
+            $mod,
+            $isMobile,
+            $tsHooks,
+            $requestedHooks,
+            $enabledPlugins
+        );
+        $GLOBALS['_G'] = $G;
+
         // If `viewModel.template` is provided, compile and render the Classic `.htm` template directly
-        // with `viewModel` variables bound in scope (injecting `tsPluginHooks` & read-only DIY regions).
-        /** @var array<string, mixed>|null $viewModel */
-        $viewModel = is_array($envelope['viewModel'] ?? null) ? $envelope['viewModel'] : null;
+        // with `viewModel` variables bound in scope (injecting `tsPluginHooks` + legacy PHP hooks & DIY regions).
         if ($viewModel !== null && isset($viewModel['template']) && is_string($viewModel['template']) && $viewModel['template'] !== '') {
             try {
                 $compiledPath = template($viewModel['template']);
