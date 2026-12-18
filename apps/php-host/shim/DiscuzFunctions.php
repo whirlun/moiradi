@@ -83,13 +83,14 @@ if (!function_exists('submitcheck')) {
 }
 
 if (!function_exists('dgmdate')) {
-    function dgmdate(int $timestamp, string $format = 'dt'): string
+    function dgmdate(mixed $timestamp, string $format = 'dt'): string
     {
+        $ts = is_numeric($timestamp) ? (int) $timestamp : time();
         return match ($format) {
-            'd' => gmdate('Y-m-d', $timestamp),
-            't' => gmdate('H:i', $timestamp),
-            'dt', 'u' => gmdate('Y-m-d H:i', $timestamp),
-            default => gmdate($format, $timestamp),
+            'd' => gmdate('Y-m-d', $ts),
+            't' => gmdate('H:i', $ts),
+            'dt', 'u' => gmdate('Y-m-d H:i', $ts),
+            default => gmdate($format, $ts),
         };
     }
 }
@@ -113,15 +114,16 @@ if (!function_exists('formhash')) {
 
 if (!function_exists('avatar')) {
     function avatar(
-        int $uid,
+        mixed $uid,
         string $size = 'middle',
         bool $returnsrc = false,
         bool $real = false,
         bool $static = false,
         string $ucenterurl = ''
     ): string {
+        $safeUid = is_numeric($uid) ? max(0, (int) $uid) : 0;
         $safeSize = in_array($size, ['small', 'middle', 'big'], true) ? $size : 'middle';
-        $url = '/api/v1/users/' . max(0, $uid) . '/avatar?size=' . $safeSize;
+        $url = '/api/v1/users/' . $safeUid . '/avatar?size=' . $safeSize;
         if ($returnsrc) {
             return $url;
         }
@@ -934,7 +936,7 @@ if (!class_exists('helper_access', false)) {
     {
         public static function check_module(string $module): bool
         {
-            return in_array($module, ['forum', 'guide', 'home', 'portal', 'group', 'feed'], true);
+            return in_array($module, ['forum', 'guide', 'portal', 'group'], true);
         }
     }
 }

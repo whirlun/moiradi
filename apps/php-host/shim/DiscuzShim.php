@@ -233,6 +233,7 @@ final class DiscuzShim
                 'allowsearch' => 31,
                 'allowpost' => $uid > 0 ? 1 : 0,
                 'allowreply' => $uid > 0 ? 1 : 0,
+                'allowavatarupload' => $uid > 0 ? 1 : 0,
                 'disablepostctrl' => $adminid === 1 ? 1 : 0,
                 'allowmanagearticle' => 0,
                 'allowpostarticle' => 0,
