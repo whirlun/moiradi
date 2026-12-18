@@ -728,4 +728,38 @@ try {
     @rmdir($lifeRoot);
 }
 
+// 13. Classic Discuz! X3.5 Template Parity (nested bare vars, array blocks, smcols, AJAX endpoints)
+$compiledNested = TemplateCompiler::compileSource('$postno[$post[number]]');
+assert(
+    str_contains($compiledNested, '$postno[$post[\'number\']]'),
+    'Expected bare nested array index to compile cleanly without Array[1] artifact: ' . $compiledNested
+);
+$compiledBlockArr = TemplateCompiler::compileSource('<!--{block srchhotkeywords[]}--><a>Hot</a><!--{/block}--><!--{block slist[forum]}--><li>F</li><!--{/block}-->');
+assert(
+    str_contains($compiledBlockArr, '$srchhotkeywords[] = (string) ob_get_clean();')
+        && str_contains($compiledBlockArr, '$slist[\'forum\'] = (string) ob_get_clean();'),
+    'Expected array-append and keyed {block} tags to compile cleanly'
+);
+$ajaxCheckPm = DiscuzShim::dispatch('route', [
+    'auth' => ['userId' => 1, 'username' => 'admin', 'primaryRoleId' => 1, 'adminRole' => 1, 'formhash' => 'a1b2c3d4', 'sessionId' => 's1', 'clientIp' => '127.0.0.1'],
+    'request' => ['method' => 'GET', 'url' => '/home.php?mod=spacecp&ac=pm&op=checknewpm', 'script' => 'home', 'mod' => 'spacecp', 'query' => ['mod' => 'spacecp', 'ac' => 'pm', 'op' => 'checknewpm'], 'headers' => [], 'cookies' => []],
+    'style' => ['styleId' => 1, 'isMobile' => false, 'isAjax' => false],
+], new SideEffectCollector(), null);
+assert($ajaxCheckPm['ok'] === true && $ajaxCheckPm['status'] === 200 && str_contains($ajaxCheckPm['contentType'], 'javascript'), 'Expected 200 JS from checknewpm');
+assert(($_G['setting']['smcols'] ?? 0) === 8, 'Expected $_G[setting][smcols] hydrated to 8 for seditor.htm');
+
+$ajaxPatch = DiscuzShim::dispatch('route', [
+    'auth' => ['userId' => 1, 'username' => 'admin', 'primaryRoleId' => 1, 'adminRole' => 1, 'formhash' => 'a1b2c3d4', 'sessionId' => 's1', 'clientIp' => '127.0.0.1'],
+    'request' => ['method' => 'GET', 'url' => '/misc.php?mod=patch&action=checkpatch&inajax=1', 'script' => 'misc', 'mod' => 'patch', 'query' => ['mod' => 'patch', 'action' => 'checkpatch', 'inajax' => '1'], 'headers' => [], 'cookies' => []],
+    'style' => ['styleId' => 1, 'isMobile' => false, 'isAjax' => true],
+], new SideEffectCollector(), null);
+assert($ajaxPatch['ok'] === true && $ajaxPatch['status'] === 200 && str_contains($ajaxPatch['contentType'], 'xml'), 'Expected 200 XML from misc.php?mod=patch');
+
+$ajaxPostModal = DiscuzShim::dispatch('route', [
+    'auth' => ['userId' => 1, 'username' => 'admin', 'primaryRoleId' => 1, 'adminRole' => 1, 'formhash' => 'a1b2c3d4', 'sessionId' => 's1', 'clientIp' => '127.0.0.1'],
+    'request' => ['method' => 'GET', 'url' => '/forum.php?mod=post&action=newthread&fid=2&inajax=1', 'script' => 'forum', 'mod' => 'post', 'query' => ['mod' => 'post', 'action' => 'newthread', 'fid' => '2', 'inajax' => '1'], 'headers' => [], 'cookies' => []],
+    'style' => ['styleId' => 1, 'isMobile' => false, 'isAjax' => true],
+], new SideEffectCollector(), null);
+assert($ajaxPostModal['ok'] === true && $ajaxPostModal['status'] === 200 && str_contains((string) $ajaxPostModal['body'], '/f/2/new'), 'Expected 200 XML modal linking to /f/2/new');
+
 echo "All PHP shim tests passed!\n";

@@ -77,7 +77,7 @@ final class TemplateCompiler
             throw new RuntimeException('Failed to create template cache directory.');
         }
 
-        $cacheKey = hash('sha256', 'v3:' . $sourcePath);
+        $cacheKey = hash('sha256', 'v7:' . $sourcePath);
         $compiledPath = rtrim($dir, '/') . '/' . $cacheKey . '.tpl.php';
         $srcMtime = (int) (filemtime($sourcePath) ?: 0);
         $cacheMtime = is_file($compiledPath) ? (int) (filemtime($compiledPath) ?: 0) : 0;
@@ -113,9 +113,9 @@ final class TemplateCompiler
         $template = (string) preg_replace('/\{ad(?:\s+[a-zA-Z0-9_]+)?\/[^}]+\}/i', '', $template);
         $template = str_replace(
             '{csstemplate}',
-            '<link rel="stylesheet" type="text/css" href="/data/cache/style_1_common.css?moiradi" />'
+            '<link rel="stylesheet" type="text/css" href="/data/cache/style_1_common.css?<?php echo VERHASH; ?>" />'
             . '<?php $__moiradiModCss = \'/data/cache/style_1_\' . CURSCRIPT . \'_\' . CURMODULE . \'.css\';'
-            . ' echo \'<link rel="stylesheet" type="text/css" href="\' . htmlspecialchars($__moiradiModCss, ENT_QUOTES, \'UTF-8\') . \'?moiradi" />\'; ?>',
+            . ' echo \'<link rel="stylesheet" type="text/css" href="\' . htmlspecialchars($__moiradiModCss, ENT_QUOTES, \'UTF-8\') . \'?\' . VERHASH . \'" />\'; ?>',
             $template
         );
 
@@ -142,8 +142,8 @@ final class TemplateCompiler
             $template
         );
         $template = (string) preg_replace_callback(
-            '/\{block\s+([a-zA-Z_][a-zA-Z0-9_]*)\}(.*?)\{\/block\}/is',
-            static fn (array $m): string => '<?php ob_start(); ?>' . $m[2] . '<?php $' . $m[1] . ' = (string) ob_get_clean(); ?>',
+            '/\{block\s+([a-zA-Z_][a-zA-Z0-9_]*(?:\[[^\]]*\])?)\}(.*?)\{\/block\}/is',
+            static fn (array $m): string => '<?php ob_start(); ?>' . $m[2] . '<?php $' . self::quoteArrayKeys($m[1]) . ' = (string) ob_get_clean(); ?>',
             $template
         );
 
@@ -273,7 +273,7 @@ final class TemplateCompiler
                     $rebuilt .= $segment;
                 } else {
                     $rebuilt .= (string) preg_replace_callback(
-                        '/(\$[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*(?:\[[a-zA-Z0-9_\'"$-]+\])*)/',
+                        '/(\$[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*(?:\[(?:[a-zA-Z0-9_\'"$-]+|\[[a-zA-Z0-9_\'"$-]+\])+\])*)/',
                         static fn (array $m): string => '<?php echo ' . self::quoteArrayKeys($m[1]) . ' ?? \'\'; ?>',
                         $segment
                     );

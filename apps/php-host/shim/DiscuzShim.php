@@ -139,45 +139,110 @@ final class DiscuzShim
                 'tpldir' => 'template/default',
                 'extstyle' => isset($style['colorScheme']) ? (string) $style['colorScheme'] : '',
                 'defaultextstyle' => '',
-                'boardlogo' => '<a href="/" title="Moiradi"><strong>Moiradi</strong></a>',
+                'boardlogo' => '<img src="/static/image/common/logo.svg" alt="Moiradi" border="0" />',
                 'specialborder' => '#CDCDCD',
                 'commonbg' => '#FFFFFF',
                 'tabletext' => '#444444',
             ],
             'setting' => [
                 'bbname' => 'Moiradi',
+                'sitename' => 'Moiradi',
+                'siteurl' => '/',
                 'version' => 'X3.5',
                 'seohead' => '',
                 'forumstatus' => 1,
                 'portalstatus' => 0,
                 'groupstatus' => 0,
                 'archiver' => 0,
-                'guidestatus' => 0,
+                'guidestatus' => 1,
                 'forumallowside' => 0,
                 'switchwidthauto' => 0,
-                'showusercard' => 0,
+                'showusercard' => 1,
+                'authoronleft' => 1,
+                'bannedmessages' => 0,
+                'vtonlinestatus' => 1,
+                'favoritestatus' => 1,
+                'friendstatus' => 0,
+                'followstatus' => 0,
+                'bbclosed' => 0,
+                'fastsmilies' => 0,
+                'smcols' => 8,
+                'smrows' => 5,
+                'smthumb' => 20,
+                'showfjump' => 0,
+                'minpostsize' => 0,
+                'maxpostsize' => 10000,
+                'minsubjectsize' => 1,
+                'maxsubjectsize' => 80,
                 'disallowfloat' => '',
                 'creditnotice' => 0,
                 'creditnames' => '',
                 'csspath' => '/data/cache/style_',
                 'jspath' => '/static/js/',
+                'search' => [
+                    'forum' => ['status' => 1],
+                    'portal' => ['status' => 0],
+                    'blog' => ['status' => 0],
+                    'album' => ['status' => 0],
+                    'group' => ['status' => 0],
+                ],
+                'srchhotkeywords' => ['Moiradi', 'Announcement'],
                 'mobile' => ['allowmobile' => 0, 'nomobileurl' => ''],
                 'navs' => [
-                    1 => ['navname' => 'Portal', 'available' => 0, 'nav' => ''],
-                    2 => ['navname' => 'Forum', 'available' => 1, 'nav' => '<li id="mn_forum"><a href="/forum.php">Forum</a></li>'],
-                    3 => ['navname' => 'Groups', 'available' => 0, 'nav' => ''],
-                    4 => ['navname' => 'Space', 'available' => 0, 'nav' => ''],
+                    1 => ['navid' => 'mn_portal', 'filename' => 'portal.php', 'navname' => '门户', 'available' => 0, 'level' => 0, 'nav' => 'id="mn_portal"><a href="/portal.php" hidefocus="true">门户</a'],
+                    2 => ['navid' => 'mn_forum', 'filename' => 'forum.php', 'navname' => '论坛', 'available' => 1, 'level' => 0, 'nav' => 'id="mn_forum"><a href="/forum.php" hidefocus="true">论坛</a'],
+                    3 => ['navid' => 'mn_group', 'filename' => 'group.php', 'navname' => '群组', 'available' => 0, 'level' => 0, 'nav' => 'id="mn_group"><a href="/group.php" hidefocus="true">群组</a'],
+                    4 => ['navid' => 'mn_home', 'filename' => 'home.php', 'navname' => '家园', 'available' => 0, 'level' => 0, 'nav' => 'id="mn_home"><a href="/home.php" hidefocus="true">家园</a'],
                 ],
-                'topnavs' => [0 => [], 1 => []],
+                'topnavs' => [
+                    0 => [
+                        ['available' => 1, 'level' => 0, 'code' => '<a href="javascript:;" onclick="setHomepage(location.href);">设为首页</a>'],
+                        ['available' => 1, 'level' => 0, 'code' => '<a href="javascript:;" onclick="addFavorite(location.href, document.title);">收藏本站</a>'],
+                    ],
+                    1 => [],
+                ],
+                'mynavs' => [
+                    ['available' => 1, 'level' => 0, 'code' => '<a href="/forum.php" style="background-image:url(/static/image/feed/thread_b.png) !important">论坛</a>'],
+                    ['available' => 1, 'level' => 0, 'code' => '<a href="/guide" style="background-image:url(/static/image/feed/guide_b.png) !important">导读</a>'],
+                    ['available' => 1, 'level' => 0, 'code' => '<a href="/bookmarks" style="background-image:url(/static/image/feed/favorite_b.png) !important">收藏</a>'],
+                    ['available' => 1, 'level' => 0, 'code' => '<a href="/search.php" style="background-image:url(/static/image/feed/magic_b.png) !important">搜索</a>'],
+                    ['available' => 1, 'level' => 0, 'code' => '<a href="/settings" style="background-image:url(/static/image/feed/task_b.png) !important">设置</a>'],
+                ],
+                'footernavs' => [
+                    ['available' => 1, 'type' => 1, 'level' => 0, 'id' => 'native', 'code' => '<a href="/">现代版</a>'],
+                    ['available' => 1, 'type' => 1, 'level' => 0, 'id' => 'guide', 'code' => '<a href="/guide">导读</a>'],
+                    ['available' => 1, 'type' => 1, 'level' => 0, 'id' => 'tags', 'code' => '<a href="/tags">标签</a>'],
+                ],
                 'plugins' => ['available' => [], 'spacecp' => []],
                 'pluginhooks' => $tsPluginHooks,
+            ],
+            'session' => [
+                'invisible' => 0,
+            ],
+            'group' => [
+                'groupid' => $groupid,
+                'grouptitle' => $adminid === 1 ? '管理员' : ($adminid === 2 ? '超级版主' : ($adminid === 3 ? '版主' : ($uid > 0 ? '注册会员' : '游客'))),
+                'radminid' => $adminid,
+                'allowsearch' => 31,
+                'allowpost' => $uid > 0 ? 1 : 0,
+                'allowreply' => $uid > 0 ? 1 : 0,
+                'disablepostctrl' => $adminid === 1 ? 1 : 0,
+                'allowmanagearticle' => 0,
+                'allowpostarticle' => 0,
+                'allowdiy' => 0,
+                'allowinvisible' => 1,
+                'allowstatdata' => $adminid === 1 ? 1 : 0,
             ],
             'member' => [
                 'uid' => $uid,
                 'username' => $username,
                 'groupid' => $groupid,
                 'adminid' => $adminid,
+                'allowadmincp' => $adminid === 1 ? 1 : 0,
                 'credits' => 0,
+                'newpm' => 0,
+                'newprompt' => 0,
+                'freeze' => 0,
             ],
             'forum' => [],
             'thread' => [],
@@ -262,7 +327,7 @@ final class DiscuzShim
             define('IMGDIR', 'static/image/common');
         }
         if (!defined('VERHASH')) {
-            define('VERHASH', 'moiradi');
+            define('VERHASH', 'moiradi2');
         }
         if (!defined('CHARSET')) {
             define('CHARSET', 'utf-8');
@@ -345,6 +410,68 @@ final class DiscuzShim
             return LifecycleCronRunner::dispatch($root, $G, $envelope, $collector);
         }
 
+        // Handle Discuz! Classic background JS/AJAX utility endpoints cleanly without invoking stock class_core.php
+        $queryMap = is_array($req['query'] ?? null) ? $req['query'] : [];
+        if ($script === 'home') {
+            $ac = strtolower((string) ($queryMap['ac'] ?? ''));
+            $op = strtolower((string) ($queryMap['op'] ?? ''));
+            if (
+                ($mod === 'misc' && $ac === 'sendmail') ||
+                ($mod === 'spacecp' && (($ac === 'pm' && $op === 'checknewpm') || ($ac === 'follow' && $op === 'checkfeed')))
+            ) {
+                return [
+                    'ok' => true,
+                    'status' => 200,
+                    'contentType' => 'application/javascript; charset=utf-8',
+                    'headers' => new stdClass(),
+                    'body' => '/* moiradi-compat */',
+                    'sideEffects' => $collector->toArray(),
+                ];
+            }
+        }
+        if ($script === 'misc' && in_array($mod, ['patch', 'diyhelp', 'ranklist'], true)) {
+            $isAjaxReq = (int) ($G['inajax'] ?? 0) === 1;
+            return [
+                'ok' => true,
+                'status' => 200,
+                'contentType' => $isAjaxReq ? 'text/xml; charset=utf-8' : 'text/html; charset=utf-8',
+                'headers' => new stdClass(),
+                'body' => $isAjaxReq ? '<?xml version="1.0" encoding="utf-8"?><root><![CDATA[]]></root>' : '',
+                'sideEffects' => $collector->toArray(),
+            ];
+        }
+        if ($script === 'forum' && $mod === 'post') {
+            $fid = max(0, (int) ($queryMap['fid'] ?? 0));
+            $tid = max(0, (int) ($queryMap['tid'] ?? 0));
+            $action = strtolower((string) ($queryMap['action'] ?? 'newthread'));
+            $isAjaxReq = (int) ($G['inajax'] ?? 0) === 1;
+            $targetHref = $action === 'reply' && $tid > 0 ? '/t/' . $tid : ($fid > 0 ? '/f/' . $fid . '/new' : '/');
+            if ($isAjaxReq) {
+                $modalHtml = '<h3 class="flb"><em>' . ($action === 'reply' ? '回复主题' : '发表新帖') . '</em>'
+                    . '<span><a href="javascript:;" class="flbc" onclick="hideWindow(\'newthread\');hideWindow(\'reply\');" title="关闭">关闭</a></span></h3>'
+                    . '<div class="c" style="padding:16px 20px;min-width:340px">'
+                    . '<p style="margin-bottom:12px">请前往编辑器发表内容：</p>'
+                    . '<p><a href="' . $targetHref . '" class="pn pnc" style="display:inline-block;padding:4px 14px;color:#fff;text-decoration:none">'
+                    . ($action === 'reply' ? '打开回复编辑器' : '打开新帖编辑器') . '</a></p></div>';
+                return [
+                    'ok' => true,
+                    'status' => 200,
+                    'contentType' => 'text/xml; charset=utf-8',
+                    'headers' => new stdClass(),
+                    'body' => '<?xml version="1.0" encoding="utf-8"?><root><![CDATA[' . $modalHtml . ']]></root>',
+                    'sideEffects' => $collector->toArray(),
+                ];
+            }
+            return [
+                'ok' => true,
+                'status' => 302,
+                'contentType' => 'text/html; charset=utf-8',
+                'headers' => ['location' => $targetHref],
+                'body' => '',
+                'sideEffects' => $collector->toArray(),
+            ];
+        }
+
         // Default: render-template
         // Merge legacy PHP plugin hooks alongside TS `tsPluginHooks` before rendering Classic templates.
         /** @var array<string, string|array<string|int, string>> $tsHooks */
@@ -365,7 +492,7 @@ final class DiscuzShim
         if ($viewModel !== null && isset($viewModel['template']) && is_string($viewModel['template']) && $viewModel['template'] !== '') {
             if (isset($viewModel['G']) && is_array($viewModel['G'])) {
                 foreach ($viewModel['G'] as $gKey => $gVal) {
-                    if (is_string($gKey) && in_array($gKey, ['fid', 'tid', 'forum', 'forum_thread', 'forum_threadlist', 'forum_threadcount', 'thread', 'setting', 'cache'], true)) {
+                    if (is_string($gKey) && in_array($gKey, ['fid', 'tid', 'forum', 'forum_thread', 'forum_threadlist', 'forum_threadcount', 'thread', 'setting', 'cache', 'member', 'group'], true)) {
                         if (is_array($gVal) && isset($G[$gKey]) && is_array($G[$gKey])) {
                             $G[$gKey] = array_replace_recursive($G[$gKey], $gVal);
                         } else {

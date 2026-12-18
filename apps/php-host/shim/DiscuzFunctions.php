@@ -832,9 +832,25 @@ if (!function_exists('rssforumperm')) {
     }
 }
 
+if (!function_exists('forumperm')) {
+    function forumperm(mixed $permstr = '', mixed $groupid = 0): bool
+    {
+        return true;
+    }
+}
+
+if (!function_exists('getreplybg')) {
+    function getreplybg(mixed $bg = ''): string
+    {
+        return '';
+    }
+}
+
 if (!function_exists('viewthread_profile_node')) {
     /**
      * Renders author sidebar metadata inside real Discuz! `forum/viewthread_node.htm`.
+     * Discuz! invokes `{eval viewthread_profile_node('left', $post);}` without `echo`,
+     * so this helper echoes directly and also returns the rendered HTML.
      *
      * @param array<string, mixed> $post
      */
@@ -845,7 +861,18 @@ if (!function_exists('viewthread_profile_node')) {
         }
         $posts = (int) ($post['posts'] ?? 0);
         $threads = (int) ($post['threads'] ?? 0);
-        return '<dl class="pil cl"><dt>Posts</dt><dd>' . $posts . '</dd><dt>Threads</dt><dd>' . $threads . '</dd></dl>';
+        $credits = (int) ($post['credits'] ?? 0);
+        $title = htmlspecialchars((string) ($post['authortitle'] ?? 'Member'), ENT_QUOTES, 'UTF-8');
+        $stars = str_repeat('★', max(0, min(10, (int) ($post['stars'] ?? 1))));
+        $html = '<div class="tns xg2"><table cellspacing="0" cellpadding="0"><tr>'
+            . '<th><p><a href="/forum.php" class="xi2">' . $threads . '</a></p>主题</th>'
+            . '<th><p><a href="/forum.php" class="xi2">' . $posts . '</a></p>帖子</th>'
+            . '<td><p><a href="/settings/credits" class="xi2">' . $credits . '</a></p>积分</td>'
+            . '</tr></table></div>'
+            . '<p><em><a href="/settings/profile" class="xi2">' . $title . '</a></em></p>'
+            . ($stars !== '' ? '<p><span class="fc-l">' . $stars . '</span></p>' : '');
+        echo $html;
+        return $html;
     }
 }
 
