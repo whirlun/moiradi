@@ -627,6 +627,14 @@ export async function buildClassicViewModel(input: {
     }
     if (view === 'sofa') {
       items = items.filter((t) => t.repliesCount === 0);
+    } else if (view === 'my') {
+      const { type: rawMyType } = classicRoute.params;
+      const myType = (rawMyType ?? 'thread').toLowerCase();
+      if (myType === 'reply') {
+        items = items.filter((t) => t.repliesCount > 0);
+      } else if (myType === 'postcomment') {
+        items = [];
+      }
     }
 
     const uids = new Set<number>();
@@ -806,7 +814,7 @@ export async function buildClassicViewModel(input: {
     return {
       template: isAdv ? 'search/forum_adv' : 'search/forum',
       navtitle: srchtxt ? `搜索: ${srchtxt}` : '搜索',
-      slist: ['<li><a href="/search.php?mod=forum" class="a">帖子</a></li>'],
+      slist: [],
       srchtxt,
       keyword: srchtxt,
       searchid: srchtxt ? 1 : 0,

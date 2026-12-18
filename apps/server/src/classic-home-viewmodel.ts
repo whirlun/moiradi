@@ -2,6 +2,8 @@ import type {
   CreditLedgerRecord,
   CurrencyRecord,
   DmConversationSummary,
+  DmMessageRecord,
+  DmStore,
   ForumRecord,
   NotificationRecord,
   PublicUserProfile,
@@ -43,8 +45,15 @@ interface ClassicHomeNotificationServicePort {
 interface ClassicHomeDmServicePort {
   listConversations(
     userId: number,
-    options?: { readonly page?: number; readonly pageSize?: number },
+    page?: number,
+    pageSize?: number,
   ): Promise<{ readonly items: readonly DmConversationSummary[]; readonly total: number }>;
+  listMessages(
+    conversationId: number,
+    userId: number,
+    page?: number,
+    pageSize?: number,
+  ): Promise<{ readonly items: readonly DmMessageRecord[]; readonly total: number }>;
 }
 
 function escapeHtml(raw: string): string {
@@ -118,7 +127,7 @@ async function buildForumNameMap(
 /**
  * Hydrates real Discuz! X3.5 `home/*` Classic `.htm` templates from Moiradi Ring-1 services
  * so users browsing Classic stay inside Classic for Profile, PM, Notices, Favorites, My Threads,
- * Settings, Credits, and Usergroup pages (Unit 8.7).
+ * Settings (Profile/Avatar/Privacy/Password/Credits/Usergroup), and Send PM (Unit 8.7).
  */
 export async function buildClassicHomeViewModel(input: {
   readonly classicRoute: ClassicRoute;
@@ -139,6 +148,11 @@ export async function buildClassicHomeViewModel(input: {
     do: rawDo,
     uid: rawUid,
     username: rawUsername,
+    type: rawType,
+    filter: rawFilter,
+    subop: rawSubop,
+    touid: rawTouid,
+    plid: rawPlid,
   } = params;
   const page = Math.max(1, Number.parseInt(rawPage ?? '1', 10) || 1);
   const { setting: baseSetting, member: baseMember, cache: baseCache, group: baseGroup } = baseG;
@@ -150,13 +164,83 @@ export async function buildClassicHomeViewModel(input: {
     'notifications.service',
   );
   const dmService = getOptionalService<ClassicHomeDmServicePort>(kernel, 'dm.service');
+  const dmStore = getOptionalService<DmStore>(kernel, 'db.dmStore');
 
-  // --- 1. `home.php?mod=spacecp` (Settings: Profile, Credits, Usergroup, Privacy) ---
+  // --- 1. `home.php?mod=spacecp` (Settings: Profile, Avatar, Privacy, Credits, Usergroup, Send PM) ---
   if (mod === 'spacecp') {
     const ac = (rawAc ?? 'profile').toLowerCase();
     const op = (rawOp ?? '').toLowerCase();
 
-    // 1a. Credits (`home.php?mod=spacecp&ac=credit`)
+    // 1a. Full-page Send PM (`home.php?mod=spacecp&ac=pm`)
+    if (ac === 'pm') {
+      const touid = Math.max(0, Number.parseInt(rawTouid ?? '0', 10) || 0);
+      const pmType = rawType === '1' ? 1 : 0;
+      return {
+        template: 'home/spacecp_pm',
+        navtitle: '发送消息',
+        opactives: { pm: ' class="a"' },
+        type: pmType,
+        pmid: 0,
+        touid,
+        friendgrouplist: [],
+        GET: { ac: 'pm', op: '' },
+        G: baseG,
+      };
+    }
+
+    // 1b. Avatar Settings (`home.php?mod=spacecp&ac=avatar`)
+    if (ac === 'avatar') {
+      return {
+        template: 'home/spacecp_avatar',
+        navtitle: '修改头像',
+        actives: { avatar: ' class="a"' },
+        reload: 0,
+        uc_avatarflash: [],
+        space: {
+          uid: auth.userId ?? 0,
+          username: auth.username || '游客',
+        },
+        GET: { ac: 'avatar' },
+        G: baseG,
+      };
+    }
+
+    // 1c. Privacy Settings (`home.php?mod=spacecp&ac=privacy`)
+    if (ac === 'privacy') {
+      const privacyOp = op === 'feed' || op === 'filter' || op === 'other' ? op : 'base';
+      const defaultSelected = { '0': ' selected="selected"' };
+      return {
+        template: 'home/spacecp_privacy',
+        navtitle: '隐私筛选',
+        actives: { privacy: ' class="a"' },
+        opactives: { [privacyOp]: ' class="a"' },
+        operation: privacyOp,
+        sels: {
+          view: {
+            friend: defaultSelected,
+            wall: defaultSelected,
+            home: defaultSelected,
+            doing: defaultSelected,
+            blog: defaultSelected,
+            album: defaultSelected,
+            share: defaultSelected,
+            index: defaultSelected,
+            profile: defaultSelected,
+          },
+          profile: {
+            base: defaultSelected,
+            contact: defaultSelected,
+            edu: defaultSelected,
+            work: defaultSelected,
+            info: defaultSelected,
+          },
+        },
+        GET: { ac: 'privacy', op: privacyOp },
+        G: baseG,
+      };
+    }
+
+    // 1d. Credits (`home.php?mod=spacecp&ac=credit`)
     if (ac === 'credit') {
       const effectiveOp = op === 'log' || op === 'rule' || op === 'transfer' ? op : 'base';
       const extcredits: Record<string, Record<string, unknown>> = {};
@@ -206,7 +290,7 @@ export async function buildClassicHomeViewModel(input: {
       }
 
       const loglist: Array<Record<string, unknown>> = [];
-      if (auth.userId !== null && creditService?.isEnabled()) {
+      if (auth.userId !== null && creditService?.isEnabled() && effectiveOp !== 'rule') {
         try {
           const ledger = await creditService.listLedger({
             userId: auth.userId,
@@ -231,21 +315,59 @@ export async function buildClassicHomeViewModel(input: {
         }
       }
 
+      // Credit rules table for `op=rule`
+      const ruleList: Array<Record<string, unknown>> =
+        effectiveOp === 'rule'
+          ? [
+              {
+                rulename: '发表主题',
+                cycletype: '1',
+                rewardnum: 10,
+                extcredits1: 2,
+                extcredits2: 5,
+              },
+              {
+                rulename: '发表回复',
+                cycletype: '1',
+                rewardnum: 30,
+                extcredits1: 1,
+                extcredits2: 2,
+              },
+              {
+                rulename: '每日签到',
+                cycletype: '1',
+                rewardnum: 1,
+                extcredits1: 5,
+                extcredits2: 5,
+              },
+              {
+                rulename: '主题加精',
+                cycletype: '4',
+                rewardnum: 0,
+                extcredits1: 10,
+                extcredits2: 20,
+              },
+            ]
+          : [];
+
       const templateName =
         effectiveOp === 'log' ? 'home/spacecp_credit_log' : 'home/spacecp_credit_base';
 
       return {
         template: templateName,
-        navtitle: '积分',
+        navtitle: effectiveOp === 'rule' ? '积分规则' : effectiveOp === 'log' ? '积分记录' : '积分',
+        op: effectiveOp,
         actives: { credit: ' class="a"' },
-        opactives: { [effectiveOp === 'rule' ? 'base' : effectiveOp]: ' class="a"' },
+        opactives: { [effectiveOp]: ' class="a"' },
         creditsformulaexp: '总积分 = 各启用积分之和',
         loglist,
+        list: ruleList,
+        select: '',
         otherinfo: {},
         multipage: '',
         multi: '',
         is_enable_pay: 0,
-        GET: { ac: 'credit', op: effectiveOp === 'rule' ? 'base' : effectiveOp },
+        GET: { ac: 'credit', op: effectiveOp },
         G: {
           ...baseG,
           setting: {
@@ -262,15 +384,20 @@ export async function buildClassicHomeViewModel(input: {
       };
     }
 
-    // 1b. Usergroup (`home.php?mod=spacecp&ac=usergroup`)
+    // 1e. Usergroup (`home.php?mod=spacecp&ac=usergroup` & `do=list` & `do=forum`)
     if (ac === 'usergroup') {
       const role = roleInfoFromSlugs(auth.roleSlugs);
       const isMod = role.adminid > 0;
       const isLoggedIn = auth.userId !== null;
+      const ugDo = rawDo === 'list' || rawDo === 'forum' || rawDo === 'expiry' ? rawDo : '';
+      const activeKey = ugDo || 'usergroup';
+
       const bperms = ['allowvisit', 'readaccess', 'allowsearch'];
       const pperms = ['allowpost', 'allowreply', 'allowpostpoll'];
       const sperms = ['allowsendpm', 'maxsigsize'];
       const aperms = ['allowgetattach', 'allowpostattach'];
+      const forumPerms = ['viewperm', 'postperm', 'replyperm', 'getattachperm', 'postattachperm'];
+
       const permlang: Record<string, string> = {
         perms_allowvisit: '访问论坛',
         perms_readaccess: '阅读权限',
@@ -282,7 +409,13 @@ export async function buildClassicHomeViewModel(input: {
         perms_maxsigsize: '个人签名',
         perms_allowgetattach: '下载附件',
         perms_allowpostattach: '上传附件',
+        perms_viewperm: '浏览版块',
+        perms_postperm: '发新话题',
+        perms_replyperm: '发表回复',
+        perms_getattachperm: '下载附件',
+        perms_postattachperm: '上传附件',
       };
+
       const maingroup: Record<string, unknown> = {
         groupid: role.groupid,
         grouptitle: role.title,
@@ -297,17 +430,69 @@ export async function buildClassicHomeViewModel(input: {
         maxsigsize: isLoggedIn ? 200 : 0,
         allowgetattach: 1,
         allowpostattach: isLoggedIn ? 1 : 0,
-        _bperms: bperms,
-        _pperms: pperms,
-        _sperms: sperms,
-        _aperms: aperms,
       };
+
+      // Build per-forum permissions matrix when `do=forum`
+      const cachedForums: Record<string, Record<string, unknown>> = {};
+      const forumperm: Record<string, Record<string, number>> = {};
+      if (ugDo === 'forum' && forumService) {
+        try {
+          const tree = await forumService.getForumTree(false);
+          for (const node of tree) {
+            cachedForums[String(node.forum.id)] = {
+              fid: node.forum.id,
+              name: node.forum.name,
+              type: node.forum.isCategory ? 'group' : 'forum',
+              status: 1,
+            };
+            forumperm[String(node.forum.id)] = {
+              viewperm: 1,
+              postperm: isLoggedIn ? 1 : 0,
+              replyperm: isLoggedIn ? 1 : 0,
+              getattachperm: 1,
+              postattachperm: isLoggedIn ? 1 : 0,
+            };
+            for (const child of node.children) {
+              cachedForums[String(child.forum.id)] = {
+                fid: child.forum.id,
+                name: child.forum.name,
+                type: 'forum',
+                status: 1,
+              };
+              forumperm[String(child.forum.id)] = {
+                viewperm: 1,
+                postperm: isLoggedIn ? 1 : 0,
+                replyperm: isLoggedIn ? 1 : 0,
+                getattachperm: 1,
+                postattachperm: isLoggedIn ? 1 : 0,
+              };
+            }
+          }
+        } catch {
+          // Non-fatal fallback
+        }
+      }
+
+      const expirylist =
+        ugDo === 'list' || ugDo === 'expiry'
+          ? {
+              [String(role.groupid)]: {
+                grouptitle: role.title,
+                dailyprice: 0,
+                usermaxdays: 0,
+                time: '永久有效',
+                noswitch: 1,
+                maingroup: 1,
+              },
+            }
+          : {};
+
       return {
         template: 'home/spacecp_usergroup',
-        navtitle: '用户组',
-        do: '',
+        navtitle: ugDo === 'forum' ? '我的论坛权限' : ugDo === 'list' ? '购买用户组' : '用户组',
+        do: ugDo,
         actives: { usergroup: ' class="a"' },
-        activeus: { usergroup: ' class="a"' },
+        activeus: { [activeKey]: ' class="a"' },
         space: {
           uid: auth.userId ?? 0,
           username: auth.username || '游客',
@@ -317,15 +502,23 @@ export async function buildClassicHomeViewModel(input: {
         pperms,
         sperms,
         aperms,
+        perms: forumPerms,
+        forumperm,
+        verifyperm: {},
+        myverifyperm: {},
+        verifyicon: [],
+        expirylist,
+        extgroupids: [],
         permlang,
         maingroup,
         group: null,
         usermoney: viewerCredits,
-        GET: { ac: 'usergroup' },
+        GET: { ac: 'usergroup', do: ugDo },
         G: {
           ...baseG,
           cache: {
             ...((baseCache as Record<string, unknown> | undefined) ?? {}),
+            forums: cachedForums,
             usergroups: {
               [String(role.groupid)]: {
                 grouptitle: role.title,
@@ -338,7 +531,7 @@ export async function buildClassicHomeViewModel(input: {
       };
     }
 
-    // 1c. Default `spacecp` Profile Settings (`home.php?mod=spacecp` / `ac=profile` / `ac=privacy`)
+    // 1f. Default `spacecp` Profile Settings (`home.php?mod=spacecp` / `ac=profile`)
     let profile: PublicUserProfile | null = null;
     if (auth.userId !== null && userProfileStore) {
       const map = await userProfileStore.findPublicProfilesByIds([auth.userId]);
@@ -353,31 +546,64 @@ export async function buildClassicHomeViewModel(input: {
     const savedNotice =
       rawSaved === '1' ? '<p class="tbms mtm" style="color:#2b7acd">个人资料已保存。</p>' : '';
 
-    const settings: Record<string, Record<string, unknown>> = {
-      displayName: { title: '昵称 / 显示名', available: 1, required: 0 },
-      bio: { title: '个人简介', available: 1, required: 0 },
-      location: { title: '所在地', available: 1, required: 0 },
-      website: { title: '个人主页', available: 1, required: 0 },
-    };
-    const htmls: Record<string, string> = {
-      displayName: `${savedNotice}<input type="text" name="displayName" id="displayName" class="px" value="${escapeHtml(displayName)}" />`,
-      bio: `<textarea name="bio" id="bio" rows="3" cols="40" class="pt">${escapeHtml(bio)}</textarea>`,
-      location: `<input type="text" name="location" id="location" class="px" value="${escapeHtml(location)}" />`,
-      website: `<input type="text" name="website" id="website" class="px" value="${escapeHtml(website)}" placeholder="https://" />`,
+    const operation = op === 'password' || op === 'contact' || op === 'info' ? op : 'base';
+
+    const profilegroup: Record<string, { readonly title: string; readonly available: number }> = {
+      base: { title: '基本资料', available: 1 },
+      contact: { title: '联系方式', available: 1 },
+      info: { title: '个人信息', available: 1 },
     };
 
-    const operation = op === 'password' ? 'password' : 'base';
+    let settings: Record<string, Record<string, unknown>> = {};
+    let htmls: Record<string, string> = {};
+    let allowitems: string[] = [];
+
+    if (operation === 'contact') {
+      settings = {
+        location: { title: '所在地', available: 1, required: 0 },
+        website: { title: '个人主页', available: 1, required: 0 },
+      };
+      htmls = {
+        location: `${savedNotice}<input type="text" name="location" id="location" class="px" value="${escapeHtml(location)}" />`,
+        website: `<input type="text" name="website" id="website" class="px" value="${escapeHtml(website)}" placeholder="https://" />`,
+      };
+      allowitems = ['location', 'website'];
+    } else if (operation === 'info') {
+      settings = {
+        bio: { title: '个人简介', available: 1, required: 0 },
+      };
+      htmls = {
+        bio: `${savedNotice}<textarea name="bio" id="bio" rows="4" cols="48" class="pt">${escapeHtml(bio)}</textarea>`,
+      };
+      allowitems = ['bio', 'sightml'];
+    } else {
+      settings = {
+        displayName: { title: '昵称 / 显示名', available: 1, required: 0 },
+        bio: { title: '个人简介', available: 1, required: 0 },
+        location: { title: '所在地', available: 1, required: 0 },
+        website: { title: '个人主页', available: 1, required: 0 },
+      };
+      htmls = {
+        displayName: `${savedNotice}<input type="text" name="displayName" id="displayName" class="px" value="${escapeHtml(displayName)}" />`,
+        bio: `<textarea name="bio" id="bio" rows="3" cols="40" class="pt">${escapeHtml(bio)}</textarea>`,
+        location: `<input type="text" name="location" id="location" class="px" value="${escapeHtml(location)}" />`,
+        website: `<input type="text" name="website" id="website" class="px" value="${escapeHtml(website)}" placeholder="https://" />`,
+      };
+      allowitems = ['displayName', 'bio', 'location', 'website', 'sightml'];
+    }
+
     return {
       template: 'home/spacecp_profile',
-      navtitle: '设置',
+      navtitle: operation === 'password' ? '密码安全' : '设置',
       validate: 0,
       operation,
+      profilegroup,
       actives: { [operation === 'password' ? 'password' : 'profile']: ' class="a"' },
       opactives: { [operation]: ' class="a"' },
       vid: 0,
       showbtn: 1,
       allowcstatus: 0,
-      allowitems: ['displayName', 'bio', 'location', 'website', 'sightml'],
+      allowitems,
       settings,
       htmls,
       privacy: {},
@@ -405,42 +631,123 @@ export async function buildClassicHomeViewModel(input: {
   // --- 2. `home.php?mod=space&do=pm` (Messages / DMs) ---
   const doParam = (rawDo ?? '').toLowerCase();
   if (doParam === 'pm') {
+    const subop = (rawSubop ?? '').toLowerCase();
+    const filter = rawFilter === 'announcepm' || rawFilter === 'newpm' ? rawFilter : 'privatepm';
     const pmList: Array<Record<string, unknown>> = [];
+    let viewTouid = Math.max(0, Number.parseInt(rawTouid ?? '0', 10) || 0);
+    let viewTousername = '';
+    let viewPlid = Math.max(0, Number.parseInt(rawPlid ?? '0', 10) || 0);
+
     if (auth.userId !== null && dmService) {
       try {
-        const convs = await dmService.listConversations(auth.userId, { page, pageSize: 20 });
-        for (const c of convs.items) {
-          pmList.push({
-            plid: c.id,
-            pmtype: c.type === 'group' ? 2 : 1,
-            touid: c.creatorId === auth.userId ? c.id : c.creatorId,
-            tousername: c.subject || `对话 #${c.id}`,
-            subject: c.subject || `对话 #${c.id}`,
-            lastauthorid: c.creatorId,
-            lastauthor: c.subject || `用户 #${c.creatorId}`,
-            lastsummary: c.subject || '点击查看会话详情',
-            lastdateline: toUnixSec(c.lastMessageAt),
-            isnew: c.unreadCount > 0 ? 1 : 0,
-            pmnum: Math.max(1, c.unreadCount),
-            members: 2,
-            daterange: 3,
-          });
+        const convs = await dmService.listConversations(auth.userId, page, 20);
+        const peerByConvId = new Map<number, number>();
+        const peerIds = new Set<number>();
+
+        if (dmStore) {
+          for (const c of convs.items) {
+            const participants = await dmStore.listParticipants(c.id);
+            const peer = participants.find((p) => p.userId !== auth.userId);
+            if (peer) {
+              peerByConvId.set(c.id, peer.userId);
+              peerIds.add(peer.userId);
+            }
+          }
+        }
+        if (viewTouid > 0) peerIds.add(viewTouid);
+
+        const profiles =
+          userProfileStore && peerIds.size > 0
+            ? await userProfileStore.findPublicProfilesByIds([...peerIds])
+            : new Map<number, PublicUserProfile>();
+
+        if (subop === 'view') {
+          // Find matching conversation by plid or touid
+          const matchedConv = convs.items.find(
+            (c) =>
+              (viewPlid > 0 && c.id === viewPlid) ||
+              (viewTouid > 0 && peerByConvId.get(c.id) === viewTouid),
+          );
+          if (matchedConv) {
+            viewPlid = matchedConv.id;
+            viewTouid = peerByConvId.get(matchedConv.id) ?? viewTouid;
+            viewTousername =
+              profiles.get(viewTouid)?.username ?? matchedConv.subject ?? `UID ${viewTouid}`;
+            const msgs = await dmService.listMessages(matchedConv.id, auth.userId, 1, 50);
+            const senderIds = new Set<number>();
+            for (const m of msgs.items) senderIds.add(m.senderId);
+            const senderProfiles =
+              userProfileStore && senderIds.size > 0
+                ? await userProfileStore.findPublicProfilesByIds([...senderIds])
+                : profiles;
+            for (const m of msgs.items) {
+              pmList.push({
+                pmid: m.id,
+                pmtype: 1,
+                authorid: m.senderId,
+                author: senderProfiles.get(m.senderId)?.username ?? `user_${m.senderId}`,
+                message: escapeHtml(m.body),
+                dateline: toUnixSec(m.createdAt),
+              });
+            }
+          }
+        } else if (filter !== 'announcepm') {
+          for (const c of convs.items) {
+            const peerId = peerByConvId.get(c.id) ?? c.creatorId;
+            const peerProf = profiles.get(peerId);
+            const peerLabel = peerProf?.username ?? (c.subject || `对话 #${c.id}`);
+            pmList.push({
+              plid: c.id,
+              pmtype: c.type === 'group' ? 2 : 1,
+              touid: peerId,
+              tousername: peerLabel,
+              subject: c.subject || peerLabel,
+              lastauthorid: c.creatorId,
+              lastauthor: peerLabel,
+              lastsummary: c.subject || `与 ${peerLabel} 的私信对话`,
+              lastdateline: toUnixSec(c.lastMessageAt),
+              isnew: c.unreadCount > 0 ? 1 : 0,
+              pmnum: Math.max(1, c.unreadCount),
+              members: 2,
+              daterange: 3,
+            });
+          }
         }
       } catch {
         // Keep empty list fallback
       }
     }
 
+    const tabActives: Record<string, string> =
+      subop === 'setting'
+        ? { privatepm: '', newpm: '', announcepm: '' }
+        : {
+            privatepm: filter === 'privatepm' ? ' class="a"' : '',
+            newpm: filter === 'newpm' ? ' class="a"' : '',
+            announcepm: filter === 'announcepm' ? ' class="a"' : '',
+          };
+
     return {
       template: 'home/space_pm',
       navtitle: '消息',
-      filter: 'privatepm',
-      actives: { privatepm: ' class="a"', newpm: '', announcepm: '' },
+      filter,
+      space: {
+        uid: auth.userId ?? 0,
+        username: auth.username || '游客',
+      },
+      opactives: { pm: ' class="a"' },
+      actives: tabActives,
       newpm: 0,
       list: pmList,
       grouppms: [],
+      plid: viewPlid,
+      touid: viewTouid,
+      tousername: viewTousername,
+      type: 0,
+      daterange: 3,
+      count: pmList.length,
       multi: '',
-      GET: { do: 'pm', filter: 'privatepm', subop: '' },
+      GET: { do: 'pm', filter, subop },
       G: baseG,
     };
   }
@@ -471,6 +778,7 @@ export async function buildClassicHomeViewModel(input: {
       template: 'home/space_notice',
       navtitle: '提醒',
       view: 'all',
+      opactives: { all: ' class="a"' },
       list: noticeList,
       new: 0,
       multi: '',
@@ -485,8 +793,18 @@ export async function buildClassicHomeViewModel(input: {
 
   // --- 4. `home.php?mod=space&do=favorite` (Bookmarks / Favorites) ---
   if (doParam === 'favorite') {
+    const rawFavType = (rawType ?? 'all').toLowerCase();
+    const effectiveType = ['all', 'thread', 'forum', 'group', 'blog', 'album', 'article'].includes(
+      rawFavType,
+    )
+      ? rawFavType
+      : 'all';
     const favMap: Record<string, Record<string, unknown>> = {};
-    if (auth.userId !== null && userProfileStore) {
+    if (
+      auth.userId !== null &&
+      userProfileStore &&
+      (effectiveType === 'all' || effectiveType === 'thread')
+    ) {
       try {
         const res = await userProfileStore.listBookmarkedThreads(auth.userId, page, 20);
         for (const t of res.items) {
@@ -510,8 +828,8 @@ export async function buildClassicHomeViewModel(input: {
       diymode: 0,
       list: favMap,
       multi: '',
-      actives: { all: ' class="a"' },
-      GET: { do: 'favorite', type: 'all' },
+      actives: { [effectiveType]: ' class="a"' },
+      GET: { do: 'favorite', type: effectiveType },
       G: baseG,
     };
   }
@@ -583,8 +901,9 @@ export async function buildClassicHomeViewModel(input: {
     },
   };
 
-  // --- 5. `home.php?mod=space&do=thread` (User's Threads) ---
+  // --- 5. `home.php?mod=space&do=thread` (User's Threads & Replies) ---
   if (doParam === 'thread') {
+    const viewType = rawType === 'reply' ? 'reply' : 'thread';
     const forumNames = await buildForumNameMap(forumService);
     const threadList: Array<Record<string, unknown>> = [];
     const forumsMap: Record<string, string> = {};
@@ -595,9 +914,14 @@ export async function buildClassicHomeViewModel(input: {
     if (targetUid > 0 && userProfileStore) {
       try {
         const res = await userProfileStore.listThreadsByAuthor(targetUid, page, 20);
-        for (const t of res.items as readonly ThreadRecord[]) {
+        const filtered =
+          viewType === 'reply'
+            ? (res.items as readonly ThreadRecord[]).filter((t) => t.repliesCount > 0)
+            : (res.items as readonly ThreadRecord[]);
+        for (const t of filtered) {
           threadList.push({
             tid: t.id,
+            pid: 0,
             fid: t.forumId,
             subject: t.subject,
             author: targetUsername,
@@ -624,18 +948,19 @@ export async function buildClassicHomeViewModel(input: {
 
     return {
       template: 'home/space_thread',
-      navtitle: `${targetUsername}的帖子`,
+      navtitle: `${targetUsername}的${viewType === 'reply' ? '回复' : '帖子'}`,
+      do: 'thread',
       diymode: 1,
       uid: targetUid,
       space: spaceObj,
-      viewtype: 'thread',
+      viewtype: viewType,
       actives: { me: ' class="a"' },
       statusfield: 'displayorder',
       list: threadList,
       forums: forumsMap,
       index: { keywords: '' },
       multi: '',
-      GET: { do: 'thread', view: 'me', type: 'thread' },
+      GET: { do: 'thread', view: 'me', type: viewType },
       G: baseG,
     };
   }
@@ -657,6 +982,7 @@ export async function buildClassicHomeViewModel(input: {
   return {
     template: 'home/space_profile',
     navtitle: `${targetUsername}的个人资料`,
+    do: 'profile',
     uid: targetUid,
     space: spaceObj,
     profiles: profilesList,

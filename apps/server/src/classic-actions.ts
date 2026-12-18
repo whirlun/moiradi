@@ -147,6 +147,12 @@ export async function handleClassicAction(
     return reply.redirect('/mod');
   }
 
+  // 1b. Canonicalize bare `/home.php` (no `mod=` param) so URL always matches rendered view
+  if (classicRoute.script === 'home' && !request.url.includes('mod=')) {
+    const uid = request.auth?.userId ?? null;
+    return reply.redirect(uid !== null ? `/home.php?mod=space&uid=${uid}` : '/forum.php');
+  }
+
   // 2. Classic Thread Redirects (`forum.php?mod=redirect`) — stay inside Classic viewthread
   if (classicRoute.script === 'forum' && classicRoute.mod === 'redirect') {
     const forumService = getForumService(options.kernel);
@@ -562,6 +568,26 @@ export async function handleClassicAction(
         );
     }
     return reply.redirect('/home.php?mod=spacecp&ac=profile&saved=1');
+  }
+
+  // 7b. Classic Privacy & PM Settings writes (`POST home.php?mod=spacecp&ac=privacy` & `do=pm&subop=setting`)
+  if (
+    classicRoute.script === 'home' &&
+    classicRoute.mod === 'spacecp' &&
+    getParam(classicRoute, form, 'ac').toLowerCase() === 'privacy' &&
+    isPost
+  ) {
+    const op = getParam(classicRoute, form, 'op').toLowerCase() || 'base';
+    return reply.redirect(`/home.php?mod=spacecp&ac=privacy&op=${encodeURIComponent(op)}&saved=1`);
+  }
+  if (
+    classicRoute.script === 'home' &&
+    classicRoute.mod === 'space' &&
+    getParam(classicRoute, form, 'do').toLowerCase() === 'pm' &&
+    getParam(classicRoute, form, 'subop').toLowerCase() === 'setting' &&
+    isPost
+  ) {
+    return reply.redirect('/home.php?mod=space&do=pm&subop=setting&saved=1');
   }
 
   // 8. Classic Favorite toggle/delete (`home.php?mod=spacecp&ac=favorite`)
