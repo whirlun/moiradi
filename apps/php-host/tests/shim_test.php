@@ -315,4 +315,93 @@ try {
     rmdir($tmpLegacy);
 }
 
+// 9. Unit 8.3 Discuz! template helpers & safe dunserialize (blocks PHP Object Injection)
+assert(avatar(7, 'small', true) === '/api/v1/users/7/avatar?size=small', 'Expected avatar src URL');
+assert(str_contains(avatar(7), '<img src="/api/v1/users/7/avatar?size=middle"'), 'Expected avatar img tag');
+assert(strlen(random(12, 1)) === 12 && ctype_digit(random(12, 1)), 'Expected 12-digit CSPRNG random');
+assert(dnumber(12500) === '1.3万' && dnumber(99) === '99', 'Expected dnumber formatting');
+assert(sizecount(2048) === '2 KB', 'Expected sizecount formatting');
+assert(str_contains(multi(50, 10, 2, '/forum.php?mod=forumdisplay&fid=1'), '<strong>2</strong>'), 'Expected multi pagination');
+$safeUnserialized = dunserialize(serialize(['a' => 1]));
+assert($safeUnserialized === ['a' => 1], 'Expected safe array unserialization');
+$blockedObj = dunserialize('O:8:"stdClass":1:{s:1:"x";i:1;}');
+assert($blockedObj instanceof __PHP_Incomplete_Class, 'Expected PHP Object Injection blocked via allowed_classes=false');
+
+// 10. Unit 8.3 Classic `.htm` Template Compiler & Renderer + TS Hooks + Read-Only DIY Playback
+$tplRoot = sys_get_temp_dir() . '/moiradi-tpl-test-' . bin2hex(random_bytes(4));
+$tplCache = sys_get_temp_dir() . '/moiradi-tpl-cache-test-' . bin2hex(random_bytes(4));
+mkdir($tplRoot . '/template/default/common', 0755, true);
+mkdir($tplRoot . '/template/default/forum', 0755, true);
+putenv('PHP_CACHE_DIR=' . $tplCache);
+
+file_put_contents(
+    $tplRoot . '/template/default/common/header.htm',
+    '<header><!--{hook/global_header}-->{avatar($_G[\'uid\'], \'small\')}</header>'
+);
+file_put_contents(
+    $tplRoot . '/template/default/forum/index.htm',
+    <<<'HTM'
+<!--{template common/header}-->
+<!--[diy=diy1]--><div id="diy1" class="area"></div><!--[/diy]-->
+<!--{block/42}-->
+<!--{if $showList}-->
+<ul>
+<!--{loop $threads $t}-->
+<li>{$t[subject]}</li>
+<!--{/loop}-->
+</ul>
+<!--{/if}-->
+HTM
+);
+
+try {
+    $GLOBALS['__MOIRADI_LANG'] = ['template' => ['welcome' => 'Welcome']];
+    $renderCollector = new SideEffectCollector();
+    $renderEnvelope = [
+        'auth' => ['userId' => 7, 'username' => 'alice', 'primaryRoleId' => 1, 'adminRole' => 1, 'formhash' => 'f1234567', 'sessionId' => 's1', 'clientIp' => '127.0.0.1'],
+        'request' => ['method' => 'GET', 'url' => '/forum.php', 'script' => 'forum', 'mod' => 'index', 'query' => [], 'headers' => [], 'cookies' => []],
+        'style' => ['styleId' => 1, 'isMobile' => false, 'isAjax' => false],
+        'tsPluginHooks' => [
+            'global_header' => '<a href="/p/checkin">Check in (+5)</a>',
+            'diy_diy1' => '<div class="ts-banner">Moiradi DIY Bridge</div>',
+        ],
+        'viewModel' => [
+            'template' => 'forum/index',
+            'showList' => true,
+            'threads' => [
+                ['subject' => 'First Classic Thread'],
+                ['subject' => 'Second Classic Thread'],
+            ],
+        ],
+    ];
+
+    $renderRes = DiscuzShim::dispatch('render-template', $renderEnvelope, $renderCollector, $tplRoot);
+    assert($renderRes['ok'] === true && $renderRes['status'] === 200, 'Expected 200 from render-template');
+    $renderedHtml = (string) ($renderRes['body'] ?? '');
+    assert(str_contains($renderedHtml, '<a href="/p/checkin">Check in (+5)</a>'), 'Expected TS plugin hook inside Classic header');
+    assert(str_contains($renderedHtml, '<img src="/api/v1/users/7/avatar?size=small"'), 'Expected {avatar()} rendered');
+    assert(str_contains($renderedHtml, '<div id="diy1" class="area"><div class="ts-banner">Moiradi DIY Bridge</div></div>'), 'Expected DIY region bridged to Moiradi slot');
+    assert(str_contains($renderedHtml, '<li>First Classic Thread</li>'), 'Expected loop thread 1');
+    assert(str_contains($renderedHtml, '<li>Second Classic Thread</li>'), 'Expected loop thread 2');
+
+    // Path traversal in viewModel.template must be rejected with 400
+    $traversalEnvelope = $renderEnvelope;
+    $traversalEnvelope['viewModel'] = ['template' => '../../etc/passwd'];
+    $traversalRes = DiscuzShim::dispatch('render-template', $traversalEnvelope, new SideEffectCollector(), $tplRoot);
+    assert($traversalRes['ok'] === false && $traversalRes['status'] === 400, 'Expected 400 on template traversal');
+} finally {
+    putenv('PHP_CACHE_DIR');
+    foreach (glob($tplCache . '/*') ?: [] as $f) {
+        unlink($f);
+    }
+    if (is_dir($tplCache)) rmdir($tplCache);
+    unlink($tplRoot . '/template/default/common/header.htm');
+    unlink($tplRoot . '/template/default/forum/index.htm');
+    rmdir($tplRoot . '/template/default/common');
+    rmdir($tplRoot . '/template/default/forum');
+    rmdir($tplRoot . '/template/default');
+    rmdir($tplRoot . '/template');
+    rmdir($tplRoot);
+}
+
 echo "All PHP shim tests passed!\n";

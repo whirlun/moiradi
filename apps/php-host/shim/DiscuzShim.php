@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/SideEffectCollector.php';
 require_once __DIR__ . '/../lib/UcenterStubs.php';
 require_once __DIR__ . '/DiscuzDb.php';
+require_once __DIR__ . '/TemplateCompiler.php';
 require_once __DIR__ . '/DiscuzFunctions.php';
 
 /**
@@ -225,6 +226,27 @@ final class DiscuzShim
         }
 
         // Default: render-template
+        // If `viewModel.template` is provided, compile and render the Classic `.htm` template directly
+        // with `viewModel` variables bound in scope (injecting `tsPluginHooks` & read-only DIY regions).
+        /** @var array<string, mixed>|null $viewModel */
+        $viewModel = is_array($envelope['viewModel'] ?? null) ? $envelope['viewModel'] : null;
+        if ($viewModel !== null && isset($viewModel['template']) && is_string($viewModel['template']) && $viewModel['template'] !== '') {
+            try {
+                $compiledPath = template($viewModel['template']);
+            } catch (Throwable $e) {
+                error_log('[moiradi:php-host] Template resolution/compile failed: ' . $e->getMessage());
+                $isNotFound = str_contains($e->getMessage(), 'TEMPLATE_NOT_FOUND');
+                $isInvalid = str_contains($e->getMessage(), 'INVALID_TEMPLATE_NAME');
+                return self::errorResponse(
+                    $isInvalid ? 400 : ($isNotFound ? 404 : 503),
+                    $isInvalid ? 'INVALID_TEMPLATE_NAME' : ($isNotFound ? 'TEMPLATE_NOT_FOUND' : 'LEGACY_ROOT_NOT_MOUNTED'),
+                    $isInvalid ? 'Invalid template name.' : ($isNotFound ? 'Template not found.' : 'Legacy template root not mounted.'),
+                    $collector
+                );
+            }
+            return self::executeBufferedPhp($compiledPath, $G, $collector, $viewModel);
+        }
+
         $entryFile = $script === 'archiver'
             ? rtrim($root, '/') . '/archiver/index.php'
             : rtrim($root, '/') . '/' . $script . '.php';
@@ -239,7 +261,7 @@ final class DiscuzShim
             );
         }
 
-        return self::executeBufferedPhp($confinedEntry, $G, $collector);
+        return self::executeBufferedPhp($confinedEntry, $G, $collector, $viewModel ?? []);
     }
 
     /**
@@ -261,14 +283,26 @@ final class DiscuzShim
 
     /**
      * @param array<string, mixed> $G
+     * @param array<string, mixed> $templateVars
      * @return array<string, mixed>
      */
     private static function executeBufferedPhp(
         string $filePath,
         array $G,
-        SideEffectCollector $collector
+        SideEffectCollector $collector,
+        array $templateVars = []
     ): array {
         $_G = $G;
+        // Bind safe viewModel variables into local template scope without allowing overwrite of internal vars
+        foreach ($templateVars as $__k => $__v) {
+            if (
+                is_string($__k) &&
+                preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*$/', $__k) === 1 &&
+                !in_array($__k, ['_G', 'G', 'filePath', 'collector', 'templateVars', 'GLOBALS', '_SERVER', '_GET', '_POST', '_COOKIE'], true)
+            ) {
+                ${$__k} = $__v;
+            }
+        }
         $GLOBALS['__MOIRADI_RESPONSE_HEADERS'] = [];
         $GLOBALS['__MOIRADI_RESPONSE_STATUS'] = 0;
         ob_start();
