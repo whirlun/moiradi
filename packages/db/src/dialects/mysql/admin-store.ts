@@ -215,6 +215,7 @@ export function createMysqlAdminStore(db: MysqlMoiradiDb): AdminStore {
         postsCount: 0,
         todayPostsCount: 0,
         lastPostId: null,
+        metadataJson: {},
         createdAt: input.now,
         updatedAt: input.now,
       });

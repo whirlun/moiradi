@@ -15,6 +15,7 @@ export * from './ports.js';
 export * from './search-store.js';
 export * from './theme-store.js';
 export * from './user-profile-store.js';
+export * from './dialects/mysql/bootstrap.js';
 export * from './dialects/mysql/compat-views.js';
 export * from './dialects/mysql/client.js';
 export * from './dialects/postgres/client.js';

@@ -42,6 +42,7 @@ export function createMysqlDb(config: MysqlConnectionConfig): MysqlDbHandle {
     connectionLimit: config.connectionLimit ?? 10,
     charset: 'utf8mb4',
     supportBigNumbers: true,
+    timezone: 'Z',
   });
 
   const db = drizzle(pool, { schema: mysqlMoiradiSchema, mode: 'default' });

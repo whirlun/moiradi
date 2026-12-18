@@ -142,6 +142,7 @@ export function createMysqlForumStore(db: MysqlMoiradiDb): ForumStore {
           repliesCount: 0,
           lastPosterId: input.authorId,
           lastPostAt: input.now,
+          metadataJson: {},
           createdAt: input.now,
           updatedAt: input.now,
           deletedAt: null,

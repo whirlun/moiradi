@@ -114,6 +114,8 @@ export function createMysqlThemeStore(db: MysqlMoiradiDb): ThemeStore {
           mobileThemeId: prefs.mobileThemeId,
           colorScheme: prefs.colorScheme,
           renderMode: prefs.renderMode,
+          notificationPrefs: {},
+          privacyPrefs: {},
         })
         .onDuplicateKeyUpdate({
           set: {
