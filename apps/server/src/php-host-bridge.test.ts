@@ -1,14 +1,20 @@
 import { execFile, execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MoiradiKernel } from '@moiradi/kernel';
 import {
   BRIDGE_HEADER_MODE,
   BRIDGE_HEADER_SIGNATURE,
   BRIDGE_HEADER_TIMESTAMP,
   BridgeResponseSchema,
   type ContextEnvelope,
+  type PhpHostClient,
+  registerLegacyPhpSlotBridge,
   signBridgeRequest,
 } from '@moiradi/plugin-php-compat';
+import { definePlugin } from '@moiradi/plugin-sdk';
 import { describe, expect, it } from 'vitest';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -27,6 +33,7 @@ async function runPhpBridgeCli(input: {
   readonly secret: string;
   readonly rawBody: string;
   readonly headers: Readonly<Record<string, string>>;
+  readonly legacyRoot?: string;
 }): Promise<{
   readonly auth: { readonly valid: boolean; readonly status?: number; readonly code?: string };
   readonly response?: unknown;
@@ -46,7 +53,8 @@ async function runPhpBridgeCli(input: {
     if ($auth['valid']) {
       $collector = new SideEffectCollector();
       $decoded = json_decode((string) $payload['rawBody'], true);
-      $out['response'] = DiscuzShim::dispatch((string) $auth['mode'], $decoded, $collector);
+      $legacyRoot = isset($payload['legacyRoot']) && is_string($payload['legacyRoot']) ? $payload['legacyRoot'] : null;
+      $out['response'] = DiscuzShim::dispatch((string) $auth['mode'], $decoded, $collector, $legacyRoot);
     }
     echo json_encode($out);
   `;
@@ -147,6 +155,66 @@ describe('Node <-> PHP Bridge Cross-Language HMAC & Envelope Interop (Unit 8.1)'
       });
       expect(wrongSecret.auth.valid).toBe(false);
       expect(wrongSecret.auth.status).toBe(403);
+    },
+  );
+
+  it.skipIf(!hasPhp)(
+    'executes a real legacy Discuz! PHP plugin hook via invoke-hooks and sanitizes it into Native React slots (Unit 8.4)',
+    async () => {
+      const secret = 'cross-lang-unit-8-4-secret';
+      const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'moiradi-php-slot-'));
+      await mkdir(path.join(tmpRoot, 'source/plugin/zqlj_demo'), { recursive: true });
+      await writeFile(
+        path.join(tmpRoot, 'source/plugin/zqlj_demo/zqlj_demo.class.php'),
+        `<?php
+          class plugin_zqlj_demo {
+            public function global_header(): string {
+              return '<a href="plugin.php?id=zqlj_demo" target="_balnk"><strong>打卡签到</strong></a><script>alert(1)</script>';
+            }
+          }`,
+      );
+
+      try {
+        const cliPhpClient: Pick<PhpHostClient, 'invoke'> = {
+          async invoke(env: ContextEnvelope) {
+            const rawBody = JSON.stringify(env);
+            const headers = signBridgeRequest(env.mode, rawBody, secret);
+            const res = await runPhpBridgeCli({ secret, rawBody, headers, legacyRoot: tmpRoot });
+            return BridgeResponseSchema.parse(res.response);
+          },
+        };
+
+        const kernel = new MoiradiKernel();
+        kernel.registerPlugin(
+          definePlugin({
+            manifest: { id: '@test/php-bridge', name: 'PHP Bridge', version: '0.1.0' },
+            register(ctx) {
+              registerLegacyPhpSlotBridge(ctx, {
+                phpHostClient: cliPhpClient,
+                enabledSlots: ['header.actions'],
+              });
+            },
+          }),
+        );
+        await kernel.start();
+
+        const nodes = await kernel.resolveSlotNodes('header.actions', {
+          userId: 7,
+          username: 'alice',
+          roleSlugs: ['member'],
+          locale: 'zh-CN',
+        });
+        expect(nodes).toHaveLength(1);
+        expect(nodes[0]?.kind).toBe('html');
+        if (nodes[0]?.kind === 'html') {
+          expect(nodes[0].html).toContain('href="/plugin.php?id=zqlj_demo"');
+          expect(nodes[0].html).toContain('target="_blank"');
+          expect(nodes[0].html).toContain('打卡签到');
+          expect(nodes[0].html).not.toContain('<script>');
+        }
+      } finally {
+        await rm(tmpRoot, { recursive: true, force: true });
+      }
     },
   );
 });

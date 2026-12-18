@@ -159,4 +159,37 @@ describe('Strangler-Fig 3-Mode Gateway', () => {
       await app.close();
     }
   });
+
+  it('strips Ring-0 moiradi_session cookies and sensitive auth headers before hydrating PHP ContextEnvelope', async () => {
+    const mockPhp = createMockPhpHost();
+    const { app } = await createServer({
+      renderMode: 'all-classic',
+      phpHostClient: mockPhp.client,
+    });
+
+    try {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/forum.php',
+        headers: {
+          cookie: 'moiradi_session=TOP_SECRET_TOKEN; moiradi_csrf=CSRF123; styleid=2',
+          authorization: 'Bearer secret-bearer',
+          'x-csrf-token': 'csrf-header-token',
+          'x-moiradi-signature': 'spoofed',
+          'accept-language': 'en-US',
+        },
+      });
+      expect(res.statusCode).toBe(200);
+      const env = mockPhp.captured[0];
+      expect(env).toBeDefined();
+      expect(env?.request.cookies).toEqual({ styleid: '2' });
+      expect(env?.request.headers).not.toHaveProperty('cookie');
+      expect(env?.request.headers).not.toHaveProperty('authorization');
+      expect(env?.request.headers).not.toHaveProperty('x-csrf-token');
+      expect(env?.request.headers).not.toHaveProperty('x-moiradi-signature');
+      expect(env?.request.headers).toHaveProperty('accept-language');
+    } finally {
+      await app.close();
+    }
+  });
 });

@@ -404,4 +404,124 @@ try {
     rmdir($tplRoot);
 }
 
+// 11. Unit 8.4 Legacy PHP Plugin Discovery, invoke-hooks, crash isolation & coexistence in render-template
+$hookRoot = sys_get_temp_dir() . '/moiradi-hook-test-' . bin2hex(random_bytes(4));
+$hookCache = sys_get_temp_dir() . '/moiradi-hook-cache-' . bin2hex(random_bytes(4));
+mkdir($hookRoot . '/source/plugin/demo_hook', 0755, true);
+mkdir($hookRoot . '/source/plugin/broken_hook', 0755, true);
+mkdir($hookRoot . '/template/default/forum', 0755, true);
+putenv('PHP_CACHE_DIR=' . $hookCache);
+
+file_put_contents(
+    $hookRoot . '/source/plugin/demo_hook/demo_hook.class.php',
+    <<<'PHP'
+<?php
+if (!defined('IN_DISCUZ')) { exit('Access Denied'); }
+class plugin_demo_hook {
+    public function global_header(): string {
+        return '<a href="plugin.php?id=demo_hook">Legacy Sign</a>';
+    }
+    public function global_nav_extra(): string {
+        return '<li class="legacy-nav">Extra Nav</li>';
+    }
+}
+class plugin_demo_hook_forum extends plugin_demo_hook {
+    public function viewthread_postbottom_output(): array {
+        return [0 => '<span class="legacy-badge">OP Legacy Badge</span>'];
+    }
+    public function viewthread_title_extra(): string {
+        return '<span class="title-tag">[Verified]</span>';
+    }
+    public function viewthread_message(): string {
+        return 'SHOULD_NOT_RUN_DURING_RENDER';
+    }
+}
+PHP
+);
+
+file_put_contents(
+    $hookRoot . '/source/plugin/broken_hook/broken_hook.class.php',
+    <<<'PHP'
+<?php
+class plugin_broken_hook {
+    public function global_header(): string {
+        throw new RuntimeException('Broken legacy plugin crash');
+    }
+}
+PHP
+);
+
+file_put_contents(
+    $hookRoot . '/template/default/forum/viewthread.htm',
+    '<div class="hdr"><!--{hook/global_header}--></div><div class="p0"><!--{hook/viewthread_postbottom 0}--></div>'
+);
+
+try {
+    $hookEnvelope = [
+        'auth' => ['userId' => 7, 'username' => 'alice', 'primaryRoleId' => 1, 'adminRole' => 1, 'formhash' => 'f1234567', 'sessionId' => 's1', 'clientIp' => '127.0.0.1'],
+        'request' => ['method' => 'GET', 'url' => '/forum.php?mod=viewthread&tid=1', 'script' => 'forum', 'mod' => 'viewthread', 'query' => ['tid' => '1'], 'headers' => [], 'cookies' => []],
+        'style' => ['styleId' => 1, 'isMobile' => false, 'isAjax' => false],
+        'tsPluginHooks' => ['global_header' => '<a href="/p/checkin">TS Check-in</a>'],
+    ];
+
+    // invoke-hooks: returns merged TS + legacy PHP hooks, isolating broken_hook crash
+    $invokeRes = DiscuzShim::dispatch('invoke-hooks', $hookEnvelope, new SideEffectCollector(), $hookRoot);
+    assert($invokeRes['ok'] === true && $invokeRes['status'] === 200, 'Expected 200 from invoke-hooks');
+    assert(str_contains((string) ($invokeRes['pluginHooks']['global_header'] ?? ''), 'TS Check-in'), 'Expected TS hook preserved');
+    assert(str_contains((string) ($invokeRes['pluginHooks']['global_header'] ?? ''), 'Legacy Sign'), 'Expected legacy PHP global_header hook');
+    assert(($invokeRes['pluginHooks']['global_nav_extra'] ?? '') === '<li class="legacy-nav">Extra Nav</li>', 'Expected dynamically discovered global_nav_extra hook');
+    assert(($invokeRes['pluginHooks']['viewthread_postbottom']['0'] ?? '') === '<span class="legacy-badge">OP Legacy Badge</span>', 'Expected _output variant normalized to viewthread_postbottom');
+    assert(($invokeRes['pluginHooks']['viewthread_title_extra'] ?? '') === '<span class="title-tag">[Verified]</span>', 'Expected dynamically discovered viewthread_title_extra hook');
+    assert(!isset($invokeRes['pluginHooks']['viewthread_message']), 'Expected *_message excluded from normal hook invocation');
+
+    // render-template: BOTH TS hook and legacy PHP hook coexist inside Classic .htm template
+    $renderHookEnvelope = $hookEnvelope;
+    $renderHookEnvelope['viewModel'] = ['template' => 'forum/viewthread'];
+    $renderHookRes = DiscuzShim::dispatch('render-template', $renderHookEnvelope, new SideEffectCollector(), $hookRoot);
+    assert($renderHookRes['ok'] === true && $renderHookRes['status'] === 200, 'Expected 200 from render-template with hooks');
+    $html = (string) ($renderHookRes['body'] ?? '');
+    assert(str_contains($html, 'TS Check-in') && str_contains($html, 'Legacy Sign'), 'Expected TS + PHP hooks coexisting in Classic template');
+    assert(str_contains($html, 'OP Legacy Badge'), 'Expected indexed hook rendered in Classic template');
+} finally {
+    putenv('PHP_CACHE_DIR');
+    foreach (glob($hookCache . '/*') ?: [] as $f) {
+        unlink($f);
+    }
+    if (is_dir($hookCache)) rmdir($hookCache);
+    unlink($hookRoot . '/source/plugin/demo_hook/demo_hook.class.php');
+    unlink($hookRoot . '/source/plugin/broken_hook/broken_hook.class.php');
+    unlink($hookRoot . '/template/default/forum/viewthread.htm');
+    rmdir($hookRoot . '/source/plugin/demo_hook');
+    rmdir($hookRoot . '/source/plugin/broken_hook');
+    rmdir($hookRoot . '/source/plugin');
+    rmdir($hookRoot . '/source');
+    rmdir($hookRoot . '/template/default/forum');
+    rmdir($hookRoot . '/template/default');
+    rmdir($hookRoot . '/template');
+    rmdir($hookRoot);
+}
+
+// 12. Hydration safety: strip moiradi_* cookies, block moiradi_* setCookie, isolate memory() & $_REQUEST across requests
+$c1 = new SideEffectCollector();
+$g1 = DiscuzShim::hydrateGlobals([
+    'auth' => ['userId' => 7, 'username' => 'alice', 'primaryRoleId' => 1, 'adminRole' => 1, 'formhash' => 'h1', 'sessionId' => 's1', 'clientIp' => '127.0.0.1'],
+    'request' => ['method' => 'GET', 'url' => '/forum.php?foo=bar', 'script' => 'forum', 'mod' => 'index', 'query' => ['foo' => 'bar'], 'headers' => [], 'cookies' => ['moiradi_session' => 'TOP_SECRET', 'styleid' => '2']],
+    'style' => ['styleId' => 1, 'isMobile' => false, 'isAjax' => false],
+], $c1);
+assert(!isset($_COOKIE['moiradi_session']) && !isset($g1['cookie']['moiradi_session']), 'Expected moiradi_session stripped from hydrated PHP cookies');
+assert(($_COOKIE['styleid'] ?? '') === '2', 'Expected non-Ring-0 cookie preserved');
+assert(($_REQUEST['foo'] ?? '') === 'bar', 'Expected $_REQUEST hydrated');
+memory('set', 'user_secret', 'alice_private');
+dsetcookie('moiradi_session', 'forged');
+assert($c1->toArray()['setCookies'] === [], 'Expected dsetcookie(moiradi_session) blocked');
+
+// Next request for a different user must see clean memory() and clean $_REQUEST
+DiscuzShim::hydrateGlobals([
+    'auth' => ['userId' => 8, 'username' => 'bob', 'primaryRoleId' => 2, 'adminRole' => 0, 'formhash' => 'h2', 'sessionId' => 's2', 'clientIp' => '127.0.0.1'],
+    'request' => ['method' => 'GET', 'url' => '/forum.php', 'script' => 'forum', 'mod' => 'index', 'query' => [], 'headers' => [], 'cookies' => []],
+    'style' => ['styleId' => 1, 'isMobile' => false, 'isAjax' => false],
+], new SideEffectCollector());
+assert(memory('get', 'user_secret') === false, 'Expected memory() reset between requests');
+assert(!isset($_REQUEST['foo']), 'Expected $_REQUEST reset between requests');
+
 echo "All PHP shim tests passed!\n";
