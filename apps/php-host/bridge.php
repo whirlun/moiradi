@@ -18,6 +18,36 @@ require_once __DIR__ . '/shim/DiscuzShim.php';
 
 header('Content-Type: application/json; charset=utf-8');
 
+$requestUri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
+$requestPath = parse_url($requestUri, PHP_URL_PATH);
+$requestMethod = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+
+if ($requestMethod === 'GET' && $requestPath === '/healthz') {
+    http_response_code(200);
+    echo json_encode([
+        'status' => 'ok',
+        'service' => 'moiradi-php-host',
+        'phpVersion' => PHP_VERSION,
+    ]);
+    exit;
+}
+
+if ($requestMethod !== 'POST') {
+    http_response_code(405);
+    echo json_encode([
+        'ok' => false,
+        'status' => 405,
+        'contentType' => 'application/json; charset=utf-8',
+        'headers' => new stdClass(),
+        'sideEffects' => (new SideEffectCollector())->toArray(),
+        'error' => [
+            'code' => 'METHOD_NOT_ALLOWED',
+            'message' => 'Bridge RPC requires POST.',
+        ],
+    ]);
+    exit;
+}
+
 $secret = getenv('PHP_BRIDGE_SECRET') ?: '';
 $rawBody = file_get_contents('php://input') ?: '';
 $collector = new SideEffectCollector();

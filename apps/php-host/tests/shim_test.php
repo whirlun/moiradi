@@ -78,4 +78,20 @@ $effects = $collector->toArray();
 assertTrue(count($effects['events']) === 1 && $effects['events'][0]['name'] === 'dm.legacy_send', 'uc_pm_send emits dm.legacy_send');
 assertTrue(uc_avatar(42, 'virtual', 0) === '/api/v1/users/42/avatar', 'uc_avatar returns modern API URL');
 
+// 6. SideEffectCollector creditAdjustments, notifications, directMessages & auditLogs
+$mutCollector = new SideEffectCollector();
+$mutCollector->adjustCredit(42, 'points', 10, 'legacy_checkin', 'Daily check-in');
+$mutCollector->notify(42, 'Check-in Reward', 'legacy_php', '+10 points awarded', '/p/checkin', 1);
+$mutCollector->sendDirectMessage(1, 42, 'Welcome aboard!', 'Greeting');
+$mutCollector->recordAuditLog('legacy.mod.pin', 1, 'thread', 99, ['reason' => 'pinned']);
+$mutArr = $mutCollector->toArray();
+assert(count($mutArr['creditAdjustments']) === 1, 'Expected 1 credit adjustment');
+assert($mutArr['creditAdjustments'][0]['delta'] === 10, 'Expected +10 delta');
+assert(count($mutArr['notifications']) === 1, 'Expected 1 notification');
+assert($mutArr['notifications'][0]['title'] === 'Check-in Reward', 'Expected notification title');
+assert(count($mutArr['directMessages']) === 1, 'Expected 1 direct message');
+assert($mutArr['directMessages'][0]['toUserId'] === 42, 'Expected DM recipient 42');
+assert(count($mutArr['auditLogs']) === 1, 'Expected 1 audit log');
+assert($mutArr['auditLogs'][0]['action'] === 'legacy.mod.pin', 'Expected audit action');
+
 echo "All PHP shim tests passed!\n";

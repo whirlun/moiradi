@@ -43,13 +43,17 @@ if (!function_exists('uc_pm_send')) {
     ): int {
         $collector = $GLOBALS['__MOIRADI_SIDE_EFFECTS'] ?? null;
         if ($collector instanceof SideEffectCollector) {
-            $collector->emitEvent('dm.legacy_send', [
-                'fromUserId' => $fromuid,
-                'to' => $msgto,
-                'subject' => $subject,
-                'message' => $message,
-                'isUsername' => $isusername === 1,
-            ]);
+            if ($isusername === 0 && ctype_digit($msgto)) {
+                $collector->sendDirectMessage($fromuid, (int) $msgto, $message, $subject);
+            } else {
+                $collector->emitEvent('dm.legacy_send', [
+                    'fromUserId' => $fromuid,
+                    'to' => $msgto,
+                    'subject' => $subject,
+                    'message' => $message,
+                    'isUsername' => $isusername === 1,
+                ]);
+            }
         }
         return 1;
     }
