@@ -169,6 +169,38 @@ async function dispatchToPhpHost(
         // Notifications plugin may not be registered in minimal deployments
       }
     },
+    onDirectMessage: async (dm) => {
+      try {
+        const dmService = options.kernel.getService<{
+          startDirectConversation(
+            actorUserId: number,
+            targetUserId: number,
+          ): Promise<{ readonly id: number }>;
+          sendMessage(conversationId: number, senderId: number, body: string): Promise<unknown>;
+        }>('dm.service');
+        const conv = await dmService.startDirectConversation(dm.fromUserId, dm.toUserId);
+        const content = dm.subject ? `[${dm.subject}] ${dm.body}` : dm.body;
+        await dmService.sendMessage(conv.id, dm.fromUserId, content);
+      } catch {
+        // DM plugin may not be registered or users may have blocked each other
+      }
+    },
+    onAuditLog: async (entry) => {
+      if (!options.adminStore) return;
+      try {
+        await options.adminStore.appendAuditLog({
+          actorUserId: entry.actorUserId ?? auth.userId ?? null,
+          action: entry.action,
+          targetType: entry.entityType,
+          targetId: String(entry.entityId),
+          metadataJson: entry.metadata,
+          ip: auth.clientIp,
+          createdAt: new Date(),
+        });
+      } catch {
+        // Do not fail HTTP response on non-fatal audit write error
+      }
+    },
     ...(options.onInvalidateCache !== undefined
       ? { onInvalidateCache: options.onInvalidateCache }
       : {}),

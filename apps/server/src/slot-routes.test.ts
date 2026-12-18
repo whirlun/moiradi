@@ -130,6 +130,8 @@ describe('GET /api/v1/slots security & classic gateway tsPluginHooks bridge', ()
             setCookies: [],
             creditAdjustments: [],
             notifications: [],
+            directMessages: [],
+            auditLogs: [],
           },
         };
       },

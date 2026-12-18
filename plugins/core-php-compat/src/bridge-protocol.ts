@@ -82,6 +82,23 @@ export const BridgeNotificationSchema = z.object({
 });
 export type BridgeNotification = z.infer<typeof BridgeNotificationSchema>;
 
+export const BridgeDirectMessageSchema = z.object({
+  fromUserId: z.number().int().positive(),
+  toUserId: z.number().int().positive(),
+  body: z.string().min(1).max(10_000),
+  subject: z.string().max(255).optional(),
+});
+export type BridgeDirectMessage = z.infer<typeof BridgeDirectMessageSchema>;
+
+export const BridgeAuditLogSchema = z.object({
+  actorUserId: z.number().int().positive().nullable().optional(),
+  action: z.string().min(1).max(100),
+  entityType: z.string().min(1).max(64).default('plugin'),
+  entityId: z.number().int().nonnegative().default(0),
+  metadata: z.record(z.string(), z.unknown()).default({}),
+});
+export type BridgeAuditLog = z.infer<typeof BridgeAuditLogSchema>;
+
 export const BridgeSideEffectsSchema = z.object({
   invalidateCaches: z.array(z.string()).default([]),
   events: z
@@ -95,6 +112,8 @@ export const BridgeSideEffectsSchema = z.object({
   setCookies: z.array(BridgeCookieSchema).default([]),
   creditAdjustments: z.array(BridgeCreditAdjustmentSchema).default([]),
   notifications: z.array(BridgeNotificationSchema).default([]),
+  directMessages: z.array(BridgeDirectMessageSchema).default([]),
+  auditLogs: z.array(BridgeAuditLogSchema).default([]),
 });
 export type BridgeSideEffects = z.infer<typeof BridgeSideEffectsSchema>;
 
@@ -113,6 +132,8 @@ export const BridgeResponseSchema = z.object({
     setCookies: [],
     creditAdjustments: [],
     notifications: [],
+    directMessages: [],
+    auditLogs: [],
   }),
   error: z
     .object({

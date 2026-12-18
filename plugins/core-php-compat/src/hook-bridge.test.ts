@@ -86,6 +86,8 @@ describe('bidirectional TS <-> Classic PHP hook & slot bridge', () => {
             setCookies: [],
             creditAdjustments: [],
             notifications: [],
+            directMessages: [],
+            auditLogs: [],
           },
         };
       }),

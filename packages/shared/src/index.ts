@@ -141,6 +141,19 @@ export const EnvConfigSchema = z.object({
       return lower === 'true' || lower === '1';
     })
     .default(false),
+  PHP_HOST_URL: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+    z.string().url().optional(),
+  ),
+  PHP_HOST_SOCKET: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+    z.string().min(1).optional(),
+  ),
+  PHP_BRIDGE_SECRET: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+    z.string().min(1).optional(),
+  ),
+  PHP_HOST_TIMEOUT_MS: z.coerce.number().int().min(500).max(60_000).default(5_000),
   TRUST_PROXY: z
     .union([z.boolean(), z.string()])
     .transform((v) => {

@@ -186,6 +186,23 @@ describe('PhpHostClient', () => {
               body: '+10 points awarded',
             },
           ],
+          directMessages: [
+            {
+              fromUserId: 1,
+              toUserId: 42,
+              subject: 'Welcome',
+              body: 'Thanks for checking in!',
+            },
+          ],
+          auditLogs: [
+            {
+              actorUserId: 1,
+              action: 'legacy.mod.pin',
+              entityType: 'thread',
+              entityId: 99,
+              metadata: { source: 'php-plugin' },
+            },
+          ],
         },
       }),
     });
@@ -194,9 +211,13 @@ describe('PhpHostClient', () => {
     const response = await client.invoke(makeEnvelope());
     expect(response.sideEffects.creditAdjustments).toHaveLength(1);
     expect(response.sideEffects.notifications).toHaveLength(1);
+    expect(response.sideEffects.directMessages).toHaveLength(1);
+    expect(response.sideEffects.auditLogs).toHaveLength(1);
 
     const credits: unknown[] = [];
     const notifs: unknown[] = [];
+    const dms: unknown[] = [];
+    const audits: unknown[] = [];
     await replayBridgeSideEffects(response.sideEffects, {
       emitEvent: async () => {},
       onCreditAdjustment: async (adj) => {
@@ -205,6 +226,12 @@ describe('PhpHostClient', () => {
       onNotification: async (notif) => {
         notifs.push(notif);
       },
+      onDirectMessage: async (dm) => {
+        dms.push(dm);
+      },
+      onAuditLog: async (entry) => {
+        audits.push(entry);
+      },
     });
     expect(credits).toEqual([
       expect.objectContaining({ userId: 42, currencyCode: 'points', delta: 10 }),
@@ -212,5 +239,7 @@ describe('PhpHostClient', () => {
     expect(notifs).toEqual([
       expect.objectContaining({ userId: 42, title: 'Daily Check-in Reward' }),
     ]);
+    expect(dms).toEqual([expect.objectContaining({ fromUserId: 1, toUserId: 42 })]);
+    expect(audits).toEqual([expect.objectContaining({ action: 'legacy.mod.pin', entityId: 99 })]);
   });
 });

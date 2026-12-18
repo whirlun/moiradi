@@ -84,6 +84,8 @@ describe('@moiradi/plugin-checkin (Ring-2 Daily Check-in)', () => {
           setCookies: [],
           creditAdjustments: [],
           notifications: [],
+          directMessages: [],
+          auditLogs: [],
         },
       }),
     };

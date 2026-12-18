@@ -19,6 +19,7 @@ export interface HealthRoutesOptions {
   readonly redisClient?: Redis | null;
   readonly checkDb?: () => Promise<void>;
   readonly checkRedis?: () => Promise<void>;
+  readonly checkPhpHost?: () => Promise<void>;
   readonly checkTimeoutMs?: number;
 }
 
@@ -114,17 +115,23 @@ export function registerHealthRoutes(
         ? { status: 'ok' }
         : { status: 'error', error: `Failed core plugins: ${failedCorePlugins.join(', ')}` };
 
-    const [database, redis] = await Promise.all([
+    const [database, redis, phpHost] = await Promise.all([
       dbCheckFn
         ? runCheckWithTimeout(dbCheckFn, timeoutMs)
         : Promise.resolve({ status: 'skipped' as const }),
       redisCheckFn
         ? runCheckWithTimeout(redisCheckFn, timeoutMs)
         : Promise.resolve({ status: 'skipped' as const }),
+      options.checkPhpHost
+        ? runCheckWithTimeout(options.checkPhpHost, timeoutMs)
+        : Promise.resolve({ status: 'skipped' as const }),
     ]);
 
     const ready =
-      kernelCheck.status === 'ok' && database.status !== 'error' && redis.status !== 'error';
+      kernelCheck.status === 'ok' &&
+      database.status !== 'error' &&
+      redis.status !== 'error' &&
+      phpHost.status !== 'error';
 
     return reply.code(ready ? 200 : 503).send({
       status: ready ? 'ready' : 'not_ready',
@@ -133,6 +140,7 @@ export function registerHealthRoutes(
         kernel: kernelCheck,
         database,
         redis,
+        phpHost,
       },
     });
   });

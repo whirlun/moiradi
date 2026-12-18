@@ -75,7 +75,7 @@ import {
   type UserLookupPort,
   coreNotificationsPlugin,
 } from '@moiradi/plugin-notifications';
-import { type PhpHostClient, phpCompatPlugin } from '@moiradi/plugin-php-compat';
+import { PhpHostClient, phpCompatPlugin } from '@moiradi/plugin-php-compat';
 import { type PluginDefinition, definePlugin } from '@moiradi/plugin-sdk';
 import { SEARCH_STORE_TOKEN, coreSearchPlugin } from '@moiradi/plugin-search';
 import { EnvConfigSchema, type RenderMode } from '@moiradi/shared';
@@ -548,6 +548,25 @@ export async function createServer(options: CreateServerOptions = {}) {
     registerStaticAssetRoutes(app, options.staticAssets);
   }
 
+  const resolvedPhpHostClient: PhpHostClient | undefined =
+    options.phpHostClient ??
+    (env.PHP_BRIDGE_SECRET
+      ? env.PHP_HOST_SOCKET
+        ? new PhpHostClient({
+            socketPath: env.PHP_HOST_SOCKET,
+            secret: env.PHP_BRIDGE_SECRET,
+            timeoutMs: env.PHP_HOST_TIMEOUT_MS,
+          })
+        : env.PHP_HOST_URL
+          ? new PhpHostClient({
+              baseUrl: env.PHP_HOST_URL,
+              secret: env.PHP_BRIDGE_SECRET,
+              timeoutMs: env.PHP_HOST_TIMEOUT_MS,
+            })
+          : undefined
+      : undefined);
+
+  const phpHostUrlForHealth = env.PHP_HOST_URL;
   const health: HealthController = registerHealthRoutes(app, {
     renderMode,
     kernel,
@@ -555,6 +574,16 @@ export async function createServer(options: CreateServerOptions = {}) {
     redisClient: redisClient ?? null,
     ...(options.checkDb !== undefined ? { checkDb: options.checkDb } : {}),
     ...(options.checkRedis !== undefined ? { checkRedis: options.checkRedis } : {}),
+    ...(phpHostUrlForHealth && !options.phpHostClient
+      ? {
+          checkPhpHost: async () => {
+            const res = await fetch(`${phpHostUrlForHealth.replace(/\/+$/, '')}/healthz`);
+            if (!res.ok) {
+              throw new Error(`PHP host /healthz returned HTTP ${res.status}`);
+            }
+          },
+        }
+      : {}),
   });
 
   app.get('/api/v1/system/status', async (request) => ({
@@ -586,7 +615,7 @@ export async function createServer(options: CreateServerOptions = {}) {
     themeRegistry,
     ...(themeStore !== undefined ? { themeStore } : {}),
     ...(adminStore !== undefined ? { adminStore } : {}),
-    ...(options.phpHostClient !== undefined ? { phpHostClient: options.phpHostClient } : {}),
+    ...(resolvedPhpHostClient !== undefined ? { phpHostClient: resolvedPhpHostClient } : {}),
     ...(vendorImportMap !== undefined ? { vendorImportMap } : {}),
     ...(options.onInvalidateCache !== undefined
       ? { onInvalidateCache: options.onInvalidateCache }

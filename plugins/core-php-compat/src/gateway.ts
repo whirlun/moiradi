@@ -1,5 +1,7 @@
 import {
+  type BridgeAuditLog,
   type BridgeCreditAdjustment,
+  type BridgeDirectMessage,
   type BridgeMode,
   type BridgeNotification,
   type BridgeSideEffects,
@@ -81,6 +83,8 @@ export interface SideEffectReplayHooks {
   readonly onInvalidateCache?: (cacheKey: string) => void | Promise<void>;
   readonly onCreditAdjustment?: (adj: BridgeCreditAdjustment) => void | Promise<void>;
   readonly onNotification?: (notif: BridgeNotification) => void | Promise<void>;
+  readonly onDirectMessage?: (dm: BridgeDirectMessage) => void | Promise<void>;
+  readonly onAuditLog?: (entry: BridgeAuditLog) => void | Promise<void>;
 }
 
 export async function replayBridgeSideEffects(
@@ -102,6 +106,18 @@ export async function replayBridgeSideEffects(
   if (hooks.onNotification) {
     for (const notif of sideEffects.notifications) {
       await hooks.onNotification(notif);
+    }
+  }
+
+  if (hooks.onDirectMessage) {
+    for (const dm of sideEffects.directMessages) {
+      await hooks.onDirectMessage(dm);
+    }
+  }
+
+  if (hooks.onAuditLog) {
+    for (const entry of sideEffects.auditLogs) {
+      await hooks.onAuditLog(entry);
     }
   }
 
