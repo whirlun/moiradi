@@ -33,6 +33,7 @@ export interface BuildEnvelopeInput {
   readonly body?: string;
   readonly styleId?: number;
   readonly colorScheme?: string;
+  readonly viewModel?: Readonly<Record<string, unknown>>;
   readonly tsPluginHooks?: Readonly<Record<string, string | Readonly<Record<string, string>>>>;
 }
 
@@ -65,6 +66,7 @@ export function buildContextEnvelope(input: BuildEnvelopeInput): ContextEnvelope
       isMobile: input.classicRoute.isMobile,
       isAjax: input.classicRoute.isAjax,
     },
+    ...(input.viewModel !== undefined ? { viewModel: { ...input.viewModel } } : {}),
     ...(input.tsPluginHooks !== undefined
       ? {
           tsPluginHooks: Object.fromEntries(

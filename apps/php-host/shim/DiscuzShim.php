@@ -113,23 +113,63 @@ final class DiscuzShim
             'sid' => $sid,
             'clientip' => $clientIp,
             'timestamp' => time(),
+            'timenow' => ['time' => gmdate('Y-m-d H:i'), 'offset' => '+0'],
             'charset' => 'utf-8',
             'siteroot' => '/',
+            'siteurl' => '/',
+            'scheme' => 'http',
+            'currenturl_encode' => rawurlencode((string) ($req['url'] ?? '/')),
+            'dynamicurl' => '',
             'inajax' => $isAjax ? 1 : 0,
             'mobile' => $isMobile ? '2' : '',
             'basescript' => (string) ($req['script'] ?? 'forum'),
             'cookie' => $cookies,
-            'cache' => [],
+            'cache' => [
+                'plugin' => [],
+                'userstats' => ['totalmembers' => 0, 'newsetuser' => ''],
+                'diy_html' => [],
+            ],
             'config' => [
                 'db' => [1 => ['tablepre' => $tablePrefix]],
+                'cookie' => ['cookiepre' => 'dz_', 'cookiedomain' => '', 'cookiepath' => '/'],
+                'security' => ['attackevasive' => 0, 'authkey' => 'moiradi-compat'],
             ],
             'style' => [
                 'styleid' => $styleId,
                 'tpldir' => 'template/default',
                 'extstyle' => isset($style['colorScheme']) ? (string) $style['colorScheme'] : '',
+                'defaultextstyle' => '',
+                'boardlogo' => '<a href="/" title="Moiradi"><strong>Moiradi</strong></a>',
+                'specialborder' => '#CDCDCD',
+                'commonbg' => '#FFFFFF',
+                'tabletext' => '#444444',
             ],
             'setting' => [
                 'bbname' => 'Moiradi',
+                'version' => 'X3.5',
+                'seohead' => '',
+                'forumstatus' => 1,
+                'portalstatus' => 0,
+                'groupstatus' => 0,
+                'archiver' => 0,
+                'guidestatus' => 0,
+                'forumallowside' => 0,
+                'switchwidthauto' => 0,
+                'showusercard' => 0,
+                'disallowfloat' => '',
+                'creditnotice' => 0,
+                'creditnames' => '',
+                'csspath' => '/data/cache/style_',
+                'jspath' => '/static/js/',
+                'mobile' => ['allowmobile' => 0, 'nomobileurl' => ''],
+                'navs' => [
+                    1 => ['navname' => 'Portal', 'available' => 0, 'nav' => ''],
+                    2 => ['navname' => 'Forum', 'available' => 1, 'nav' => '<li id="mn_forum"><a href="/forum.php">Forum</a></li>'],
+                    3 => ['navname' => 'Groups', 'available' => 0, 'nav' => ''],
+                    4 => ['navname' => 'Space', 'available' => 0, 'nav' => ''],
+                ],
+                'topnavs' => [0 => [], 1 => []],
+                'plugins' => ['available' => [], 'spacecp' => []],
                 'pluginhooks' => $tsPluginHooks,
             ],
             'member' => [
@@ -137,7 +177,10 @@ final class DiscuzShim
                 'username' => $username,
                 'groupid' => $groupid,
                 'adminid' => $adminid,
+                'credits' => 0,
             ],
+            'forum' => [],
+            'thread' => [],
         ];
 
         self::enforceNoArchiveSplits($G);
@@ -195,6 +238,44 @@ final class DiscuzShim
         $req = is_array($envelope['request'] ?? null) ? $envelope['request'] : [];
         $script = strtolower((string) ($req['script'] ?? 'forum'));
         $mod = (string) ($req['mod'] ?? 'index');
+
+        // Define standard Discuz! X3.5 runtime constants expected by templates and plugins
+        if (!defined('DISCUZ_ROOT')) {
+            define('DISCUZ_ROOT', rtrim($root, '/') . '/');
+        }
+        if (!defined('FORMHASH')) {
+            define('FORMHASH', (string) ($G['formhash'] ?? ''));
+        }
+        if (!defined('CURSCRIPT')) {
+            define('CURSCRIPT', $script);
+        }
+        if (!defined('CURMODULE')) {
+            define('CURMODULE', $mod);
+        }
+        if (!defined('STYLEID')) {
+            define('STYLEID', (string) ($G['style']['styleid'] ?? 1));
+        }
+        if (!defined('STATICURL')) {
+            define('STATICURL', '/static/');
+        }
+        if (!defined('IMGDIR')) {
+            define('IMGDIR', 'static/image/common');
+        }
+        if (!defined('VERHASH')) {
+            define('VERHASH', 'moiradi');
+        }
+        if (!defined('CHARSET')) {
+            define('CHARSET', 'utf-8');
+        }
+        if (!defined('TPLDIR')) {
+            define('TPLDIR', 'template/default');
+        }
+        if (!defined('IS_ROBOT')) {
+            define('IS_ROBOT', false);
+        }
+        if (!defined('IN_MOBILE')) {
+            define('IN_MOBILE', ($G['mobile'] ?? '') !== '');
+        }
 
         if (!in_array($script, self::ALLOWED_SCRIPTS, true)) {
             return self::errorResponse(400, 'INVALID_SCRIPT', 'Unsupported legacy script.', $collector);
@@ -282,6 +363,18 @@ final class DiscuzShim
         // If `viewModel.template` is provided, compile and render the Classic `.htm` template directly
         // with `viewModel` variables bound in scope (injecting `tsPluginHooks` + legacy PHP hooks & DIY regions).
         if ($viewModel !== null && isset($viewModel['template']) && is_string($viewModel['template']) && $viewModel['template'] !== '') {
+            if (isset($viewModel['G']) && is_array($viewModel['G'])) {
+                foreach ($viewModel['G'] as $gKey => $gVal) {
+                    if (is_string($gKey) && in_array($gKey, ['fid', 'tid', 'forum', 'forum_thread', 'forum_threadlist', 'forum_threadcount', 'thread', 'setting', 'cache'], true)) {
+                        if (is_array($gVal) && isset($G[$gKey]) && is_array($G[$gKey])) {
+                            $G[$gKey] = array_replace_recursive($G[$gKey], $gVal);
+                        } else {
+                            $G[$gKey] = $gVal;
+                        }
+                    }
+                }
+                $GLOBALS['_G'] = $G;
+            }
             try {
                 $compiledPath = template($viewModel['template']);
             } catch (Throwable $e) {
@@ -343,22 +436,46 @@ final class DiscuzShim
         SideEffectCollector $collector,
         array $templateVars = []
     ): array {
-        $_G = $G;
-        // Bind safe viewModel variables into local template scope without allowing overwrite of internal vars
-        foreach ($templateVars as $__k => $__v) {
-            if (
-                is_string($__k) &&
-                preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*$/', $__k) === 1 &&
-                !in_array($__k, ['_G', 'G', 'filePath', 'collector', 'templateVars', 'GLOBALS', '_SERVER', '_GET', '_POST', '_COOKIE'], true)
-            ) {
-                ${$__k} = $__v;
-            }
-        }
         $GLOBALS['__MOIRADI_RESPONSE_HEADERS'] = [];
         $GLOBALS['__MOIRADI_RESPONSE_STATUS'] = 0;
+        $prevCwd = getcwd();
+        $legacyRoot = (string) ($GLOBALS['__MOIRADI_LEGACY_ROOT'] ?? '');
+        if ($legacyRoot !== '' && is_dir($legacyRoot)) {
+            @chdir($legacyRoot);
+        }
+        // Run inside an instance context exposing `$this->setting` (required by Discuz! member/login.htm, etc.)
+        $setting = is_array($G['setting'] ?? null) ? $G['setting'] : [];
+        $runner = new class($setting) {
+            /** @var array<string, mixed> */
+            public array $setting;
+
+            /** @param array<string, mixed> $setting */
+            public function __construct(array $setting)
+            {
+                $this->setting = $setting;
+            }
+
+            /**
+             * @param array<string, mixed> $_G
+             * @param array<string, mixed> $__templateVars
+             */
+            public function run(string $__filePath, array $_G, array $__templateVars): void
+            {
+                foreach ($__templateVars as $__k => $__v) {
+                    if (
+                        is_string($__k) &&
+                        preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*$/', $__k) === 1 &&
+                        !in_array($__k, ['_G', 'G', '__filePath', '__templateVars', '__k', '__v', 'GLOBALS', '_SERVER', '_GET', '_POST', '_COOKIE', 'this'], true)
+                    ) {
+                        ${$__k} = $__v;
+                    }
+                }
+                include $__filePath;
+            }
+        };
         ob_start();
         try {
-            include $filePath;
+            $runner->run($filePath, $G, $templateVars);
             $html = (string) ob_get_clean();
         } catch (DiscuzShowMessageException $msg) {
             ob_end_clean();
@@ -402,6 +519,10 @@ final class DiscuzShim
                     : 'Internal legacy PHP execution error.',
                 $collector
             );
+        } finally {
+            if (is_string($prevCwd) && $prevCwd !== '' && is_dir($prevCwd)) {
+                @chdir($prevCwd);
+            }
         }
 
         $capturedHeaders = is_array($GLOBALS['__MOIRADI_RESPONSE_HEADERS'] ?? null)

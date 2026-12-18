@@ -225,6 +225,8 @@ export function registerLegacyPhpSlotBridge(
     const discuzHookName = NATIVE_SLOT_TO_DISCUZ_HOOK[slotName] ?? slotName;
     ctx.slots.register(slotName, {
       priority: 200,
+      // Classic PHP templates invoke LegacyPluginRunner directly; never loop back via invoke-hooks
+      legacyHtml: () => '',
       resolveNative: async (viewer): Promise<SlotNode | null> => {
         const mod =
           viewer.threadId !== undefined

@@ -77,7 +77,7 @@ final class TemplateCompiler
             throw new RuntimeException('Failed to create template cache directory.');
         }
 
-        $cacheKey = hash('sha256', $sourcePath);
+        $cacheKey = hash('sha256', 'v3:' . $sourcePath);
         $compiledPath = rtrim($dir, '/') . '/' . $cacheKey . '.tpl.php';
         $srcMtime = (int) (filemtime($sourcePath) ?: 0);
         $cacheMtime = is_file($compiledPath) ? (int) (filemtime($compiledPath) ?: 0) : 0;
@@ -109,6 +109,16 @@ final class TemplateCompiler
         // Normalize Discuz! HTML-commented tags `<!--{...}-->` to `{...}`
         $template = (string) preg_replace('/<!--\{(.+?)\}-->/s', '{$1}', $template);
 
+        // 0. Strip Discuz! ad tags (`{ad/...}` & `{ad varname/...}`) and expand `{csstemplate}`
+        $template = (string) preg_replace('/\{ad(?:\s+[a-zA-Z0-9_]+)?\/[^}]+\}/i', '', $template);
+        $template = str_replace(
+            '{csstemplate}',
+            '<link rel="stylesheet" type="text/css" href="/data/cache/style_1_common.css?moiradi" />'
+            . '<?php $__moiradiModCss = \'/data/cache/style_1_\' . CURSCRIPT . \'_\' . CURMODULE . \'.css\';'
+            . ' echo \'<link rel="stylesheet" type="text/css" href="\' . htmlspecialchars($__moiradiModCss, ENT_QUOTES, \'UTF-8\') . \'?moiradi" />\'; ?>',
+            $template
+        );
+
         // 1. Read-only DIY regions: `<!--[diy=diy1]-->...<!--[/diy]-->`
         // Bridges `diy_<id>` from Moiradi TS plugin slots + optional legacy cached DIY HTML.
         $template = (string) preg_replace_callback(
@@ -125,10 +135,15 @@ final class TemplateCompiler
             $template
         );
 
-        // 2. Read-only DIY block tag: `{block/123}`
+        // 2. Read-only DIY block tag: `{block/123}` and template capture blocks: `{block varname}...{/block}`
         $template = (string) preg_replace_callback(
-            '/\{block\/(\d+)\}/',
+            '/\{block\/(\d+)\}/i',
             static fn (array $m): string => '<?php block_display(' . (int) $m[1] . '); ?>',
+            $template
+        );
+        $template = (string) preg_replace_callback(
+            '/\{block\s+([a-zA-Z_][a-zA-Z0-9_]*)\}(.*?)\{\/block\}/is',
+            static fn (array $m): string => '<?php ob_start(); ?>' . $m[2] . '<?php $' . $m[1] . ' = (string) ob_get_clean(); ?>',
             $template
         );
 
@@ -173,50 +188,109 @@ final class TemplateCompiler
             $template
         );
 
-        // 6. Control structures: if / elseif / else / /if
-        $template = (string) preg_replace('/\{if\s+(.+?)\}/s', '<?php if ($1) { ?>', $template);
-        $template = (string) preg_replace('/\{elseif\s+(.+?)\}/s', '<?php } elseif ($1) { ?>', $template);
-        $template = str_replace('{else}', '<?php } else { ?>', $template);
-        $template = str_replace('{/if}', '<?php } ?>', $template);
+        // 6. Control structures: if / elseif / else / /if (case-insensitive to match real Discuz! templates e.g. `{/If}`)
+        $template = (string) preg_replace_callback(
+            '/\{if\s+(.+?)\}/is',
+            static fn (array $m): string => '<?php if (' . self::quoteArrayKeys($m[1]) . ') { ?>',
+            $template
+        );
+        $template = (string) preg_replace_callback(
+            '/\{elseif\s+(.+?)\}/is',
+            static fn (array $m): string => '<?php } elseif (' . self::quoteArrayKeys($m[1]) . ') { ?>',
+            $template
+        );
+        $template = str_ireplace('{else}', '<?php } else { ?>', $template);
+        $template = str_ireplace('{/if}', '<?php } ?>', $template);
 
         // 7. Loops: `{loop $arr $key $val}` and `{loop $arr $val}`
-        $template = (string) preg_replace(
-            '/\{loop\s+(\S+)\s+(\$[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*)\s+(\$[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*)\}/',
-            '<?php if (is_array($1)) { foreach ($1 as $2 => $3) { ?>',
+        $template = (string) preg_replace_callback(
+            '/\{loop\s+(\S+)\s+(\$[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*)\s+(\$[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*)\}/i',
+            static fn (array $m): string => '<?php if (is_array(' . self::quoteArrayKeys($m[1]) . ')) { foreach (' . self::quoteArrayKeys($m[1]) . ' as ' . $m[2] . ' => ' . $m[3] . ') { ?>',
             $template
         );
-        $template = (string) preg_replace(
-            '/\{loop\s+(\S+)\s+(\$[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*)\}/',
-            '<?php if (is_array($1)) { foreach ($1 as $2) { ?>',
+        $template = (string) preg_replace_callback(
+            '/\{loop\s+(\S+)\s+(\$[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*)\}/i',
+            static fn (array $m): string => '<?php if (is_array(' . self::quoteArrayKeys($m[1]) . ')) { foreach (' . self::quoteArrayKeys($m[1]) . ' as ' . $m[2] . ') { ?>',
             $template
         );
-        $template = str_replace('{/loop}', '<?php } } ?>', $template);
+        $template = str_ireplace('{/loop}', '<?php } } ?>', $template);
 
         // 8. Inline eval & echo directives
-        $template = (string) preg_replace('/\{eval\s+(.+?)\}/s', '<?php $1; ?>', $template);
-        $template = (string) preg_replace('/\{echo\s+(.+?)\}/s', '<?php echo $1; ?>', $template);
+        $template = (string) preg_replace_callback(
+            '/\{eval\s+(.+?)\}/is',
+            static fn (array $m): string => '<?php ' . self::quoteArrayKeys($m[1]) . '; ?>',
+            $template
+        );
+        $template = (string) preg_replace_callback(
+            '/\{echo\s+(.+?)\}/is',
+            static fn (array $m): string => '<?php echo ' . self::quoteArrayKeys($m[1]) . '; ?>',
+            $template
+        );
 
         // 9. Helper call tags: `{avatar($uid, 'small')}` and `{date($ts, 'u')}`
-        $template = (string) preg_replace('/\{avatar\((.+?)\)\}/', '<?php echo avatar($1); ?>', $template);
-        $template = (string) preg_replace('/\{date\((.+?)\)\}/', '<?php echo dgmdate($1); ?>', $template);
-
-        // 10. Variable interpolation: `{$var}`, `{$arr['key']}`, `{$arr[key]}`
         $template = (string) preg_replace_callback(
-            '/\{(\$[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*(?:\[[a-zA-Z0-9_\'"$-]+\])*)\}/',
+            '/\{avatar\((.+?)\)\}/',
+            static fn (array $m): string => '<?php echo avatar(' . self::quoteArrayKeys($m[1]) . '); ?>',
+            $template
+        );
+        $template = (string) preg_replace_callback(
+            '/\{date\((.+?)\)\}/',
+            static fn (array $m): string => '<?php echo dgmdate(' . self::quoteArrayKeys($m[1]) . '); ?>',
+            $template
+        );
+
+        // 10. Discuz! X3.5 fallback expressions: `{$var or 'default'}` (supports 1-level nested array indices like `[$post[pid]]`)
+        $template = (string) preg_replace_callback(
+            '/\{(\$[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*(?:\[(?:[^\[\]]|\[[^\[\]]*\])*\])*)\s+or\s+(.+?)\}/',
             static function (array $m): string {
-                $expr = (string) preg_replace('/\[([a-zA-Z_][a-zA-Z0-9_]*)\]/', "['$1']", $m[1]);
-                return '<?php echo ' . $expr . '; ?>';
+                $expr = self::quoteArrayKeys($m[1]);
+                $fallback = self::quoteArrayKeys($m[2]);
+                return '<?php echo !empty(' . $expr . ') ? ' . $expr . ' : (' . $fallback . '); ?>';
             },
             $template
         );
 
-        // 11. Uppercase constants: `{FORMHASH}`, `{IMGDIR}` (only if defined)
+        // 11. Braced variable interpolation: `{$var}`, `{$arr['key']}`, `{$arr[key]}` (supports nested array indices)
+        $template = (string) preg_replace_callback(
+            '/\{(\$[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*(?:\[(?:[^\[\]]|\[[^\[\]]*\])*\])*)\}/',
+            static fn (array $m): string => '<?php echo ' . self::quoteArrayKeys($m[1]) . ' ?? \'\'; ?>',
+            $template
+        );
+
+        // 12. Uppercase constants: `{FORMHASH}`, `{IMGDIR}` (only if defined)
         $template = (string) preg_replace(
             '/\{([A-Z][A-Z0-9_]{2,})\}/',
             '<?php echo defined(\'$1\') ? constant(\'$1\') : \'\'; ?>',
             $template
         );
 
+        // 13. Bare Discuz! variables outside PHP tags (e.g. `$_G['setting']['bbname']`, `$navtitle`)
+        $parts = preg_split('/(<\?php.*?\?>)/s', $template, -1, PREG_SPLIT_DELIM_CAPTURE);
+        if (is_array($parts)) {
+            $rebuilt = '';
+            foreach ($parts as $idx => $segment) {
+                if ($idx % 2 === 1) {
+                    $rebuilt .= $segment;
+                } else {
+                    $rebuilt .= (string) preg_replace_callback(
+                        '/(\$[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*(?:\[[a-zA-Z0-9_\'"$-]+\])*)/',
+                        static fn (array $m): string => '<?php echo ' . self::quoteArrayKeys($m[1]) . ' ?? \'\'; ?>',
+                        $segment
+                    );
+                }
+            }
+            $template = $rebuilt;
+        }
+
         return "<?php if (!defined('IN_DISCUZ')) { exit('Access Denied'); } ?>\n" . $template;
+    }
+
+    /**
+     * Quotes bare Discuz! array keys (`$_G[setting][bbname]` -> `$_G['setting']['bbname']`)
+     * so compiled templates do not throw PHP 8 `Undefined constant` errors.
+     */
+    private static function quoteArrayKeys(string $expr): string
+    {
+        return (string) preg_replace('/\[([a-zA-Z_][a-zA-Z0-9_]*)\]/', "['$1']", $expr);
     }
 }

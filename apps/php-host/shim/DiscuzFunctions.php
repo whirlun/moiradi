@@ -161,9 +161,9 @@ if (!function_exists('dunserialize')) {
 }
 
 if (!function_exists('dnumber')) {
-    function dnumber(int|float|string $number): string
+    function dnumber(mixed $number): string
     {
-        $n = (float) $number;
+        $n = is_numeric($number) ? (float) $number : 0.0;
         if ($n >= 10000) {
             return round($n / 10000, 1) . '万';
         }
@@ -464,9 +464,48 @@ if (!function_exists('lang')) {
      */
     function lang(string $file, ?string $langvar = null, array $vars = [], ?string $default = null): string
     {
-        $catalogs = $GLOBALS['__MOIRADI_LANG'] ?? [];
+        if (!isset($GLOBALS['__MOIRADI_LANG']) || !is_array($GLOBALS['__MOIRADI_LANG'])) {
+            $GLOBALS['__MOIRADI_LANG'] = [];
+        }
+        $catalogs = &$GLOBALS['__MOIRADI_LANG'];
+
+        if (!array_key_exists($file, $catalogs) && preg_match('/^[a-zA-Z0-9_\/]+$/', $file) === 1) {
+            $legacyRoot = (string) ($GLOBALS['__MOIRADI_LEGACY_ROOT'] ?? '');
+            $realRoot = $legacyRoot !== '' ? realpath($legacyRoot) : false;
+            $loaded = [];
+            if ($realRoot !== false) {
+                $parts = explode('/', $file, 2);
+                $rel = count($parts) === 2
+                    ? 'source/language/' . $parts[0] . '/lang_' . $parts[1] . '.php'
+                    : 'source/language/lang_' . $parts[0] . '.php';
+                $cand = realpath($realRoot . '/' . $rel);
+                if ($cand !== false && is_file($cand) && str_starts_with($cand, $realRoot . DIRECTORY_SEPARATOR)) {
+                    $lang = [];
+                    include $cand;
+                    if (is_array($lang)) {
+                        $loaded = $lang;
+                    }
+                }
+                // For `lang('template', $key)`, also merge module-specific `source/language/<script>/lang_template.php`
+                if ($file === 'template' && defined('CURSCRIPT')) {
+                    $curScript = strtolower((string) constant('CURSCRIPT'));
+                    if (preg_match('/^[a-z0-9_]+$/', $curScript) === 1) {
+                        $modCand = realpath($realRoot . '/source/language/' . $curScript . '/lang_template.php');
+                        if ($modCand !== false && is_file($modCand) && str_starts_with($modCand, $realRoot . DIRECTORY_SEPARATOR)) {
+                            $lang = [];
+                            include $modCand;
+                            if (is_array($lang)) {
+                                $loaded = array_merge($loaded, $lang);
+                            }
+                        }
+                    }
+                }
+            }
+            $catalogs[$file] = $loaded;
+        }
+
         $text = null;
-        if ($langvar !== null && is_array($catalogs) && isset($catalogs[$file][$langvar]) && is_string($catalogs[$file][$langvar])) {
+        if ($langvar !== null && isset($catalogs[$file][$langvar]) && is_string($catalogs[$file][$langvar])) {
             $text = $catalogs[$file][$langvar];
         } elseif ($default !== null) {
             $text = $default;
@@ -475,6 +514,14 @@ if (!function_exists('lang')) {
         }
         foreach ($vars as $k => $v) {
             $text = str_replace('{' . $k . '}', (string) $v, $text);
+        }
+        if (str_contains($text, '{$_G[')) {
+            $timenow = is_array($GLOBALS['_G']['timenow'] ?? null) ? $GLOBALS['_G']['timenow'] : [];
+            $text = str_replace(
+                ["{\$_G['timenow']['offset']}", "{\$_G['timenow']['time']}"],
+                [(string) ($timenow['offset'] ?? '+0'), (string) ($timenow['time'] ?? gmdate('Y-m-d H:i'))],
+                $text
+            );
         }
         return $text;
     }
@@ -710,11 +757,12 @@ if (!function_exists('showmessage')) {
      */
     function showmessage(
         string $message,
-        string $urlForward = '',
+        ?string $urlForward = '',
         array $values = [],
         array $extraparam = []
     ): never {
-        $safeForward = $urlForward !== '' ? (moiradi_sanitize_redirect_url($urlForward) ?? '') : '';
+        $forward = $urlForward ?? '';
+        $safeForward = $forward !== '' ? (moiradi_sanitize_redirect_url($forward) ?? '') : '';
         if ($safeForward !== '') {
             dheader('Location: ' . $safeForward, true, 302);
         }
@@ -725,6 +773,142 @@ if (!function_exists('showmessage')) {
             $extraparam,
             $safeForward !== '' ? 302 : 200
         );
+    }
+}
+
+if (!function_exists('widthauto')) {
+    function widthauto(): bool
+    {
+        return false;
+    }
+}
+
+if (!function_exists('getcurrentnav')) {
+    function getcurrentnav(): string
+    {
+        return 'mn_' . (string) ($GLOBALS['_G']['basescript'] ?? 'forum');
+    }
+}
+
+if (!function_exists('updatesession')) {
+    function updatesession(): bool
+    {
+        return true;
+    }
+}
+
+if (!function_exists('output')) {
+    function output(): void
+    {
+        // Output buffering is managed by DiscuzShim::executeBufferedPhp().
+    }
+}
+
+if (!function_exists('getstatus')) {
+    function getstatus(mixed $status, int $position): int
+    {
+        return (int) ((((int) $status) >> max(0, $position - 1)) & 1);
+    }
+}
+
+if (!function_exists('getfocus_rand')) {
+    function getfocus_rand(mixed $module = ''): mixed
+    {
+        return null;
+    }
+}
+
+if (!function_exists('debuginfo')) {
+    function debuginfo(): bool
+    {
+        return false;
+    }
+}
+
+if (!function_exists('rssforumperm')) {
+    function rssforumperm(mixed $forum = null): bool
+    {
+        return true;
+    }
+}
+
+if (!function_exists('viewthread_profile_node')) {
+    /**
+     * Renders author sidebar metadata inside real Discuz! `forum/viewthread_node.htm`.
+     *
+     * @param array<string, mixed> $post
+     */
+    function viewthread_profile_node(string $type, array $post = []): string
+    {
+        if ($type !== 'left') {
+            return '';
+        }
+        $posts = (int) ($post['posts'] ?? 0);
+        $threads = (int) ($post['threads'] ?? 0);
+        return '<dl class="pil cl"><dt>Posts</dt><dd>' . $posts . '</dd><dt>Threads</dt><dd>' . $threads . '</dd></dl>';
+    }
+}
+
+if (!function_exists('showstars')) {
+    function showstars(mixed $num): void
+    {
+        $n = max(0, min(10, (int) $num));
+        echo str_repeat('★', $n);
+    }
+}
+
+if (!function_exists('output_ajax')) {
+    function output_ajax(): void
+    {
+        // Output buffering is managed by DiscuzShim::executeBufferedPhp().
+    }
+}
+
+if (!function_exists('check_diy_perm')) {
+    /** @param mixed $topic */
+    function check_diy_perm(mixed $topic = null, string $flag = ''): bool
+    {
+        return false;
+    }
+}
+
+if (!function_exists('dreferer')) {
+    function dreferer(string $default = ''): string
+    {
+        $raw = (string) ($_SERVER['HTTP_REFERER'] ?? '');
+        $safe = $raw !== '' ? moiradi_sanitize_redirect_url($raw) : null;
+        if ($safe !== null) {
+            return $safe;
+        }
+        return $default !== '' ? $default : '/';
+    }
+}
+
+if (!function_exists('daddslashes')) {
+    /**
+     * @param string|array<mixed> $string
+     * @return string|array<mixed>
+     */
+    function daddslashes(string|array $string, int $force = 1): string|array
+    {
+        if (is_array($string)) {
+            $out = [];
+            foreach ($string as $k => $v) {
+                $out[$k] = is_string($v) || is_array($v) ? daddslashes($v, $force) : $v;
+            }
+            return $out;
+        }
+        return addslashes($string);
+    }
+}
+
+if (!class_exists('helper_access', false)) {
+    final class helper_access
+    {
+        public static function check_module(string $module): bool
+        {
+            return in_array($module, ['forum', 'home', 'portal', 'group', 'feed'], true);
+        }
     }
 }
 

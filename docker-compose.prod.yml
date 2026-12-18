@@ -110,7 +110,7 @@ services:
       LEGACY_TABLE_PREFIX: ${LEGACY_TABLE_PREFIX:-pre_}
       MOIRADI_LEGACY_ROOT: /var/www/legacy
       PHP_CACHE_DIR: /tmp/moiradi-tpl-cache
-      MOIRADI_ENABLED_LEGACY_PLUGINS: ${MOIRADI_ENABLED_LEGACY_PLUGINS:-}
+      MOIRADI_ENABLED_LEGACY_PLUGINS: ${MOIRADI_ENABLED_LEGACY_PLUGINS:-none}
     volumes:
       - ${LEGACY_DISCUZ_ROOT:-moiradi_legacy_root}:/var/www/legacy:ro
     depends_on:

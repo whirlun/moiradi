@@ -80,8 +80,12 @@ final class LegacyPluginRunner
     public static function discoverPluginIds(string $legacyRoot, ?array $allowlist = null): array
     {
         $envAllow = getenv('MOIRADI_ENABLED_LEGACY_PLUGINS');
-        if ($allowlist === null && is_string($envAllow) && trim($envAllow) !== '') {
-            $allowlist = array_values(array_filter(array_map('trim', explode(',', $envAllow)), static fn (string $v): bool => $v !== ''));
+        if ($allowlist === null && is_string($envAllow)) {
+            $trimmedEnv = trim($envAllow);
+            if ($trimmedEnv === '' || strtolower($trimmedEnv) === 'none') {
+                return [];
+            }
+            $allowlist = array_values(array_filter(array_map('trim', explode(',', $trimmedEnv)), static fn (string $v): bool => $v !== ''));
         }
 
         $discovered = [];

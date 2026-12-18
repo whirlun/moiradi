@@ -19,6 +19,7 @@ import {
 import { type RenderMode, negotiateAcceptLanguage } from '@moiradi/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { parseCookieHeader } from './auth-routes.js';
+import { buildClassicViewModel } from './classic-viewmodel.js';
 
 export interface StranglerGatewayOptions {
   readonly renderMode: RenderMode;
@@ -27,6 +28,7 @@ export interface StranglerGatewayOptions {
   readonly themeStore?: ThemeStore;
   readonly adminStore?: AdminStore;
   readonly phpHostClient?: PhpHostClient;
+  readonly phpHostBaseUrl?: string;
   readonly vendorImportMap?: Readonly<Record<string, string>>;
   readonly onInvalidateCache?: (cacheKey: string) => void | Promise<void>;
 }
@@ -102,6 +104,7 @@ async function dispatchToPhpHost(
   const cookies = filterCookiesForPhp(parseCookieHeader(request.headers.cookie));
 
   let tsPluginHooks: Record<string, string> | undefined;
+  let viewModel: Record<string, unknown> | undefined;
   if (mode === 'render-template') {
     const rawAccept = request.headers['accept-language'];
     const acceptHeader = Array.isArray(rawAccept) ? rawAccept.join(',') : rawAccept;
@@ -112,26 +115,35 @@ async function dispatchToPhpHost(
       .getRegisteredSlotNames()
       .filter((name) => name.startsWith('classic.diy.'))
       .map((name) => name.slice('classic.diy.'.length));
-    const collected = await collectTsPluginHooksForClassic({
-      resolveLegacySlotHtml: (slotName, viewer) =>
-        options.kernel.resolveLegacySlotHtml(slotName, viewer),
-      applyHook: (hookName, initialValue, ctx) =>
-        options.kernel.applyHook(hookName, initialValue, ctx),
-      classicRoute,
-      ...(diyRegionIds.length > 0 ? { diyRegionIds } : {}),
-      viewer: {
-        userId: auth.userId,
-        username: auth.username || null,
-        roleSlugs: auth.roleSlugs,
-        locale: negotiateAcceptLanguage(acceptHeader),
-        path: request.url,
-        ...(Number.isSafeInteger(fidNum) && fidNum > 0 ? { forumId: fidNum } : {}),
-        ...(Number.isSafeInteger(tidNum) && tidNum > 0 ? { threadId: tidNum } : {}),
-      },
-    });
+    const [collected, builtViewModel] = await Promise.all([
+      collectTsPluginHooksForClassic({
+        resolveLegacySlotHtml: (slotName, viewer) =>
+          options.kernel.resolveLegacySlotHtml(slotName, viewer),
+        applyHook: (hookName, initialValue, ctx) =>
+          options.kernel.applyHook(hookName, initialValue, ctx),
+        classicRoute,
+        ...(diyRegionIds.length > 0 ? { diyRegionIds } : {}),
+        viewer: {
+          userId: auth.userId,
+          username: auth.username || null,
+          roleSlugs: auth.roleSlugs,
+          locale: negotiateAcceptLanguage(acceptHeader),
+          path: request.url,
+          ...(Number.isSafeInteger(fidNum) && fidNum > 0 ? { forumId: fidNum } : {}),
+          ...(Number.isSafeInteger(tidNum) && tidNum > 0 ? { threadId: tidNum } : {}),
+        },
+      }),
+      buildClassicViewModel({
+        classicRoute,
+        kernel: options.kernel,
+        auth,
+        ...(options.adminStore !== undefined ? { adminStore: options.adminStore } : {}),
+      }),
+    ]);
     if (Object.keys(collected).length > 0) {
       tsPluginHooks = collected;
     }
+    viewModel = builtViewModel;
   }
 
   const rawBody =
@@ -150,6 +162,7 @@ async function dispatchToPhpHost(
     headers: normalizeHeadersForPhp(request.headers),
     cookies,
     ...(rawBody !== undefined ? { body: rawBody } : {}),
+    ...(viewModel !== undefined ? { viewModel } : {}),
     ...(tsPluginHooks !== undefined ? { tsPluginHooks } : {}),
   });
 
@@ -266,7 +279,46 @@ async function dispatchToPhpHost(
     reply.header('set-cookie', [...setCookieHeaders]);
   }
 
+  if (!bridgeRes.ok && bridgeRes.body === undefined) {
+    return reply.code(bridgeRes.status).send({
+      error: bridgeRes.error?.code ?? 'PHP_BRIDGE_ERROR',
+      message: bridgeRes.error?.message ?? 'Legacy PHP request failed.',
+    });
+  }
+
   return reply.code(bridgeRes.status).send(bridgeRes.body ?? '');
+}
+
+const CLASSIC_STATIC_PATH_RE =
+  /^\/(?:static\/[a-zA-Z0-9_./-]+\.(?:css|js|png|gif|jpe?g|svg|ico|woff2?|ttf|eot)|data\/cache\/style_[a-zA-Z0-9_]+\.css|template\/[a-zA-Z0-9_./-]+\.(?:css|js|png|gif|jpe?g|svg|ico|woff2?))$/i;
+
+async function tryProxyClassicStaticAsset(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  phpHostBaseUrl: string,
+): Promise<FastifyReply | null> {
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    return null;
+  }
+  const pathname = request.url.split('?')[0] ?? '';
+  if (pathname.includes('..') || !CLASSIC_STATIC_PATH_RE.test(pathname)) {
+    return null;
+  }
+  try {
+    const upstream = await fetch(`${phpHostBaseUrl.replace(/\/+$/, '')}${pathname}`, {
+      method: request.method,
+    });
+    if (!upstream.ok) {
+      return reply.code(upstream.status).send({ error: 'NOT_FOUND', message: 'Asset not found.' });
+    }
+    const contentType = upstream.headers.get('content-type') ?? 'application/octet-stream';
+    reply.header('content-type', contentType);
+    reply.header('cache-control', 'public, max-age=3600');
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    return reply.code(200).send(buf);
+  } catch {
+    return reply.code(502).send({ error: 'PHP_ASSET_PROXY_ERROR', message: 'Asset unavailable.' });
+  }
 }
 
 /**
@@ -294,6 +346,13 @@ export function registerStranglerGateway(
       request.url.startsWith('/assets/')
     ) {
       return reply.code(404).send({ error: 'NOT_FOUND', message: 'Resource not found.' });
+    }
+
+    if (options.phpHostBaseUrl) {
+      const assetReply = await tryProxyClassicStaticAsset(request, reply, options.phpHostBaseUrl);
+      if (assetReply !== null) {
+        return assetReply;
+      }
     }
 
     const classicParsed = parseClassicRoute(request.url);
