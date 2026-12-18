@@ -100,10 +100,17 @@ export class LruCacheStore implements CacheStore {
 export class RedisCacheStore implements CacheStore {
   private readonly client: RedisCacheClient;
   private readonly namespace: string;
+  private readonly ownsClient: boolean;
+  private closed = false;
 
-  constructor(client: RedisCacheClient, namespace = 'moiradi:cache:') {
+  constructor(
+    client: RedisCacheClient,
+    namespace = 'moiradi:cache:',
+    options: { readonly ownsClient?: boolean } = {},
+  ) {
     this.client = client;
     this.namespace = namespace;
+    this.ownsClient = options.ownsClient ?? true;
   }
 
   async get<T = unknown>(key: string): Promise<T | null> {
@@ -157,6 +164,10 @@ export class RedisCacheStore implements CacheStore {
   }
 
   async close(): Promise<void> {
+    if (this.closed || !this.ownsClient) {
+      return;
+    }
+    this.closed = true;
     await this.client.quit();
   }
 }

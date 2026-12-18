@@ -34,6 +34,7 @@ import {
   createSearchStore,
   createThemeStore,
   createUserProfileStore,
+  ensureMysqlSchema,
 } from '@moiradi/db';
 import {
   AuthService,
@@ -75,10 +76,14 @@ import {
   type UserLookupPort,
   coreNotificationsPlugin,
 } from '@moiradi/plugin-notifications';
-import { PhpHostClient, phpCompatPlugin } from '@moiradi/plugin-php-compat';
+import {
+  PhpHostClient,
+  phpCompatPlugin,
+  registerLegacyPhpSlotBridge,
+} from '@moiradi/plugin-php-compat';
 import { type PluginDefinition, definePlugin } from '@moiradi/plugin-sdk';
 import { SEARCH_STORE_TOKEN, coreSearchPlugin } from '@moiradi/plugin-search';
-import { EnvConfigSchema, type RenderMode } from '@moiradi/shared';
+import { EnvConfigSchema, MoiradiError, type RenderMode } from '@moiradi/shared';
 import Fastify from 'fastify';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import type { Redis } from 'ioredis';
@@ -190,6 +195,12 @@ export async function createServer(options: CreateServerOptions = {}) {
       password: env.DB_PASSWORD,
     });
     dbHandle = ownedDbHandle;
+    const { AUTO_MIGRATE } = process.env;
+    if (ownedDbHandle.dialect === 'mysql' && AUTO_MIGRATE !== 'false') {
+      await ensureMysqlSchema(ownedDbHandle.pool, {
+        legacyTablePrefix: env.LEGACY_TABLE_PREFIX,
+      });
+    }
   }
 
   const authStore = options.authStore ?? (dbHandle ? createAuthStore(dbHandle) : undefined);
@@ -289,6 +300,37 @@ export async function createServer(options: CreateServerOptions = {}) {
   });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
+  app.setErrorHandler((err, request, reply) => {
+    if (err instanceof MoiradiError) {
+      return reply.code(err.statusCode).send({
+        error: err.code,
+        message: err.message,
+      });
+    }
+    const statusCode =
+      typeof (err as { readonly statusCode?: unknown }).statusCode === 'number'
+        ? (err as { readonly statusCode: number }).statusCode
+        : 500;
+    if (statusCode >= 400 && statusCode < 500) {
+      const errField = (err as { readonly error?: unknown }).error;
+      const codeField = (err as { readonly code?: unknown }).code;
+      const code =
+        typeof errField === 'string' && errField.length > 0
+          ? errField
+          : typeof codeField === 'string' && codeField.length > 0
+            ? codeField
+            : 'BAD_REQUEST';
+      return reply.code(statusCode).send({
+        error: code,
+        message: err instanceof Error ? err.message : 'Invalid request.',
+      });
+    }
+    request.log.error({ err }, 'Unhandled server error');
+    return reply.code(500).send({
+      error: 'INTERNAL_SERVER_ERROR',
+      message: 'An internal server error occurred.',
+    });
+  });
 
   const pageviewTracker = registerPageviewTracker(app, analyticsStore);
 
@@ -395,11 +437,51 @@ export async function createServer(options: CreateServerOptions = {}) {
     kernel.registerCorePlugin(coreSearchPlugin);
   }
   kernel.registerCorePlugin(coreAdminPlugin);
+  const resolvedPhpHostClient: PhpHostClient | undefined =
+    options.phpHostClient ??
+    (env.PHP_BRIDGE_SECRET
+      ? env.PHP_HOST_SOCKET
+        ? new PhpHostClient({
+            socketPath: env.PHP_HOST_SOCKET,
+            secret: env.PHP_BRIDGE_SECRET,
+            timeoutMs: env.PHP_HOST_TIMEOUT_MS,
+          })
+        : env.PHP_HOST_URL
+          ? new PhpHostClient({
+              baseUrl: env.PHP_HOST_URL,
+              secret: env.PHP_BRIDGE_SECRET,
+              timeoutMs: env.PHP_HOST_TIMEOUT_MS,
+            })
+          : undefined
+      : undefined);
+
   if (env.DB_DIALECT === 'mysql') {
     kernel.registerCorePlugin(phpCompatPlugin, {
       dbDialect: env.DB_DIALECT,
       legacyTablePrefix: env.LEGACY_TABLE_PREFIX,
     });
+    if (resolvedPhpHostClient) {
+      const legacySlotBridgePlugin = definePlugin({
+        manifest: {
+          id: '@moiradi/php-slot-bridge',
+          name: 'Legacy PHP Slot Bridge',
+          version: '0.1.0',
+        },
+        register(ctx) {
+          registerLegacyPhpSlotBridge(ctx, {
+            phpHostClient: resolvedPhpHostClient,
+            enabledSlots: [
+              'header.actions',
+              'forum.top',
+              'thread.above_posts',
+              'thread.below_post',
+              'footer',
+            ],
+          });
+        },
+      });
+      kernel.registerCorePlugin(legacySlotBridgePlugin);
+    }
   }
   if (options.extraCorePlugins) {
     for (const plugin of options.extraCorePlugins) {
@@ -440,7 +522,10 @@ export async function createServer(options: CreateServerOptions = {}) {
   const redisClient = options.redisClient ?? ownedRedisClient ?? undefined;
 
   const cacheStore =
-    options.cacheStore ?? (redisClient ? new RedisCacheStore(redisClient) : new LruCacheStore());
+    options.cacheStore ??
+    (redisClient
+      ? new RedisCacheStore(redisClient, 'moiradi:cache:', { ownsClient: false })
+      : new LruCacheStore());
 
   await registerSecurityHeaders(app, { isProduction });
 
@@ -548,24 +633,6 @@ export async function createServer(options: CreateServerOptions = {}) {
     registerStaticAssetRoutes(app, options.staticAssets);
   }
 
-  const resolvedPhpHostClient: PhpHostClient | undefined =
-    options.phpHostClient ??
-    (env.PHP_BRIDGE_SECRET
-      ? env.PHP_HOST_SOCKET
-        ? new PhpHostClient({
-            socketPath: env.PHP_HOST_SOCKET,
-            secret: env.PHP_BRIDGE_SECRET,
-            timeoutMs: env.PHP_HOST_TIMEOUT_MS,
-          })
-        : env.PHP_HOST_URL
-          ? new PhpHostClient({
-              baseUrl: env.PHP_HOST_URL,
-              secret: env.PHP_BRIDGE_SECRET,
-              timeoutMs: env.PHP_HOST_TIMEOUT_MS,
-            })
-          : undefined
-      : undefined);
-
   const phpHostUrlForHealth = env.PHP_HOST_URL;
   const health: HealthController = registerHealthRoutes(app, {
     renderMode,
@@ -616,6 +683,7 @@ export async function createServer(options: CreateServerOptions = {}) {
     ...(themeStore !== undefined ? { themeStore } : {}),
     ...(adminStore !== undefined ? { adminStore } : {}),
     ...(resolvedPhpHostClient !== undefined ? { phpHostClient: resolvedPhpHostClient } : {}),
+    ...(phpHostUrlForHealth !== undefined ? { phpHostBaseUrl: phpHostUrlForHealth } : {}),
     ...(vendorImportMap !== undefined ? { vendorImportMap } : {}),
     ...(options.onInvalidateCache !== undefined
       ? { onInvalidateCache: options.onInvalidateCache }

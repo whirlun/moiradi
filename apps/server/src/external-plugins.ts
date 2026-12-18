@@ -1,7 +1,51 @@
 import { access, readFile, readdir, realpath } from 'node:fs/promises';
+import * as nodeModule from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { PluginDefinition } from '@moiradi/plugin-sdk';
+
+const RING2_ALLOWED_HOST_PACKAGES = new Set(['@moiradi/plugin-sdk', '@moiradi/shared']);
+const registeredExternalRoots = new Set<string>();
+
+/**
+ * Registers a Node 22 ESM `registerHooks` resolver scoped strictly to external plugin
+ * directories so Ring-2 plugins mounted under `/data/plugins/` can resolve
+ * `@moiradi/plugin-sdk` and `@moiradi/shared` from the host's `/app/node_modules`
+ * while remaining air-gapped from Ring-0/Ring-1 internal packages.
+ */
+function ensureExternalSdkResolveHook(realPluginsRoot: string): void {
+  const rootUrlPrefix = `${pathToFileURL(realPluginsRoot).href.replace(/\/+$/, '')}/`;
+  if (registeredExternalRoots.has(rootUrlPrefix)) {
+    return;
+  }
+  const maybeRegisterHooks = (
+    nodeModule as unknown as {
+      readonly registerHooks?: (hooks: {
+        readonly resolve?: (
+          specifier: string,
+          context: { readonly parentURL?: string },
+          nextResolve: (specifier: string, context?: { readonly parentURL?: string }) => unknown,
+        ) => unknown;
+      }) => void;
+    }
+  ).registerHooks;
+
+  if (typeof maybeRegisterHooks !== 'function') {
+    return;
+  }
+  registeredExternalRoots.add(rootUrlPrefix);
+  maybeRegisterHooks({
+    resolve(specifier, context, nextResolve) {
+      if (
+        context.parentURL?.startsWith(rootUrlPrefix) &&
+        RING2_ALLOWED_HOST_PACKAGES.has(specifier)
+      ) {
+        return nextResolve(specifier, { ...context, parentURL: import.meta.url });
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+}
 
 export interface ExternalPluginLoadError {
   readonly dir: string;
@@ -99,6 +143,7 @@ export async function loadExternalRing2Plugins(
   }
 
   const realRoot = await realpath(pluginsDir);
+  ensureExternalSdkResolveHook(realRoot);
   const entries = await readdir(realRoot, { withFileTypes: true });
 
   for (const entry of entries) {
@@ -129,18 +174,20 @@ export async function loadExternalRing2Plugins(
         continue;
       }
 
-      const mod = (await import(pathToFileURL(realEntry).href)) as {
-        readonly default?: unknown;
-      };
-      if (!isPluginDefinition(mod.default)) {
+      const mod = (await import(pathToFileURL(realEntry).href)) as Record<string, unknown>;
+      const { default: defaultExport } = mod;
+      const candidate = isPluginDefinition(defaultExport)
+        ? defaultExport
+        : Object.values(mod).find((val) => isPluginDefinition(val));
+      if (!candidate) {
         failed.push({
           dir: entry.name,
-          reason: 'Default export is not a valid PluginDefinition',
+          reason: 'Module does not export a valid PluginDefinition',
         });
         continue;
       }
 
-      loaded.push(mod.default);
+      loaded.push(candidate);
     } catch (err) {
       failed.push({
         dir: entry.name,

@@ -113,6 +113,24 @@ export function registerUserRoutes(
   }
 
   api.get(
+    '/api/v1/users/:userId/avatar',
+    { schema: { params: userIdParamsSchema } },
+    async (request, reply) => {
+      const { userId } = request.params;
+      const profiles = await profileStore.findPublicProfilesByIds([userId]);
+      const profile = profiles.get(userId);
+      if (profile?.avatarUrl && isSafeProfileUrl(profile.avatarUrl)) {
+        return reply.redirect(profile.avatarUrl, 302);
+      }
+      const initial = (profile?.displayName || profile?.username || 'U').slice(0, 1).toUpperCase();
+      const safeInitial = initial.replace(/[^A-Z0-9]/g, 'U');
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96"><rect width="96" height="96" rx="16" fill="#2563eb"/><text x="48" y="60" font-family="sans-serif" font-size="42" font-weight="600" fill="#ffffff" text-anchor="middle">${safeInitial}</text></svg>`;
+      reply.header('cache-control', 'public, max-age=300');
+      return reply.code(200).type('image/svg+xml; charset=utf-8').send(svg);
+    },
+  );
+
+  api.get(
     '/api/v1/users/:username',
     { schema: { params: usernameParamsSchema, querystring: paginationQuerySchema } },
     async (request, reply) => {
