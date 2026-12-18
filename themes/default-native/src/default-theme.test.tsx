@@ -258,6 +258,7 @@ describe('@moiradi/theme-default-native', () => {
 
     const now = Date.parse('2026-11-26T22:00:00.000Z');
     expect(formatRelativeTime('2026-11-26T21:59:45.000Z', now)).toBe('just now');
+    expect(formatRelativeTime('2026-11-26T22:00:15.000Z', now)).toBe('just now');
     expect(formatRelativeTime('2026-11-26T21:45:00.000Z', now)).toBe('15m ago');
     expect(formatRelativeTime('2026-11-26T19:00:00.000Z', now)).toBe('3h ago');
     expect(formatRelativeTime('2026-11-24T22:00:00.000Z', now)).toBe('2d ago');

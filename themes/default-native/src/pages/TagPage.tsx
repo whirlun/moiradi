@@ -59,7 +59,7 @@ export function TagPage({
             {t('tags.empty')}
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {allTags.map((item) => {
               const target = `/tags/${encodeURIComponent(item.slug ?? String(item.id))}`;
               return (
@@ -67,15 +67,15 @@ export function TagPage({
                   key={item.id}
                   href={target}
                   onClick={handleLink(target)}
-                  className="card bg-base-100 border border-base-300 hover:border-primary/50 hover:bg-base-200/40 transition-colors p-4 flex flex-row items-center justify-between gap-3"
+                  className="card bg-base-100 border border-base-300 hover:border-primary/50 hover:bg-base-200/40 transition-colors p-4 flex flex-row flex-wrap items-center justify-between gap-2"
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
                     <span
                       aria-hidden="true"
                       className="w-2.5 h-2.5 rounded-full shrink-0 bg-primary"
                       style={item.color ? { backgroundColor: item.color } : undefined}
                     />
-                    <span className="font-semibold text-sm truncate">#{item.name}</span>
+                    <span className="font-semibold text-sm break-words">#{item.name}</span>
                   </div>
                   <span className="text-xs text-base-content/50 font-mono shrink-0">
                     /{item.slug ?? item.id}

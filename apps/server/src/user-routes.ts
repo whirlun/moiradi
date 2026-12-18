@@ -134,7 +134,14 @@ export function registerUserRoutes(
     '/api/v1/users/:username',
     { schema: { params: usernameParamsSchema, querystring: paginationQuerySchema } },
     async (request, reply) => {
-      const rawProfile = await profileStore.findPublicProfileByUsername(request.params.username);
+      let rawProfile = await profileStore.findPublicProfileByUsername(request.params.username);
+      if (!rawProfile && /^\d+$/.test(request.params.username)) {
+        const numericId = Number.parseInt(request.params.username, 10);
+        if (Number.isSafeInteger(numericId) && numericId > 0) {
+          const map = await profileStore.findPublicProfilesByIds([numericId]);
+          rawProfile = map.get(numericId) ?? null;
+        }
+      }
       if (!rawProfile) {
         return reply.code(404).send({ error: 'USER_NOT_FOUND', message: 'Member not found.' });
       }

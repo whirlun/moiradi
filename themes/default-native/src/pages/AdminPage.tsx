@@ -2254,14 +2254,14 @@ export function AdminPage({
                     e.preventDefault();
                     void onSearchUsers(userQuery.trim(), userStatusFilter || undefined);
                   }}
-                  className="flex items-center gap-2"
+                  className="flex flex-wrap items-center gap-2"
                 >
                   <input
                     type="search"
                     value={userQuery}
                     onChange={(e) => setUserQuery(e.target.value)}
                     placeholder={t('admin.users.searchPlaceholder')}
-                    className="input input-bordered input-sm w-48"
+                    className="input input-bordered input-sm w-full sm:w-64 shrink-0"
                   />
                   <select
                     value={userStatusFilter}

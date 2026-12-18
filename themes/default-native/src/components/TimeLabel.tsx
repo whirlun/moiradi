@@ -17,7 +17,8 @@ export function formatRelativeTime(
     return iso;
   }
   const diffSec = Math.floor((nowMs - parsed) / 1000);
-  if (diffSec < 60 && diffSec >= 0) {
+  // Treat small forward server/client clock skew (up to 2 min) as "just now"
+  if (diffSec < 60 && diffSec >= -120) {
     return t ? t('time.justNow') : 'just now';
   }
   const diffMin = Math.floor(diffSec / 60);

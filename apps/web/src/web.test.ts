@@ -49,6 +49,12 @@ describe('@moiradi/web router & typed API client', () => {
     expect(parseAppRoute('/admin')).toEqual({ name: 'admin', section: 'dashboard' });
     expect(parseAppRoute('/admin/boards')).toEqual({ name: 'admin', section: 'boards' });
     expect(parseAppRoute('/admin/tags')).toEqual({ name: 'admin', section: 'tags' });
+    // Long-form canonical route aliases (P2-5)
+    expect(parseAppRoute('/forums/12?page=2')).toEqual({ name: 'forum', forumId: 12, page: 2 });
+    expect(parseAppRoute('/forums/12/new')).toEqual({ name: 'composer', forumId: 12 });
+    expect(parseAppRoute('/threads/99?page=3')).toEqual({ name: 'thread', threadId: 99, page: 3 });
+    expect(parseAppRoute('/users/alice')).toEqual({ name: 'profile', username: 'alice', page: 1 });
+    expect(parseAppRoute('/credits')).toEqual({ name: 'settings', section: 'credits' });
     expect(parseAppRoute('/unknown/path')).toEqual({ name: 'not_found', path: '/unknown/path' });
   });
 

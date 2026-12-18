@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -229,13 +229,36 @@ export async function createServer(options: CreateServerOptions = {}) {
 
   const themeRegistry = options.themeRegistry ?? new ThemeRegistry();
   if (!themeRegistry.get('default-native')) {
+    let defaultNativeHash = '01000000';
+    const candidateThemeDirs = [
+      ...(options.staticAssets?.externalThemesDir ? [options.staticAssets.externalThemesDir] : []),
+      ...(options.staticAssets?.themesRootDir ? [options.staticAssets.themesRootDir] : []),
+    ];
+    for (const dir of candidateThemeDirs) {
+      try {
+        const [jsBuf, cssBuf] = await Promise.all([
+          readFile(path.join(dir, 'default-native', 'dist', 'index.js')),
+          readFile(path.join(dir, 'default-native', 'dist', 'theme.css')).catch(() =>
+            Buffer.alloc(0),
+          ),
+        ]);
+        defaultNativeHash = createHash('sha256')
+          .update(jsBuf)
+          .update(cssBuf)
+          .digest('hex')
+          .slice(0, 12);
+        break;
+      } catch {
+        // Try next theme directory or fall back to static hash in unit tests
+      }
+    }
     themeRegistry.register({
       id: 'default-native',
       engine: 'native-ts',
       status: 'active',
       name: 'Moiradi Default',
       version: '0.1.0',
-      contentHash: '01000000',
+      contentHash: defaultNativeHash,
       author: 'Moiradi Core',
       supportsDesktop: true,
       supportsMobile: true,

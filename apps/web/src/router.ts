@@ -86,7 +86,7 @@ export function parseAppRoute(rawUrl: string): AppRoute {
   if (pathname === '/settings/security') {
     return { name: 'settings', section: 'security' };
   }
-  if (pathname === '/settings/credits') {
+  if (pathname === '/settings/credits' || pathname === '/credits') {
     return { name: 'settings', section: 'credits' };
   }
   if (pathname === '/settings/notifications') {
@@ -147,7 +147,7 @@ export function parseAppRoute(rawUrl: string): AppRoute {
     }
   }
 
-  const profileMatch = /^\/u\/([^/]+)$/.exec(pathname);
+  const profileMatch = /^\/(?:u|users)\/([^/]+)$/.exec(pathname);
   if (profileMatch?.[1]) {
     try {
       const username = decodeURIComponent(profileMatch[1]).trim();
@@ -170,13 +170,13 @@ export function parseAppRoute(rawUrl: string): AppRoute {
       : { name: 'not_found', path: pathname };
   }
 
-  const newThreadMatch = /^\/f\/(\d+)\/new$/.exec(pathname);
+  const newThreadMatch = /^\/(?:f|forums)\/(\d+)\/new$/.exec(pathname);
   if (newThreadMatch) {
     const id = parseSafePositiveId(newThreadMatch[1]);
     return id !== null ? { name: 'composer', forumId: id } : { name: 'not_found', path: pathname };
   }
 
-  const forumMatch = /^\/f\/(\d+)$/.exec(pathname);
+  const forumMatch = /^\/(?:f|forums)\/(\d+)$/.exec(pathname);
   if (forumMatch) {
     const id = parseSafePositiveId(forumMatch[1]);
     return id !== null
@@ -184,7 +184,7 @@ export function parseAppRoute(rawUrl: string): AppRoute {
       : { name: 'not_found', path: pathname };
   }
 
-  const threadMatch = /^\/t\/(\d+)$/.exec(pathname);
+  const threadMatch = /^\/(?:t|threads)\/(\d+)$/.exec(pathname);
   if (threadMatch) {
     const id = parseSafePositiveId(threadMatch[1]);
     return id !== null
