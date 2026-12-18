@@ -6,7 +6,13 @@ require_once __DIR__ . '/../lib/UcenterStubs.php';
 require_once __DIR__ . '/DiscuzDb.php';
 require_once __DIR__ . '/TemplateCompiler.php';
 require_once __DIR__ . '/LegacyPluginRunner.php';
+require_once __DIR__ . '/LifecycleCronRunner.php';
 require_once __DIR__ . '/DiscuzFunctions.php';
+
+// Unregister phar:// stream wrapper to prevent phar deserialization gadgets in file ops
+if (in_array('phar', stream_get_wrappers(), true)) {
+    @stream_wrapper_unregister('phar');
+}
 
 /**
  * Discuz! X3.5 Compatibility Shim for Moiradi PHP Host.
@@ -255,14 +261,7 @@ final class DiscuzShim
         }
 
         if ($mode === 'lifecycle-cron') {
-            return [
-                'ok' => true,
-                'status' => 200,
-                'contentType' => 'application/json; charset=utf-8',
-                'headers' => new stdClass(),
-                'body' => json_encode(['executed' => true, 'script' => $script, 'mod' => $mod]),
-                'sideEffects' => $collector->toArray(),
-            ];
+            return LifecycleCronRunner::dispatch($root, $G, $envelope, $collector);
         }
 
         // Default: render-template

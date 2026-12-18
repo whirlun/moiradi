@@ -1,12 +1,36 @@
 import http from 'node:http';
 import { MoiradiError } from '@moiradi/shared';
 import {
+  type BridgeAuthContext,
   type BridgeResponse,
   BridgeResponseSchema,
   type ContextEnvelope,
   ContextEnvelopeSchema,
   signBridgeRequest,
 } from './bridge-protocol.js';
+
+export type LegacyPluginLifecycleStep =
+  | 'install'
+  | 'uninstall'
+  | 'upgrade'
+  | 'check'
+  | 'enable'
+  | 'disable';
+
+export interface RunLegacyLifecycleInput {
+  readonly auth: BridgeAuthContext;
+  readonly pluginId: string;
+  readonly lifecycle: LegacyPluginLifecycleStep;
+  readonly fromVersion?: string;
+  readonly toVersion?: string;
+}
+
+export interface RunLegacyCronInput {
+  readonly target: string;
+  readonly auth?: BridgeAuthContext;
+  readonly systemCron?: boolean;
+  readonly enabledPlugins?: readonly string[];
+}
 
 export type PhpHostTransportConfig =
   | { readonly socketPath: string; readonly baseUrl?: undefined }
@@ -144,5 +168,107 @@ export class PhpHostClient {
     }
 
     return validated.data;
+  }
+
+  public async runLegacyLifecycle(input: RunLegacyLifecycleInput): Promise<BridgeResponse> {
+    return this.invoke({
+      mode: 'lifecycle-cron',
+      auth: input.auth,
+      request: {
+        method: 'POST',
+        url: `/admin.php?action=plugins&operation=${input.lifecycle}`,
+        script: 'admin',
+        mod: 'plugins',
+        query: {},
+        headers: {},
+        cookies: {},
+      },
+      style: {
+        styleId: 1,
+        isMobile: false,
+        isAjax: true,
+      },
+      viewModel: {
+        action: 'lifecycle',
+        pluginId: input.pluginId,
+        lifecycle: input.lifecycle,
+        ...(input.fromVersion !== undefined ? { fromVersion: input.fromVersion } : {}),
+        ...(input.toVersion !== undefined ? { toVersion: input.toVersion } : {}),
+      },
+    });
+  }
+
+  public async runLegacyCron(input: RunLegacyCronInput): Promise<BridgeResponse> {
+    const auth: BridgeAuthContext = input.auth ?? {
+      userId: null,
+      username: '',
+      primaryRoleId: 7,
+      adminRole: 0,
+      roleSlugs: [],
+      formhash: '',
+      sessionId: 'system-cron',
+      clientIp: '127.0.0.1',
+    };
+    return this.invoke({
+      mode: 'lifecycle-cron',
+      auth,
+      request: {
+        method: 'POST',
+        url: '/misc.php?mod=cron',
+        script: 'misc',
+        mod: 'cron',
+        query: {},
+        headers: {},
+        cookies: {},
+      },
+      style: {
+        styleId: 1,
+        isMobile: false,
+        isAjax: true,
+      },
+      viewModel: {
+        action: 'cron',
+        target: input.target,
+        systemCron: input.systemCron ?? input.auth === undefined,
+        ...(input.enabledPlugins !== undefined
+          ? { enabledPlugins: [...input.enabledPlugins] }
+          : {}),
+      },
+    });
+  }
+
+  public async listLegacyCrons(enabledPlugins?: readonly string[]): Promise<BridgeResponse> {
+    return this.invoke({
+      mode: 'lifecycle-cron',
+      auth: {
+        userId: null,
+        username: '',
+        primaryRoleId: 7,
+        adminRole: 0,
+        roleSlugs: [],
+        formhash: '',
+        sessionId: 'system-cron',
+        clientIp: '127.0.0.1',
+      },
+      request: {
+        method: 'POST',
+        url: '/misc.php?mod=cron',
+        script: 'misc',
+        mod: 'cron',
+        query: {},
+        headers: {},
+        cookies: {},
+      },
+      style: {
+        styleId: 1,
+        isMobile: false,
+        isAjax: true,
+      },
+      viewModel: {
+        action: 'list-crons',
+        systemCron: true,
+        ...(enabledPlugins !== undefined ? { enabledPlugins: [...enabledPlugins] } : {}),
+      },
+    });
   }
 }
