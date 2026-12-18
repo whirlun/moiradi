@@ -8,6 +8,7 @@ import type {
 } from '@moiradi/db';
 import type { MoiradiKernel, RequestAuthContext } from '@moiradi/kernel';
 import type { ClassicRoute } from '@moiradi/plugin-php-compat';
+import { buildClassicHomeViewModel } from './classic-home-viewmodel.js';
 
 interface ClassicForumTreeNode {
   readonly forum: ForumRecord;
@@ -41,6 +42,27 @@ interface ClassicCreditServicePort {
   getUserBalances(userId: number): Promise<readonly { readonly balance: number }[]>;
 }
 
+interface ClassicSearchResultItem {
+  readonly threadId: number;
+  readonly forumId: number;
+  readonly authorId: number | null;
+  readonly subject: string;
+  readonly snippet?: string;
+  readonly contentRaw?: string;
+  readonly repliesCount: number;
+  readonly viewsCount: number;
+  readonly lastPostAt: Date;
+}
+
+interface ClassicSearchServicePort {
+  search(input: {
+    readonly query: string;
+    readonly forumId?: number;
+    readonly page?: number;
+    readonly pageSize?: number;
+  }): Promise<{ readonly items: readonly ClassicSearchResultItem[]; readonly total: number }>;
+}
+
 function getForumService(kernel: MoiradiKernel): ClassicForumServicePort | null {
   try {
     return kernel.getService<ClassicForumServicePort>('forum.service');
@@ -52,6 +74,14 @@ function getForumService(kernel: MoiradiKernel): ClassicForumServicePort | null 
 function getCreditService(kernel: MoiradiKernel): ClassicCreditServicePort | null {
   try {
     return kernel.getService<ClassicCreditServicePort>('credit.service');
+  } catch {
+    return null;
+  }
+}
+
+function getSearchService(kernel: MoiradiKernel): ClassicSearchServicePort | null {
+  try {
+    return kernel.getService<ClassicSearchServicePort>('search.service');
   } catch {
     return null;
   }
@@ -99,12 +129,14 @@ export async function buildClassicViewModel(input: {
   readonly classicRoute: ClassicRoute;
   readonly kernel: MoiradiKernel;
   readonly auth: RequestAuthContext;
+  readonly rawBody?: string;
   readonly adminStore?: AdminStore;
   readonly userProfileStore?: UserProfileStore;
 }): Promise<Record<string, unknown> | undefined> {
-  const { classicRoute, kernel, auth, adminStore, userProfileStore } = input;
+  const { classicRoute, kernel, auth, rawBody, adminStore, userProfileStore } = input;
   const forumService = getForumService(kernel);
   const creditService = getCreditService(kernel);
+  const searchService = getSearchService(kernel);
 
   let siteName = 'Moiradi';
   let totalMembers = 0;
@@ -270,10 +302,46 @@ export async function buildClassicViewModel(input: {
             // Omit parent crumb if unavailable
           }
         }
-        const listed = await forumService.listThreads({ forumId: fid, page, pageSize: 20 });
+        const listed = await forumService.listThreads({ forumId: fid, page, pageSize: 50 });
+
+        // Honor Classic forumdisplay query filters (`filter`, `digest`, `orderby`, `dateline`)
+        const {
+          filter: rawFilter,
+          digest: rawDigest,
+          orderby: rawOrderby,
+          dateline: rawDateline,
+        } = classicRoute.params;
+        const filterParam = (rawFilter ?? '').toLowerCase();
+        const digestParam = rawDigest === '1';
+        const orderbyParam = (rawOrderby ?? '').toLowerCase();
+        const datelineWindowSec = Number.parseInt(rawDateline ?? '0', 10);
+
+        let filteredThreads = [...listed.items];
+        if (filterParam === 'digest' || digestParam) {
+          filteredThreads = filteredThreads.filter((t) => t.isFeatured);
+        }
+        if (Number.isSafeInteger(datelineWindowSec) && datelineWindowSec > 0) {
+          const cutoffMs = Date.now() - datelineWindowSec * 1000;
+          filteredThreads = filteredThreads.filter(
+            (t) => new Date(t.createdAt).getTime() >= cutoffMs,
+          );
+        }
+        if (orderbyParam === 'dateline' || filterParam === 'author') {
+          filteredThreads.sort(
+            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+          );
+        } else if (orderbyParam === 'replies') {
+          filteredThreads.sort((a, b) => b.repliesCount - a.repliesCount);
+        } else if (orderbyParam === 'views') {
+          filteredThreads.sort((a, b) => b.viewsCount - a.viewsCount);
+        } else if (orderbyParam === 'heats' || filterParam === 'heat' || filterParam === 'hot') {
+          filteredThreads.sort(
+            (a, b) => b.viewsCount + b.repliesCount * 5 - (a.viewsCount + a.repliesCount * 5),
+          );
+        }
 
         const uids = new Set<number>();
-        for (const t of listed.items) {
+        for (const t of filteredThreads) {
           if (t.authorId) uids.add(t.authorId);
           if (t.lastPosterId) uids.add(t.lastPosterId);
         }
@@ -282,7 +350,7 @@ export async function buildClassicViewModel(input: {
             ? await userProfileStore.findPublicProfilesByIds([...uids])
             : new Map<number, PublicUserProfile>();
 
-        for (const t of listed.items) {
+        for (const t of filteredThreads) {
           const authorProfile = t.authorId ? profiles.get(t.authorId) : undefined;
           const lastProfile = t.lastPosterId ? profiles.get(t.lastPosterId) : authorProfile;
           const authorLabel =
@@ -391,11 +459,22 @@ export async function buildClassicViewModel(input: {
         } catch {
           // Keep fallback forumName
         }
-        const listed = await forumService.listPosts({ threadId: tid, page, pageSize: 20 });
+        const listed = await forumService.listPosts({ threadId: tid, page, pageSize: 50 });
+        const { authorid: rawAuthorId, ordertype: rawOrderType } = classicRoute.params;
+        const filterAuthorId = Number.parseInt(rawAuthorId ?? '0', 10);
+        const orderType = rawOrderType === '1';
+
+        let visiblePosts = [...listed.items];
+        if (Number.isSafeInteger(filterAuthorId) && filterAuthorId > 0) {
+          visiblePosts = visiblePosts.filter((p) => p.authorId === filterAuthorId);
+        }
+        if (orderType) {
+          visiblePosts.reverse();
+        }
 
         const uids = new Set<number>();
         if (authorId > 0) uids.add(authorId);
-        for (const p of listed.items) {
+        for (const p of visiblePosts) {
           if (p.authorId) uids.add(p.authorId);
         }
         const profiles =
@@ -407,7 +486,7 @@ export async function buildClassicViewModel(input: {
           authorUsername = profiles.get(authorId)?.username ?? `user_${authorId}`;
         }
 
-        for (const post of listed.items) {
+        for (const post of visiblePosts) {
           const rendered = await forumService.renderPostForViewer(post, {
             userId: auth.userId,
             roleSlugs: auth.roleSlugs,
@@ -473,8 +552,11 @@ export async function buildClassicViewModel(input: {
       readperm: 0,
     };
 
+    const { action: rawAction } = classicRoute.params;
+    const isPrintable = (rawAction ?? '').toLowerCase() === 'printable';
+
     return {
-      template: 'forum/viewthread',
+      template: isPrintable ? 'forum/viewthread_printable' : 'forum/viewthread',
       navtitle: threadSubject,
       fid,
       tid,
@@ -505,6 +587,137 @@ export async function buildClassicViewModel(input: {
     };
   }
 
+  if (classicRoute.script === 'forum' && classicRoute.mod === 'guide') {
+    const { view: rawViewParam, page: rawGuidePage } = classicRoute.params;
+    const rawView = (rawViewParam ?? 'new').toLowerCase();
+    const view = ['hot', 'digest', 'new', 'newthread', 'sofa', 'my', 'index'].includes(rawView)
+      ? rawView
+      : 'new';
+    const page = Math.max(1, Number.parseInt(rawGuidePage ?? '1', 10) || 1);
+    const guideTab = view === 'hot' ? 'hot' : view === 'digest' ? 'featured' : 'latest';
+    const forumNames: Record<string, { readonly name: string }> = {};
+
+    if (forumService) {
+      try {
+        const tree = await forumService.getForumTree(false);
+        for (const node of tree) {
+          forumNames[String(node.forum.id)] = { name: node.forum.name };
+          for (const child of node.children) {
+            forumNames[String(child.forum.id)] = { name: child.forum.name };
+          }
+        }
+      } catch {
+        // Fallback
+      }
+    }
+
+    let items: readonly ThreadRecord[] = [];
+    if (view === 'my' && auth.userId !== null && userProfileStore) {
+      try {
+        items = (await userProfileStore.listThreadsByAuthor(auth.userId, page, 25)).items;
+      } catch {
+        items = [];
+      }
+    } else if (userProfileStore) {
+      try {
+        items = (await userProfileStore.listGuideThreads(guideTab, page, 25)).items;
+      } catch {
+        items = [];
+      }
+    }
+    if (view === 'sofa') {
+      items = items.filter((t) => t.repliesCount === 0);
+    }
+
+    const uids = new Set<number>();
+    for (const t of items) {
+      if (t.authorId) uids.add(t.authorId);
+      if (t.lastPosterId) uids.add(t.lastPosterId);
+    }
+    const profiles =
+      userProfileStore && uids.size > 0
+        ? await userProfileStore.findPublicProfilesByIds([...uids])
+        : new Map<number, PublicUserProfile>();
+
+    const guideList = items.map((t) => {
+      const authorName =
+        (t.authorId ? profiles.get(t.authorId)?.username : undefined) ??
+        (t.authorId ? `user_${t.authorId}` : 'Guest');
+      const lastName =
+        (t.lastPosterId ? profiles.get(t.lastPosterId)?.username : undefined) ?? authorName;
+      return {
+        tid: t.id,
+        icontid: t.id,
+        fid: t.forumId,
+        subject: t.subject,
+        author: authorName,
+        authorid: t.authorId ?? 0,
+        dateline: formatClassicDate(t.createdAt),
+        views: t.viewsCount,
+        replies: t.repliesCount,
+        allreplies: t.repliesCount,
+        heats: t.viewsCount + t.repliesCount * 5,
+        lastposter: lastName,
+        lastposterenc: encodeURIComponent(lastName),
+        lastpost: formatClassicDate(t.lastPostAt),
+        displayorder: t.pinScope !== 'none' ? 1 : 0,
+        digest: t.isFeatured ? 1 : 0,
+        special: 0,
+        attachment: 0,
+        icon: -1,
+        stamp: -1,
+        folder: t.isLocked ? 'lock' : 'common',
+        id: `normalthread_${t.id}`,
+        highlight: '',
+        typehtml: '',
+        sorthtml: '',
+      };
+    });
+
+    const guideLang: Record<string, string> = {
+      guide_index: '导读首页',
+      guide_index_description: '精选社区最新与热门话题',
+      guide_hot: '最新热门',
+      guide_hot_description: '按浏览与回复热度排序的主题',
+      guide_digest: '最新精华',
+      guide_digest_description: '版主加精推荐的优质主题',
+      guide_new: '最新回复',
+      guide_new_description: '按最新回复时间排序的活跃主题',
+      guide_newthread: '最新发表',
+      guide_newthread_description: '最新发布的新话题',
+      guide_sofa: '抢沙发',
+      guide_sofa_description: '尚无回复等待您来抢沙发的主题',
+      guide_my: '我的帖子',
+      guide_my_description: '您发表过的主题列表',
+    };
+
+    const listBucket = {
+      threadcount: guideList.length,
+      threadlist: guideList,
+      forumnames: forumNames,
+    };
+
+    return {
+      template: 'forum/guide',
+      navtitle: guideLang[`guide_${view}`] ?? '导读',
+      view,
+      currentview: {
+        hot: view === 'hot' ? 'class="a"' : '',
+        digest: view === 'digest' ? 'class="a"' : '',
+        new: view === 'new' ? 'class="a"' : '',
+        newthread: view === 'newthread' ? 'class="a"' : '',
+        sofa: view === 'sofa' ? 'class="a"' : '',
+        my: view === 'my' ? 'class="a"' : '',
+      },
+      lang: guideLang,
+      data: view === 'index' ? { hot: listBucket, new: listBucket } : { [view]: listBucket },
+      navigation: `<em>&rsaquo;</em> <a href="/forum.php?mod=guide&view=${view}">${guideLang[`guide_${view}`] ?? '导读'}</a>`,
+      multipage: '',
+      extra: '',
+      G: baseG,
+    };
+  }
+
   if (classicRoute.script === 'member') {
     return {
       template: 'member/login',
@@ -517,10 +730,96 @@ export async function buildClassicViewModel(input: {
   }
 
   if (classicRoute.script === 'search') {
+    const bodyParams = rawBody ? new URLSearchParams(rawBody) : new URLSearchParams();
+    const {
+      srchtxt: rawSrchtxt,
+      kw: rawKw,
+      adv: rawAdv,
+      page: rawSearchPage,
+    } = classicRoute.params;
+    const srchtxt = (bodyParams.get('srchtxt') ?? rawSrchtxt ?? rawKw ?? '').trim();
+    const isAdv = rawAdv === 'yes' && !srchtxt;
+    const page = Math.max(1, Number.parseInt(rawSearchPage ?? '1', 10) || 1);
+
+    const forumNameMap = new Map<number, string>();
+    let forumSelectHtml = '<option value="all" selected="selected">全部版块</option>';
+    if (forumService) {
+      try {
+        const tree = await forumService.getForumTree(false);
+        for (const node of tree) {
+          forumNameMap.set(node.forum.id, node.forum.name);
+          for (const child of node.children) {
+            forumNameMap.set(child.forum.id, child.forum.name);
+            forumSelectHtml += `<option value="${child.forum.id}">${escapeHtml(child.forum.name)}</option>`;
+          }
+        }
+      } catch {
+        // Fallback
+      }
+    }
+
+    const searchThreadList: Array<Record<string, unknown>> = [];
+    if (srchtxt) {
+      let hits: readonly ClassicSearchResultItem[] = [];
+      if (searchService) {
+        try {
+          const res = await searchService.search({ query: srchtxt, page, pageSize: 20 });
+          hits = res.items;
+        } catch {
+          hits = [];
+        }
+      }
+      const uids = new Set<number>();
+      for (const h of hits) {
+        if (h.authorId) uids.add(h.authorId);
+      }
+      const profiles =
+        userProfileStore && uids.size > 0
+          ? await userProfileStore.findPublicProfilesByIds([...uids])
+          : new Map<number, PublicUserProfile>();
+
+      for (const h of hits) {
+        const authorName =
+          (h.authorId ? profiles.get(h.authorId)?.username : undefined) ??
+          (h.authorId ? `user_${h.authorId}` : 'Guest');
+        const snippetText = (h.snippet ?? h.contentRaw ?? '').slice(0, 180);
+        searchThreadList.push({
+          tid: h.threadId,
+          realtid: h.threadId,
+          fid: h.forumId,
+          subject: escapeHtml(h.subject),
+          message: escapeHtml(snippetText),
+          replies: h.repliesCount,
+          views: h.viewsCount,
+          dateline: formatClassicDate(h.lastPostAt),
+          author: authorName,
+          authorid: h.authorId ?? 0,
+          forumname: forumNameMap.get(h.forumId) ?? `版块 #${h.forumId}`,
+          price: 0,
+          readperm: 0,
+          highlight: '',
+          displayorder: 0,
+        });
+      }
+    }
+
     return {
-      template: 'search/forum',
-      navtitle: '搜索',
+      template: isAdv ? 'search/forum_adv' : 'search/forum',
+      navtitle: srchtxt ? `搜索: ${srchtxt}` : '搜索',
       slist: ['<li><a href="/search.php?mod=forum" class="a">帖子</a></li>'],
+      srchtxt,
+      keyword: srchtxt,
+      searchid: srchtxt ? 1 : 0,
+      index: { keywords: encodeURIComponent(srchtxt), num: searchThreadList.length },
+      threadlist: searchThreadList,
+      modfid: 0,
+      multipage: '',
+      forumselect: forumSelectHtml,
+      srchfilterchecked: { all: ' checked="checked"', digest: '', top: '' },
+      specialchecked: {},
+      fulltextchecked: '',
+      srchuname: '',
+      GET: srchtxt ? { searchsubmit: 'yes', srchtxt } : {},
       G: baseG,
     };
   }
@@ -534,11 +833,14 @@ export async function buildClassicViewModel(input: {
   }
 
   if (classicRoute.script === 'home') {
-    return {
-      template: 'portal/index',
-      navtitle: '家园',
-      G: baseG,
-    };
+    return buildClassicHomeViewModel({
+      classicRoute,
+      kernel,
+      auth,
+      baseG,
+      viewerCredits,
+      ...(userProfileStore !== undefined ? { userProfileStore } : {}),
+    });
   }
 
   return undefined;

@@ -160,6 +160,17 @@ export const checkinPlugin = definePlugin({
           tone: 'primary',
         };
       },
+      legacyHtml: async (viewer) => {
+        if (viewer.userId === null) {
+          return '';
+        }
+        const t = ctx.i18n.createTranslator(viewer.locale, CHECKIN_CATALOGS);
+        const status = await service.getStatus(viewer.userId);
+        const label = status.checkedInToday
+          ? t('badgeCheckedIn', { streak: status.currentStreak })
+          : t('btnClaim', { pts: status.nextPoints });
+        return `<a href="/p/checkin" class="xi2" style="font-weight:700">${label}</a>`;
+      },
     });
 
     ctx.slots.register('forum.top', {
