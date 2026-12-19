@@ -152,6 +152,43 @@ async function dispatchToPhpHost(
 
   let tsPluginHooks: Record<string, string> | undefined;
   let viewModel: Record<string, unknown> | undefined;
+
+  let activeCurrencies: readonly {
+    readonly id: number;
+    readonly code: string;
+    readonly name: string;
+    readonly symbol: string;
+  }[] = [];
+  try {
+    const creditSvc = options.kernel.getService<{
+      isEnabled(): boolean;
+      listCurrencies(): Promise<
+        readonly {
+          readonly id: number;
+          readonly code: string;
+          readonly name: string;
+          readonly symbol: string;
+        }[]
+      >;
+    }>('credit.service');
+    if (creditSvc.isEnabled()) {
+      const listed = await creditSvc.listCurrencies();
+      activeCurrencies = [...listed].sort((a, b) => a.id - b.id);
+    }
+  } catch {
+    // Credit service optional
+  }
+
+  const dynamicExtCreditsMap: Record<string, string> = {};
+  const dynamicExtCreditsMeta: Record<string, { title: string; unit: string; available: number }> =
+    {};
+  activeCurrencies.forEach((cur, idx) => {
+    const slot = String(idx + 1);
+    dynamicExtCreditsMap[slot] = cur.code;
+    dynamicExtCreditsMap[`extcredits${slot}`] = cur.code;
+    dynamicExtCreditsMeta[slot] = { title: cur.name, unit: cur.symbol, available: 1 };
+  });
+
   if (mode === 'render-template') {
     const rawAccept = request.headers['accept-language'];
     const acceptHeader = Array.isArray(rawAccept) ? rawAccept.join(',') : rawAccept;
@@ -194,7 +231,64 @@ async function dispatchToPhpHost(
     if (Object.keys(collected).length > 0) {
       tsPluginHooks = collected;
     }
-    viewModel = builtViewModel;
+    if (builtViewModel && Object.keys(dynamicExtCreditsMap).length > 0) {
+      const { G: rawG } = builtViewModel;
+      const existingG =
+        typeof rawG === 'object' && rawG !== null ? (rawG as Record<string, unknown>) : {};
+      const { setting: rawSetting } = existingG;
+      const existingSetting =
+        typeof rawSetting === 'object' && rawSetting !== null
+          ? (rawSetting as Record<string, unknown>)
+          : {};
+      viewModel = {
+        ...builtViewModel,
+        G: {
+          ...existingG,
+          setting: {
+            ...existingSetting,
+            moiradi_extcredits_map: dynamicExtCreditsMap,
+            extcredits: dynamicExtCreditsMeta,
+          },
+        },
+      };
+    } else {
+      viewModel = builtViewModel;
+    }
+  } else if (mode === 'run-plugin') {
+    const siteNameSetting = options.adminStore
+      ? await options.adminStore.getSetting('site.name').catch(() => null)
+      : null;
+    const bbname =
+      typeof siteNameSetting?.valueJson === 'string' && siteNameSetting.valueJson.trim()
+        ? siteNameSetting.valueJson.trim()
+        : 'Moiradi';
+    let userCredits = 0;
+    if (auth.userId !== null) {
+      try {
+        const creditService = options.kernel.getService<{
+          getUserBalances(userId: number): Promise<readonly { readonly balance: number }[]>;
+        }>('credit.service');
+        const balances = await creditService.getUserBalances(auth.userId);
+        userCredits = balances.reduce((sum, b) => sum + b.balance, 0);
+      } catch {
+        // Credit service optional
+      }
+    }
+    viewModel = {
+      G: {
+        setting: {
+          bbname,
+          sitename: bbname,
+          ...(Object.keys(dynamicExtCreditsMap).length > 0
+            ? {
+                moiradi_extcredits_map: dynamicExtCreditsMap,
+                extcredits: dynamicExtCreditsMeta,
+              }
+            : {}),
+        },
+        member: { credits: userCredits },
+      },
+    };
   }
 
   const rawBody =
@@ -234,16 +328,28 @@ async function dispatchToPhpHost(
           }): Promise<unknown>;
         }>('credit.service');
         if (creditService.isEnabled()) {
+          let resolvedCode = adj.currencyCode;
+          if (
+            activeCurrencies.length > 0 &&
+            !activeCurrencies.some((c) => c.code === resolvedCode)
+          ) {
+            const mapped =
+              dynamicExtCreditsMap[resolvedCode] ??
+              (resolvedCode === 'points' ? activeCurrencies[0]?.code : undefined);
+            if (mapped) {
+              resolvedCode = mapped;
+            }
+          }
           await creditService.adjustBalance({
             userId: adj.userId,
-            currencyCode: adj.currencyCode,
+            currencyCode: resolvedCode,
             delta: adj.delta,
             operation: adj.operation,
             ...(adj.reason !== undefined ? { reason: adj.reason } : {}),
           });
         }
-      } catch {
-        // Credits plugin may not be registered in minimal deployments
+      } catch (err) {
+        request.log.warn({ err, adj }, 'Failed to replay legacy PHP credit adjustment');
       }
     },
     onNotification: async (notif) => {
@@ -252,9 +358,9 @@ async function dispatchToPhpHost(
           notify(input: {
             readonly userId: number;
             readonly type: string;
-            readonly title: string;
-            readonly body?: string;
-            readonly linkUrl?: string;
+            readonly title?: string;
+            readonly body: string;
+            readonly payloadJson?: Record<string, unknown>;
             readonly actorUserId?: number | null;
           }): Promise<unknown>;
         }>('notifications.service');
@@ -262,12 +368,12 @@ async function dispatchToPhpHost(
           userId: notif.userId,
           type: notif.type,
           title: notif.title,
-          ...(notif.body !== undefined ? { body: notif.body } : {}),
-          ...(notif.linkUrl !== undefined ? { linkUrl: notif.linkUrl } : {}),
+          body: notif.body ?? notif.title,
+          ...(notif.linkUrl !== undefined ? { payloadJson: { linkUrl: notif.linkUrl } } : {}),
           ...(notif.actorUserId !== undefined ? { actorUserId: notif.actorUserId } : {}),
         });
-      } catch {
-        // Notifications plugin may not be registered in minimal deployments
+      } catch (err) {
+        request.log.warn({ err, notif }, 'Failed to replay legacy PHP notification');
       }
     },
     onDirectMessage: async (dm) => {
@@ -351,7 +457,7 @@ async function dispatchToPhpHost(
 }
 
 const CLASSIC_STATIC_PATH_RE =
-  /^\/(?:static\/[a-zA-Z0-9_./-]+\.(?:css|js|png|gif|jpe?g|svg|ico|woff2?|ttf|eot)|data\/cache\/(?:style_[a-zA-Z0-9_]+\.css|common_[a-zA-Z0-9_]+\.js)|template\/[a-zA-Z0-9_./-]+\.(?:css|js|png|gif|jpe?g|svg|ico|woff2?))$/i;
+  /^\/(?:static\/[a-zA-Z0-9_./-]+\.(?:css|js|png|gif|jpe?g|svg|ico|woff2?|ttf|eot)|data\/cache\/(?:style_[a-zA-Z0-9_]+\.css|common_[a-zA-Z0-9_]+\.js)|template\/[a-zA-Z0-9_./-]+\.(?:css|js|png|gif|jpe?g|svg|ico|woff2?)|source\/plugin\/[a-zA-Z0-9_]+\/[a-zA-Z0-9_./-]+\.(?:css|js|png|gif|jpe?g|svg|ico|woff2?))$/i;
 
 async function tryProxyClassicStaticAsset(
   request: FastifyRequest,

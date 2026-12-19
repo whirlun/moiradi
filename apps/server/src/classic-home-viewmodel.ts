@@ -36,10 +36,11 @@ interface ClassicHomeCreditServicePort {
 }
 
 interface ClassicHomeNotificationServicePort {
-  listForUser(
-    userId: number,
-    options?: { readonly page?: number; readonly pageSize?: number },
-  ): Promise<{ readonly items: readonly NotificationRecord[]; readonly total: number }>;
+  listForUser(options: {
+    readonly userId: number;
+    readonly page?: number;
+    readonly pageSize?: number;
+  }): Promise<{ readonly items: readonly NotificationRecord[]; readonly total: number }>;
 }
 
 interface ClassicHomeDmServicePort {
@@ -757,12 +758,13 @@ export async function buildClassicHomeViewModel(input: {
     const noticeList: Array<Record<string, unknown>> = [];
     if (auth.userId !== null && notifService) {
       try {
-        const res = await notifService.listForUser(auth.userId, { page, pageSize: 20 });
+        const res = await notifService.listForUser({ userId: auth.userId, page, pageSize: 20 });
         for (const n of res.items) {
+          const hasDistinctBody = Boolean(n.body && n.body !== n.title);
           noticeList.push({
             id: n.id,
             authorid: n.actorUserId ?? 0,
-            note: `<strong>${escapeHtml(n.title)}</strong>${n.body ? ` — ${escapeHtml(n.body)}` : ''}`,
+            note: `<strong>${escapeHtml(n.title)}</strong>${hasDistinctBody ? ` — ${escapeHtml(n.body)}` : ''}`,
             dateline: toUnixSec(n.createdAt),
             new: n.readAt === null ? 1 : 0,
             rowid: '',
