@@ -280,6 +280,42 @@ if (!function_exists('loadcache')) {
                 continue;
             }
             if (!$force && array_key_exists($name, $GLOBALS['_G']['cache'])) {
+                if ($name !== 'plugin' || $GLOBALS['_G']['cache']['plugin'] !== []) {
+                    continue;
+                }
+            }
+            if ($name === 'plugin' && class_exists('DB', false) && DB::object() !== null) {
+                $pluginCache = [];
+                try {
+                    $plugins = DB::fetch_all('SELECT pluginid, identifier FROM %t WHERE available=1', ['common_plugin']);
+                    if ($plugins !== []) {
+                        $idMap = [];
+                        foreach ($plugins as $p) {
+                            $pid = (int) ($p['pluginid'] ?? 0);
+                            $ident = (string) ($p['identifier'] ?? '');
+                            if ($pid > 0 && $ident !== '') {
+                                $idMap[$pid] = $ident;
+                                $pluginCache[$ident] = [];
+                            }
+                        }
+                        if ($idMap !== []) {
+                            $vars = DB::fetch_all(
+                                'SELECT pluginid, variable, value FROM %t WHERE pluginid IN (%n)',
+                                ['common_pluginvar', array_keys($idMap)]
+                            );
+                            foreach ($vars as $v) {
+                                $pid = (int) ($v['pluginid'] ?? 0);
+                                $varName = (string) ($v['variable'] ?? '');
+                                if ($varName !== '' && isset($idMap[$pid])) {
+                                    $pluginCache[$idMap[$pid]][$varName] = (string) ($v['value'] ?? '');
+                                }
+                            }
+                        }
+                    }
+                } catch (Throwable) {
+                    // Legacy common_plugin/common_pluginvar tables may not exist in minimal DBs
+                }
+                $GLOBALS['_G']['cache']['plugin'] = $pluginCache;
                 continue;
             }
             $GLOBALS['_G']['cache'][$name] = [];
@@ -299,7 +335,7 @@ if (!function_exists('memory')) {
         }
         $fullKey = $prefix . $key;
         return match ($cmd) {
-            'check' => 'moiradi',
+            'check' => 'redis',
             'get' => $GLOBALS['__MOIRADI_MEMCACHE'][$fullKey] ?? false,
             'set' => ($GLOBALS['__MOIRADI_MEMCACHE'][$fullKey] = $value) !== null,
             'rm' => (function () use ($fullKey): bool {
@@ -362,22 +398,28 @@ if (!function_exists('libfile')) {
         }
 
         $parts = explode('/', $libname, 2);
+        $relCandidates = [];
         if (count($parts) === 2) {
             [$prefix, $name] = $parts;
-            $relPath = 'source/' . ($folder !== '' ? $folder . '/' : '') . $prefix . '_' . $name . '.php';
+            $baseFolder = $folder !== '' ? $folder . '/' : '';
+            // Standard Discuz! X3.5 layout: source/<folder>/<prefix>/<prefix>_<name>.php
+            $relCandidates[] = 'source/' . $baseFolder . $prefix . '/' . $prefix . '_' . $name . '.php';
+            // Flat fallback: source/<folder>/<prefix>_<name>.php
+            $relCandidates[] = 'source/' . $baseFolder . $prefix . '_' . $name . '.php';
         } else {
-            $relPath = 'source/' . ($folder !== '' ? $folder . '/' : '') . $libname . '.php';
+            $relCandidates[] = 'source/' . ($folder !== '' ? $folder . '/' : '') . $libname . '.php';
         }
-        if (str_contains($relPath, '..') || preg_match('/^[a-zA-Z0-9_\/.]+$/', $relPath) !== 1) {
-            throw new InvalidArgumentException('Invalid libfile path.');
+        foreach ($relCandidates as $relPath) {
+            if (str_contains($relPath, '..') || preg_match('/^[a-zA-Z0-9_\/.]+$/', $relPath) !== 1) {
+                throw new InvalidArgumentException('Invalid libfile path.');
+            }
+            $fullPath = $realRoot . '/' . $relPath;
+            $realFile = is_file($fullPath) ? realpath($fullPath) : false;
+            if ($realFile !== false && str_starts_with($realFile, $realRoot . DIRECTORY_SEPARATOR)) {
+                return $realFile;
+            }
         }
-
-        $fullPath = $realRoot . '/' . $relPath;
-        $realFile = is_file($fullPath) ? realpath($fullPath) : false;
-        if ($realFile === false || !str_starts_with($realFile, $realRoot . DIRECTORY_SEPARATOR)) {
-            throw new RuntimeException('LIBFILE_NOT_FOUND: ' . $relPath);
-        }
-        return $realFile;
+        throw new RuntimeException('LIBFILE_NOT_FOUND: ' . $relCandidates[0]);
     }
 }
 
@@ -639,6 +681,14 @@ if (!function_exists('updatemembercount')) {
 
         /** @var array<string, string> $extMap */
         $extMap = [
+            '1' => 'points',
+            '2' => 'gold',
+            '3' => 'contribution',
+            '4' => 'extcredits4',
+            '5' => 'extcredits5',
+            '6' => 'extcredits6',
+            '7' => 'extcredits7',
+            '8' => 'extcredits8',
             'extcredits1' => 'points',
             'extcredits2' => 'gold',
             'extcredits3' => 'contribution',
@@ -1006,6 +1056,65 @@ if (!function_exists('swapclass')) {
         static $swap = false;
         $swap = !$swap;
         return $swap ? $classname : '';
+    }
+}
+
+if (!function_exists('currentlang')) {
+    function currentlang(): string
+    {
+        return 'SC_UTF8';
+    }
+}
+
+if (!function_exists('checkmobile')) {
+    function checkmobile(): bool
+    {
+        return ((string) ($GLOBALS['_G']['mobile'] ?? '')) !== '';
+    }
+}
+
+if (!function_exists('getcookie')) {
+    function getcookie(string $key): string
+    {
+        $cookies = $GLOBALS['_G']['cookie'] ?? null;
+        if (is_array($cookies) && isset($cookies[$key])) {
+            return (string) $cookies[$key];
+        }
+        return isset($_COOKIE[$key]) ? (string) $_COOKIE[$key] : '';
+    }
+}
+
+if (!function_exists('getuserbyuid')) {
+    /** @return array<string, mixed> */
+    function getuserbyuid(int $uid, int $fetchArchive = 0): array
+    {
+        if ($uid <= 0 || !class_exists('DB', false) || DB::object() === null) {
+            return [];
+        }
+        return DB::fetch_first('SELECT uid, username, groupid, adminid FROM %t WHERE uid=%d', ['common_member', $uid]);
+    }
+}
+
+if (!class_exists('discuz_process', false)) {
+    final class discuz_process
+    {
+        /** @var array<string, int> */
+        private static array $locks = [];
+
+        public static function islocked(string $process, int $ttl = 0, int $maxloop = 0): bool
+        {
+            $now = time();
+            if (isset(self::$locks[$process]) && self::$locks[$process] > $now) {
+                return true;
+            }
+            self::$locks[$process] = $now + max(1, $ttl);
+            return false;
+        }
+
+        public static function unlock(string $process): void
+        {
+            unset(self::$locks[$process]);
+        }
     }
 }
 

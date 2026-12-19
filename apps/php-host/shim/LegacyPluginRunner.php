@@ -43,6 +43,61 @@ final class LegacyPluginRunner
     }
 
     /**
+     * Resolves the hook class file for a Discuz! plugin, supporting standard `<id>.class.php`,
+     * mobile variants (`mobile_<id>.class.php`, `*_mobile.class.php`), and custom hook class
+     * names declared in Discuz! plugins (e.g. `hook.class.php`, `sign.class.php`).
+     */
+    private static function resolvePluginHookClassFile(
+        string $legacyRoot,
+        string $pluginId,
+        bool $isMobile
+    ): ?string {
+        if ($isMobile) {
+            $mobileDirect = self::resolveConfinedPluginFile($legacyRoot, $pluginId, 'mobile_' . $pluginId . '.class.php');
+            if ($mobileDirect !== null) {
+                return $mobileDirect;
+            }
+        }
+        $direct = self::resolveConfinedPluginFile($legacyRoot, $pluginId, $pluginId . '.class.php');
+        if (!$isMobile && $direct !== null) {
+            return $direct;
+        }
+
+        // Scan `<pluginRoot>/<id>/*.class.php` deterministically for non-standard Discuz! hook class filenames
+        foreach (self::getPluginRoots($legacyRoot) as $pluginRoot) {
+            $pluginDir = $pluginRoot . '/' . $pluginId;
+            if (!is_dir($pluginDir)) {
+                continue;
+            }
+            $matches = glob($pluginDir . '/*.class.php') ?: [];
+            sort($matches);
+            $fallback = null;
+            foreach ($matches as $cand) {
+                $base = basename($cand);
+                $isMobileFile = str_contains(strtolower($base), 'mobile');
+                $confined = self::resolveConfinedPluginFile($legacyRoot, $pluginId, $base);
+                if ($confined === null) {
+                    continue;
+                }
+                if ($isMobile && $isMobileFile) {
+                    return $confined;
+                }
+                if (!$isMobile && !$isMobileFile) {
+                    return $confined;
+                }
+                if ($fallback === null && !$isMobileFile) {
+                    $fallback = $confined;
+                }
+            }
+            if ($fallback !== null) {
+                return $fallback;
+            }
+        }
+
+        return $direct;
+    }
+
+    /**
      * Resolves a plugin file (e.g. `<id>/<mod>.inc.php` or `<id>/<id>.class.php`) strictly inside
      * one of the configured plugin roots via `realpath()`.
      */
@@ -212,10 +267,7 @@ final class LegacyPluginRunner
         $safeMod = preg_match(self::SAFE_IDENT_RE, $mod) === 1 ? $mod : '';
 
         foreach ($pluginIds as $pluginId) {
-            $classFile = $isMobile
-                ? (self::resolveConfinedPluginFile($legacyRoot, $pluginId, 'mobile_' . $pluginId . '.class.php')
-                    ?? self::resolveConfinedPluginFile($legacyRoot, $pluginId, $pluginId . '.class.php'))
-                : self::resolveConfinedPluginFile($legacyRoot, $pluginId, $pluginId . '.class.php');
+            $classFile = self::resolvePluginHookClassFile($legacyRoot, $pluginId, $isMobile);
 
             if ($classFile === null) {
                 continue;

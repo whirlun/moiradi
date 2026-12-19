@@ -38,7 +38,13 @@ final class TemplateCompiler
         if (preg_match(self::SAFE_PLUGIN_TPL_RE, $cleanName, $m) === 1) {
             $pluginId = $m[1];
             $tplSub = $m[2];
-            $candidates[] = $realRoot . '/source/plugin/' . $pluginId . '/template/' . $tplSub . '.htm';
+            $pluginRoots = class_exists('LegacyPluginRunner', false)
+                ? LegacyPluginRunner::getPluginRoots($legacyRoot)
+                : [$realRoot . '/source/plugin'];
+            foreach ($pluginRoots as $pRoot) {
+                $candidates[] = $pRoot . '/' . $pluginId . '/template/' . $tplSub . '.htm';
+                $candidates[] = $pRoot . '/' . $pluginId . '/template/' . $tplSub . '.php';
+            }
         } elseif (preg_match(self::SAFE_TPL_NAME_RE, $cleanName) === 1) {
             $cleanDir = trim($tplDir, '/');
             if (preg_match('/^[a-zA-Z0-9_\/-]+$/', $cleanDir) !== 1 || str_contains($cleanDir, '..')) {
@@ -77,7 +83,7 @@ final class TemplateCompiler
             throw new RuntimeException('Failed to create template cache directory.');
         }
 
-        $cacheKey = hash('sha256', 'v10:' . $sourcePath);
+        $cacheKey = hash('sha256', 'v11:' . $sourcePath);
         $compiledPath = rtrim($dir, '/') . '/' . $cacheKey . '.tpl.php';
         $srcMtime = (int) (filemtime($sourcePath) ?: 0);
         $cacheMtime = is_file($compiledPath) ? (int) (filemtime($compiledPath) ?: 0) : 0;
@@ -105,6 +111,12 @@ final class TemplateCompiler
         if (str_starts_with($template, "\xEF\xBB\xBF")) {
             $template = substr($template, 3);
         }
+        // Strip leading Discuz! `.php` template access guards (IN_DISCUZ exit header)
+        $template = (string) preg_replace(
+            '/^\s*<\?php\s+if\s*\(\s*!\s*defined\s*\(\s*[\'"]IN_DISCUZ[\'"]\s*\)\s*\)\s*(?:\{\s*)?exit\s*\([^)]*\)\s*;(?:\s*\})?\s*\?>\r?\n?/i',
+            '',
+            $template
+        );
 
         // Normalize Discuz! HTML-commented tags `<!--{...}-->` to `{...}`
         $template = (string) preg_replace('/<!--\{(.+?)\}-->/s', '{$1}', $template);

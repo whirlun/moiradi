@@ -864,4 +864,73 @@ try {
     @rmdir($themeRoot);
 }
 
+// 15. General Discuz! Plugin Runtime (non-standard *.class.php hooks, .php templates, libfile subdirs, numeric credits, loadcache('plugin'))
+$plugRoot = sys_get_temp_dir() . '/moiradi_plug_test_' . bin2hex(random_bytes(4));
+mkdir($plugRoot . '/source/plugin/demo_checkin/class', 0755, true);
+mkdir($plugRoot . '/source/plugin/demo_checkin/template', 0755, true);
+file_put_contents($plugRoot . '/source/plugin/demo_checkin/class/class_demo_event.php', '<?php final class demo_event_helper { public static function tag(): string { return "event-ok"; } }');
+file_put_contents($plugRoot . '/source/plugin/demo_checkin/functions.php', <<<'PHP'
+<?php
+global $demo_shared_state;
+$demo_shared_state = ['ready' => 'yes'];
+PHP);
+file_put_contents($plugRoot . '/source/plugin/demo_checkin/hook.class.php', <<<'PHP'
+<?php
+include_once __DIR__ . '/functions.php';
+class plugin_demo_checkin {
+    public function global_usernav_extra1(): string {
+        loadcache('plugin');
+        $label = (string) ($GLOBALS['_G']['cache']['plugin']['demo_checkin']['label'] ?? 'missing');
+        return '<a href="plugin.php?id=demo_checkin">' . $label . '</a>';
+    }
+}
+PHP);
+file_put_contents($plugRoot . '/source/plugin/demo_checkin/template/page.php', "<?php if(!defined('IN_DISCUZ')) exit('Access Denied');?>\n<div class=\"demo-tpl\">{\$msg}|<!--{echo demo_event_helper::tag()}--></div>");
+file_put_contents($plugRoot . '/source/plugin/demo_checkin/demo_checkin.inc.php', <<<'PHP'
+<?php
+if (!defined('IN_DISCUZ')) exit('Access Denied');
+include_once __DIR__ . '/functions.php';
+include_once libfile('class/demo_event', 'plugin/demo_checkin');
+loadcache('plugin');
+assert(($demo_shared_state['ready'] ?? '') === 'yes', 'Expected include_once global from hook.class.php visible in .inc.php');
+assert(($_G['cache']['plugin']['demo_checkin']['label'] ?? '') === 'DailySign', 'Expected loadcache() mutation visible via $_G reference');
+updatemembercount((int) $_G['uid'], [1 => 7], true, 'CHECKIN', 0, '', '', 'Daily sign');
+$msg = currentlang() . ':' . (checkmobile() ? 'm' : 'pc') . ':' . getcookie('demo_k') . ':' . memory('check');
+assert(!discuz_process::islocked('demo_lock', 5), 'Expected first lock acquisition to succeed');
+assert(discuz_process::islocked('demo_lock', 5), 'Expected second lock check while locked to return true');
+discuz_process::unlock('demo_lock');
+C::t('common_member')->clear_cache((int) $_G['uid']);
+include template('demo_checkin:page');
+PHP);
+
+$plugPdo = new PDO('sqlite::memory:');
+$plugPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$plugPdo->exec('CREATE TABLE pre_common_plugin (pluginid INTEGER PRIMARY KEY, available INTEGER, identifier TEXT)');
+$plugPdo->exec('CREATE TABLE pre_common_pluginvar (pluginid INTEGER, variable TEXT, value TEXT)');
+$plugPdo->exec("INSERT INTO pre_common_plugin VALUES (1, 1, 'demo_checkin')");
+$plugPdo->exec("INSERT INTO pre_common_pluginvar VALUES (1, 'label', 'DailySign')");
+DB::init($plugPdo, 'pre_');
+
+try {
+    $hooks = LegacyPluginRunner::invokeHooks($plugRoot, 'forum', 'index', false, [], null, ['demo_checkin']);
+    assert(str_contains((string) ($hooks['global_usernav_extra1'] ?? ''), 'DailySign'), 'Expected hook.class.php discovered and loadcache(plugin) hydrated from DB');
+
+    $plugCollector = new SideEffectCollector();
+    $plugRes = DiscuzShim::dispatch('run-plugin', [
+        'auth' => ['userId' => 1, 'username' => 'admin', 'primaryRoleId' => 1, 'adminRole' => 1, 'formhash' => 'a1b2c3d4', 'sessionId' => 's1', 'clientIp' => '127.0.0.1'],
+        'request' => ['method' => 'GET', 'url' => '/plugin.php?id=demo_checkin', 'script' => 'plugin', 'mod' => 'index', 'query' => ['id' => 'demo_checkin'], 'headers' => [], 'cookies' => ['demo_k' => 'v1']],
+        'style' => ['styleId' => 1, 'isMobile' => false, 'isAjax' => false],
+    ], $plugCollector, $plugRoot);
+    assert($plugRes['ok'] === true && $plugRes['status'] === 200, 'Expected 200 from demo_checkin plugin.php');
+    assert(str_contains((string) $plugRes['body'], '<div class="demo-tpl">SC_UTF8:pc:v1:redis|event-ok</div>'), 'Expected .php plugin template + libfile + shims output: ' . ($plugRes['body'] ?? ''));
+    assert(count($plugRes['sideEffects']['creditAdjustments']) === 1 && $plugRes['sideEffects']['creditAdjustments'][0]['currencyCode'] === 'points' && $plugRes['sideEffects']['creditAdjustments'][0]['delta'] === 7, 'Expected numeric credit key 1 mapped to points');
+} finally {
+    DB::init(null, 'pre_');
+    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($plugRoot, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
+    foreach ($it as $entry) {
+        $entry->isDir() ? @rmdir($entry->getPathname()) : @unlink($entry->getPathname());
+    }
+    @rmdir($plugRoot);
+}
+
 echo "All PHP shim tests passed!\n";

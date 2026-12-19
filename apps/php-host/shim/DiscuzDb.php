@@ -82,6 +82,13 @@ final class DB
             $options[PDO::MYSQL_ATTR_MULTI_STATEMENTS] = false;
         }
         self::$pdo = new PDO($dsn, $user, $pass, $options);
+        // Match Discuz! X3.5 MySQL session compatibility: legacy plugins frequently use
+        // non-aggregated SELECT columns with GROUP BY, which MySQL 8.x ONLY_FULL_GROUP_BY rejects.
+        try {
+            self::$pdo->exec("SET SESSION sql_mode = REPLACE(@@SESSION.sql_mode, 'ONLY_FULL_GROUP_BY', '')");
+        } catch (Throwable) {
+            // Non-MySQL drivers or restricted accounts
+        }
     }
 
     public static function object(): ?PDO
@@ -780,6 +787,11 @@ class discuz_table
     /**
      * @param int|string|list<int|string> $val
      */
+    public function clear_cache(mixed $ids = null): void
+    {
+        // Per-request shim; cache invalidation is handled via SideEffectCollector.
+    }
+
     public function delete(int|string|array $val, bool $unbuffered = false): int|bool
     {
         if ($this->_pk === '') {

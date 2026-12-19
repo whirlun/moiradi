@@ -166,7 +166,12 @@ final class DiscuzShim
                 'homestyle' => 0,
                 'allowviewuserthread' => 1,
                 'creditstrans' => 1,
-                'extcredits' => [],
+                'timeoffset' => '0',
+                'extcredits' => [
+                    1 => ['title' => '积分', 'unit' => '', 'available' => 1],
+                    2 => ['title' => '金币', 'unit' => '', 'available' => 1],
+                    3 => ['title' => '贡献', 'unit' => '', 'available' => 1],
+                ],
                 'seohead' => '',
                 'forumstatus' => 1,
                 'portalstatus' => 0,
@@ -276,6 +281,7 @@ final class DiscuzShim
                 'category_num' => [],
                 'freeze' => 0,
                 'groupexpiry' => 0,
+                'timeoffset' => '9999',
             ],
             'forum' => [],
             'thread' => [],
@@ -408,6 +414,29 @@ final class DiscuzShim
                     $collector
                 );
             }
+
+            if (isset($envelope['viewModel']) && is_array($envelope['viewModel']) && isset($envelope['viewModel']['G']) && is_array($envelope['viewModel']['G'])) {
+                foreach ($envelope['viewModel']['G'] as $gKey => $gVal) {
+                    if (is_string($gKey) && in_array($gKey, ['setting', 'member', 'group', 'cache'], true)) {
+                        if (is_array($gVal) && isset($G[$gKey]) && is_array($G[$gKey])) {
+                            $G[$gKey] = array_replace_recursive($G[$gKey], $gVal);
+                        } else {
+                            $G[$gKey] = $gVal;
+                        }
+                    }
+                }
+            }
+            // Hydrate plugin hooks (TS + legacy PHP) so standalone plugin pages rendering common/header inherit them
+            /** @var array<string, string|array<string|int, string>> $tsHooks */
+            $tsHooks = is_array($G['setting']['pluginhooks'] ?? null) ? $G['setting']['pluginhooks'] : [];
+            $G['setting']['pluginhooks'] = LegacyPluginRunner::invokeHooks(
+                $root,
+                $script,
+                $mod,
+                ($G['mobile'] ?? '') !== '',
+                $tsHooks
+            );
+            $GLOBALS['_G'] = $G;
 
             return self::executeBufferedPhp($confined, $G, $collector);
         }
@@ -647,16 +676,30 @@ final class DiscuzShim
             }
 
             /**
-             * @param array<string, mixed> $_G
              * @param array<string, mixed> $__templateVars
              */
-            public function run(string $__filePath, array $_G, array $__templateVars): void
+            public function run(string $__filePath, array $__templateVars): void
             {
+                // Mirror Discuz!'s top-level script scope: bind `$_G` and plugin-defined globals by reference
+                // so `loadcache()` / `include_once` helpers loaded during hook discovery stay visible to `.inc.php`.
+                global $_G;
+                foreach ($GLOBALS as $__gKey => &$__gVal) {
+                    if (
+                        is_string($__gKey) &&
+                        preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*$/', $__gKey) === 1 &&
+                        !str_starts_with($__gKey, '__MOIRADI_') &&
+                        !in_array($__gKey, ['_G', 'G', '__filePath', '__templateVars', '__k', '__v', '__gKey', '__gVal', 'GLOBALS', '_SERVER', '_GET', '_POST', '_COOKIE', '_FILES', '_ENV', '_REQUEST', 'this'], true)
+                    ) {
+                        ${$__gKey} = &$__gVal;
+                    }
+                }
+                unset($__gVal);
+
                 foreach ($__templateVars as $__k => $__v) {
                     if (
                         is_string($__k) &&
                         preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*$/', $__k) === 1 &&
-                        !in_array($__k, ['_G', 'G', '__filePath', '__templateVars', '__k', '__v', 'GLOBALS', '_SERVER', '_GET', '_POST', '_COOKIE', 'this'], true)
+                        !in_array($__k, ['_G', 'G', '__filePath', '__templateVars', '__k', '__v', '__gKey', '__gVal', 'GLOBALS', '_SERVER', '_GET', '_POST', '_COOKIE', '_FILES', '_ENV', '_REQUEST', 'this'], true)
                     ) {
                         ${$__k} = $__v;
                         $GLOBALS[$__k] = $__v;
@@ -665,9 +708,10 @@ final class DiscuzShim
                 include $__filePath;
             }
         };
+        $GLOBALS['_G'] = $G;
         ob_start();
         try {
-            $runner->run($filePath, $G, $templateVars);
+            $runner->run($filePath, $templateVars);
             $html = (string) ob_get_clean();
         } catch (DiscuzShowMessageException $msg) {
             ob_end_clean();
