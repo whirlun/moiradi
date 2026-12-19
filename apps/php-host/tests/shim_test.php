@@ -843,8 +843,42 @@ try {
     assert(str_contains($themeHtml, 'border-bottom: 3px solid #CC0000'), 'Expected {HIGHLIGHTLINK} substituted in extend_common.css');
     assert(str_contains($themeHtml, 'linear-gradient(0deg, #FFF, #FFF)'), 'Expected {SIDEBGCOLOR} color-only substitution');
     assert(str_contains($themeHtml, '.fl_base') && !str_contains($themeHtml, '.portal_only') && !str_contains($themeHtml, '.portal_ext'), 'Expected only matching forum::index module CSS');
+    assert(str_contains($themeHtml, '.ct2 .mn { width: calc(100% - 230px); }'), 'Expected fluid X3.5->X3.1 column width compatibility rules when inheriting default common.css');
+    assert(strpos($themeHtml, '.ct2 .mn { width: calc(100% - 230px); }') < strpos($themeHtml, 'border-bottom: 3px solid #CC0000'), 'Expected fluid column rules to precede theme extend_common.css so theme overrides still win');
     assert(!str_contains($themeHtml, '</style><script>'), 'Expected </style escaped inside compiled CSS');
     assert(str_contains($themeHtml, '<span class="fallback-part">/template/custom_anime/img/common</span>'), 'Expected un-overridden subtemplate to fall back to template/default with active {IMGDIR}');
+
+    // Plugin extend_common.css & extend_module.css compilation for both third-party themes and template/default
+    mkdir($themeRoot . '/source/plugin/demo_css_plug/template', 0755, true);
+    file_put_contents($themeRoot . '/source/plugin/demo_css_plug/template/extend_common.css', '.plug_common_badge { color: {HIGHLIGHTLINK}; }');
+    file_put_contents(
+        $themeRoot . '/source/plugin/demo_css_plug/template/extend_module.css',
+        "/** forum::viewthread **/\n.plug_vt_smile { margin: 4px; }\n/** end **/\n/** portal::index **/\n.plug_portal_only { display: none; }\n/** end **/"
+    );
+    $prevEnabledCss = getenv('MOIRADI_ENABLED_LEGACY_PLUGINS');
+    putenv('MOIRADI_ENABLED_LEGACY_PLUGINS=demo_css_plug');
+    try {
+        $plugThemeCss = ClassicStyleLoader::compileThemeCss($themeRoot, 'template/custom_anime', $loadedAnimeStyle, 'forum', 'viewthread');
+        assert(str_contains($plugThemeCss, '.plug_common_badge { color: #CC0000; }'), 'Expected plugin extend_common.css compiled into third-party theme CSS');
+        assert(str_contains($plugThemeCss, '.plug_vt_smile') && !str_contains($plugThemeCss, '.plug_portal_only'), 'Expected only matching plugin extend_module.css sections compiled');
+        $defaultTags = ClassicStyleLoader::renderStyleTags($themeRoot, 'template/default', ClassicStyleLoader::loadStyle($themeRoot, 'template/default'), 'forum', 'viewthread');
+        assert(str_contains($defaultTags, '<style id="moiradi-classic-plugin-css"') && str_contains($defaultTags, '.plug_vt_smile') && !str_contains($defaultTags, '.plug_portal_only'), 'Expected plugin CSS style tag emitted on template/default');
+    } finally {
+        putenv($prevEnabledCss === false ? 'MOIRADI_ENABLED_LEGACY_PLUGINS' : 'MOIRADI_ENABLED_LEGACY_PLUGINS=' . $prevEnabledCss);
+    }
+
+    // Discuz! template() AJAX header/footer rewrite (common/header -> common/header_ajax when inajax=1)
+    file_put_contents($themeRoot . '/template/default/common/header.htm', '<header>FULL</header>');
+    file_put_contents($themeRoot . '/template/default/common/header_ajax.htm', '<root><![CDATA[');
+    $prevRootAjax = $GLOBALS['__MOIRADI_LEGACY_ROOT'] ?? null;
+    $prevGAjax = $GLOBALS['_G'] ?? null;
+    $GLOBALS['__MOIRADI_LEGACY_ROOT'] = $themeRoot;
+    $GLOBALS['_G'] = ['inajax' => 1, 'style' => ['tpldir' => 'template/default']];
+    assert(str_ends_with(template('common/header', 0, '', 1), '/common/header_ajax.htm'), 'Expected template(common/header) to resolve header_ajax.htm when inajax=1');
+    $GLOBALS['_G']['inajax'] = 0;
+    assert(str_ends_with(template('common/header', 0, '', 1), '/common/header.htm'), 'Expected template(common/header) to resolve header.htm when inajax=0');
+    $GLOBALS['__MOIRADI_LEGACY_ROOT'] = $prevRootAjax;
+    $GLOBALS['_G'] = $prevGAjax;
 
     // XML-less third-party theme with conventional images/ folder & full common/common.css override
     mkdir($themeRoot . '/template/minimal_xml_less/common', 0755, true);
@@ -856,6 +890,7 @@ try {
     assert(str_contains((string) $xmlLessStyle['boardlogo'], '/template/minimal_xml_less/images/logo.png'), 'Expected XML-less theme to resolve images/logo.png');
     $xmlLessCss = ClassicStyleLoader::compileThemeCss($themeRoot, 'template/minimal_xml_less', $xmlLessStyle, 'forum', 'index');
     assert(str_contains($xmlLessCss, '.custom_base') && str_contains($xmlLessCss, '/template/minimal_xml_less/images/logo.png'), 'Expected theme-supplied common/common.css to replace default base CSS');
+    assert(!str_contains($xmlLessCss, '.ct2 .mn { width: calc(100% - 230px); }'), 'Expected themes supplying their own common/common.css not to receive default X3.5 fluid override');
 } finally {
     $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($themeRoot, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
     foreach ($it as $entry) {
@@ -924,6 +959,49 @@ try {
     assert($plugRes['ok'] === true && $plugRes['status'] === 200, 'Expected 200 from demo_checkin plugin.php');
     assert(str_contains((string) $plugRes['body'], '<div class="demo-tpl">SC_UTF8:pc:v1:redis|event-ok</div>'), 'Expected .php plugin template + libfile + shims output: ' . ($plugRes['body'] ?? ''));
     assert(count($plugRes['sideEffects']['creditAdjustments']) === 1 && $plugRes['sideEffects']['creditAdjustments'][0]['currencyCode'] === 'points' && $plugRes['sideEffects']['creditAdjustments'][0]['delta'] === 7, 'Expected numeric credit key 1 mapped to points');
+
+    // Plugin XML language loading, authcode(), dexit(), dgmdate() timeoffset, and spacecpPluginId
+    file_put_contents($plugRoot . '/source/plugin/demo_checkin/discuz_plugin_demo_checkin.xml', <<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<root><item id="Data"><item id="language">
+<item id="scriptlang"><item id="hello"><![CDATA[你好 {name}]]></item></item>
+<item id="templatelang"><item id="title"><![CDATA[插件标题]]></item></item>
+</item></item></root>
+XML);
+    $GLOBALS['__MOIRADI_LEGACY_ROOT'] = $plugRoot;
+    $GLOBALS['__MOIRADI_LANG'] = [];
+    assert(lang('plugin/demo_checkin', 'hello', ['name' => 'Alice']) === '你好 Alice', 'Expected plugin XML scriptlang interpolation');
+    assert(lang('plugin/demo_checkin', 'title') === '插件标题', 'Expected plugin XML templatelang lookup');
+
+    $enc = authcode("secret\t0\tanswer", 'ENCODE', 'test-key');
+    assert($enc !== '' && authcode($enc, 'DECODE', 'test-key') === "secret\t0\tanswer", 'Expected authcode encode/decode round-trip');
+    assert(dgmdate(0, 'H:i', 8) === '08:00', 'Expected dgmdate() to honor numeric timeoffset');
+
+    file_put_contents($plugRoot . '/source/plugin/demo_checkin/exit_test.inc.php', '<?php echo "<p>before-dexit</p>"; dexit(); echo "<p>unreachable</p>";');
+    $exitRes = DiscuzShim::dispatch('run-plugin', [
+        'auth' => ['userId' => 1, 'username' => 'admin', 'primaryRoleId' => 1, 'adminRole' => 1, 'formhash' => 'a1b2c3d4', 'sessionId' => 's1', 'clientIp' => '127.0.0.1'],
+        'request' => ['method' => 'GET', 'url' => '/plugin.php?id=demo_checkin:exit_test', 'script' => 'plugin', 'mod' => 'index', 'query' => ['id' => 'demo_checkin:exit_test'], 'headers' => [], 'cookies' => []],
+        'style' => ['styleId' => 1, 'isMobile' => false, 'isAjax' => false],
+    ], new SideEffectCollector(), $plugRoot);
+    assert($exitRes['ok'] === true && $exitRes['status'] === 200 && $exitRes['body'] === '<p>before-dexit</p>', 'Expected dexit() to return buffered output cleanly');
+
+    // Discuz! `_init_input()` merges POST fields into `$_GET`, and `dsetcookie()` tolerates null values
+    file_put_contents($plugRoot . '/source/plugin/demo_checkin/post_merge.inc.php', '<?php dsetcookie("null_test", null, 60); echo "got:" . (string) ($_GET["usernamenew"] ?? "");');
+    $postMergeRes = DiscuzShim::dispatch('run-plugin', [
+        'auth' => ['userId' => 1, 'username' => 'admin', 'primaryRoleId' => 1, 'adminRole' => 1, 'formhash' => 'a1b2c3d4', 'sessionId' => 's1', 'clientIp' => '127.0.0.1'],
+        'request' => [
+            'method' => 'POST',
+            'url' => '/plugin.php?id=demo_checkin:post_merge',
+            'script' => 'plugin',
+            'mod' => 'index',
+            'query' => ['id' => 'demo_checkin:post_merge'],
+            'headers' => ['content-type' => 'application/x-www-form-urlencoded'],
+            'cookies' => [],
+            'body' => 'usernamenew=alice&commentnew=Alt',
+        ],
+        'style' => ['styleId' => 1, 'isMobile' => false, 'isAjax' => false],
+    ], new SideEffectCollector(), $plugRoot);
+    assert($postMergeRes['ok'] === true && $postMergeRes['body'] === 'got:alice', 'Expected POST fields merged into $_GET and null-safe dsetcookie');
 } finally {
     DB::init(null, 'pre_');
     $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($plugRoot, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);

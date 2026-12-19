@@ -792,6 +792,49 @@ class discuz_table
         // Per-request shim; cache invalidation is handled via SideEffectCollector.
     }
 
+    /**
+     * @param list<int|string> $uids
+     * @return array<int, string>
+     */
+    public function fetch_all_username_by_uid(array $uids): array
+    {
+        if ($uids === []) {
+            return [];
+        }
+        $rows = DB::fetch_all('SELECT uid, username FROM %t WHERE uid IN (%n)', [$this->_table, $uids]);
+        $out = [];
+        foreach ($rows as $row) {
+            if (isset($row['uid'], $row['username'])) {
+                $out[(int) $row['uid']] = (string) $row['username'];
+            }
+        }
+        return $out;
+    }
+
+    /** @return array<string, mixed> */
+    public function fetch_by_username(string $username): array
+    {
+        if ($username === '') {
+            return [];
+        }
+        return DB::fetch_first('SELECT * FROM %t WHERE username=%s', [$this->_table, $username]);
+    }
+
+    public function fetch_uid_by_username(string $username): int
+    {
+        $row = $this->fetch_by_username($username);
+        return isset($row['uid']) ? (int) $row['uid'] : 0;
+    }
+
+    /**
+     * @param int|string|list<int|string> $ids
+     * @param array<string, int|float> $data
+     */
+    public function increase(int|string|array $ids, array $data): void
+    {
+        // Core member_count mutations are guarded by Ring-0 write policy; safe no-op shim.
+    }
+
     public function delete(int|string|array $val, bool $unbuffered = false): int|bool
     {
         if ($this->_pk === '') {

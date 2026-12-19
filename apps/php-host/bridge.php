@@ -103,6 +103,38 @@ if (!is_array($decoded)) {
     exit;
 }
 
+$GLOBALS['__MOIRADI_BRIDGE_EMITTED'] = false;
+$GLOBALS['__MOIRADI_IN_BUFFERED_PHP'] = false;
+$GLOBALS['__MOIRADI_ACTIVE_COLLECTOR'] = $collector;
+
+register_shutdown_function(static function (): void {
+    if (!empty($GLOBALS['__MOIRADI_BRIDGE_EMITTED']) || empty($GLOBALS['__MOIRADI_IN_BUFFERED_PHP'])) {
+        return;
+    }
+    $html = ob_get_level() > 0 ? (string) ob_get_clean() : '';
+    $capturedHeaders = is_array($GLOBALS['__MOIRADI_RESPONSE_HEADERS'] ?? null)
+        ? $GLOBALS['__MOIRADI_RESPONSE_HEADERS']
+        : [];
+    $capturedStatus = (int) ($GLOBALS['__MOIRADI_RESPONSE_STATUS'] ?? 0);
+    $isAjax = (int) ($GLOBALS['_G']['inajax'] ?? 0) === 1;
+    $activeCollector = $GLOBALS['__MOIRADI_ACTIVE_COLLECTOR'] ?? null;
+    $sideEffects = $activeCollector instanceof SideEffectCollector
+        ? $activeCollector->toArray()
+        : (new SideEffectCollector())->toArray();
+    $status = $capturedStatus > 0 ? $capturedStatus : 200;
+    http_response_code($status);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode([
+        'ok' => $status < 400,
+        'status' => $status,
+        'contentType' => $isAjax ? 'text/xml; charset=utf-8' : 'text/html; charset=utf-8',
+        'headers' => $capturedHeaders !== [] ? $capturedHeaders : new stdClass(),
+        'body' => $html,
+        'sideEffects' => $sideEffects,
+    ]);
+});
+
 $response = DiscuzShim::dispatch((string) $auth['mode'], $decoded, $collector);
+$GLOBALS['__MOIRADI_BRIDGE_EMITTED'] = true;
 http_response_code((int) ($response['status'] ?? 200));
 echo json_encode($response);

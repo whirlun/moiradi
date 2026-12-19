@@ -83,9 +83,12 @@ if (!function_exists('submitcheck')) {
 }
 
 if (!function_exists('dgmdate')) {
-    function dgmdate(mixed $timestamp, string $format = 'dt'): string
+    function dgmdate(mixed $timestamp, string $format = 'dt', string|int|float $timeoffset = '9999'): string
     {
         $ts = is_numeric($timestamp) ? (int) $timestamp : time();
+        if (is_numeric($timeoffset) && (float) $timeoffset != 9999.0) {
+            $ts += (int) round(((float) $timeoffset) * 3600);
+        }
         return match ($format) {
             'd' => gmdate('Y-m-d', $ts),
             't' => gmdate('H:i', $ts),
@@ -96,12 +99,13 @@ if (!function_exists('dgmdate')) {
 }
 
 if (!function_exists('cutstr')) {
-    function cutstr(string $string, int $length, string $dot = ' ...'): string
+    function cutstr(mixed $string, int $length, string $dot = ' ...'): string
     {
-        if (mb_strlen($string, 'UTF-8') <= $length) {
-            return $string;
+        $str = (string) ($string ?? '');
+        if (mb_strlen($str, 'UTF-8') <= $length) {
+            return $str;
         }
-        return mb_substr($string, 0, max(0, $length), 'UTF-8') . $dot;
+        return mb_substr($str, 0, max(0, $length), 'UTF-8') . $dot;
     }
 }
 
@@ -231,10 +235,10 @@ if (!function_exists('dimplode')) {
 
 if (!function_exists('daddslashes')) {
     /**
-     * @param string|array<mixed> $string
+     * @param mixed $string
      * @return string|array<mixed>
      */
-    function daddslashes(string|array $string, int $force = 1): string|array
+    function daddslashes(mixed $string, int $force = 1): string|array
     {
         if (is_array($string)) {
             $out = [];
@@ -243,16 +247,16 @@ if (!function_exists('daddslashes')) {
             }
             return $out;
         }
-        return addslashes($string);
+        return addslashes((string) ($string ?? ''));
     }
 }
 
 if (!function_exists('dstripslashes')) {
     /**
-     * @param string|array<mixed> $string
+     * @param mixed $string
      * @return string|array<mixed>
      */
-    function dstripslashes(string|array $string): string|array
+    function dstripslashes(mixed $string): string|array
     {
         if (is_array($string)) {
             $out = [];
@@ -261,7 +265,7 @@ if (!function_exists('dstripslashes')) {
             }
             return $out;
         }
-        return stripslashes($string);
+        return stripslashes((string) ($string ?? ''));
     }
 }
 
@@ -280,9 +284,28 @@ if (!function_exists('loadcache')) {
                 continue;
             }
             if (!$force && array_key_exists($name, $GLOBALS['_G']['cache'])) {
-                if ($name !== 'plugin' || $GLOBALS['_G']['cache']['plugin'] !== []) {
+                if (!in_array($name, ['plugin', 'pluginlanguage_script', 'pluginlanguage_template'], true) || $GLOBALS['_G']['cache'][$name] !== []) {
                     continue;
                 }
+            }
+            if ($name === 'pluginlanguage_script' || $name === 'pluginlanguage_template') {
+                $section = $name === 'pluginlanguage_template' ? 'templatelang' : 'scriptlang';
+                $langMap = moiradi_load_all_plugin_langs($section);
+                if (class_exists('DB', false) && DB::object() !== null) {
+                    try {
+                        $row = DB::fetch_first('SELECT data, ctype FROM %t WHERE cname=%s', ['common_syscache', $name]);
+                        if (isset($row['data']) && is_string($row['data']) && $row['data'] !== '') {
+                            $decoded = (int) ($row['ctype'] ?? 0) === 1 ? dunserialize($row['data']) : $row['data'];
+                            if (is_array($decoded)) {
+                                $langMap = array_replace_recursive($langMap, $decoded);
+                            }
+                        }
+                    } catch (Throwable) {
+                        // common_syscache is optional
+                    }
+                }
+                $GLOBALS['_G']['cache'][$name] = $langMap;
+                continue;
             }
             if ($name === 'plugin' && class_exists('DB', false) && DB::object() !== null) {
                 $pluginCache = [];
@@ -451,6 +474,10 @@ if (!function_exists('template')) {
         int $gettplfile = 0,
         string $primaltpl = ''
     ): string {
+        // Mirror Discuz! X3.5 `function_core.php`: redirect `common/header` & `common/footer` to `*_ajax` during AJAX requests
+        if (!empty($GLOBALS['_G']['inajax']) && ($file === 'common/header' || $file === 'common/footer')) {
+            $file .= '_ajax';
+        }
         $legacyRoot = (string) ($GLOBALS['__MOIRADI_LEGACY_ROOT'] ?? getenv('MOIRADI_LEGACY_ROOT') ?: '/var/www/legacy');
         $effectiveDir = $tpldir !== '' ? $tpldir : (string) ($GLOBALS['_G']['style']['tpldir'] ?? 'template/default');
         $sourcePath = TemplateCompiler::resolveSourcePath($file, $legacyRoot, $effectiveDir);
@@ -458,6 +485,122 @@ if (!function_exists('template')) {
             return $sourcePath;
         }
         return TemplateCompiler::compileToCache($sourcePath);
+    }
+}
+
+/**
+ * Thrown by `dexit()` to terminate legacy script execution cleanly inside
+ * `DiscuzShim::executeBufferedPhp()` while preserving buffered HTML/XML output.
+ */
+final class DiscuzExitException extends RuntimeException
+{
+}
+
+if (!function_exists('dexit')) {
+    function dexit(string $message = ''): never
+    {
+        if ($message !== '') {
+            echo $message;
+        }
+        throw new DiscuzExitException();
+    }
+}
+
+if (!function_exists('moiradi_load_plugin_xml_lang')) {
+    /**
+     * Parses `<item id="language">` (`scriptlang` / `templatelang`) from a plugin's
+     * `discuz_plugin_*.xml` (supporting UTF-8 and GBK XMLs safely with LIBXML_NONET).
+     *
+     * @return array<string, array<string, string>>
+     */
+    function moiradi_load_plugin_xml_lang(string $pluginId): array
+    {
+        $empty = ['scriptlang' => [], 'templatelang' => []];
+        if (preg_match('/^[a-zA-Z0-9_]+$/', $pluginId) !== 1) {
+            return $empty;
+        }
+        $legacyRoot = (string) ($GLOBALS['__MOIRADI_LEGACY_ROOT'] ?? '');
+        if ($legacyRoot === '') {
+            return $empty;
+        }
+        $roots = class_exists('LegacyPluginRunner', false)
+            ? LegacyPluginRunner::getPluginRoots($legacyRoot)
+            : (is_dir($legacyRoot . '/source/plugin') ? [(string) realpath($legacyRoot . '/source/plugin')] : []);
+        foreach ($roots as $pRoot) {
+            $dir = $pRoot . '/' . $pluginId;
+            if (!is_dir($dir)) {
+                continue;
+            }
+            $xmlFiles = glob($dir . '/discuz_plugin_*.xml') ?: [];
+            sort($xmlFiles);
+            if ($xmlFiles === []) {
+                continue;
+            }
+            $raw = @file_get_contents($xmlFiles[0]);
+            if (!is_string($raw) || $raw === '') {
+                continue;
+            }
+            if (function_exists('mb_check_encoding') && !mb_check_encoding($raw, 'UTF-8')) {
+                $raw = (string) mb_convert_encoding($raw, 'UTF-8', 'GB18030,GBK,ISO-8859-1');
+            }
+            $raw = (string) preg_replace('/<\?xml\s+version="1\.0"\s+encoding="[^"]+"\s*\?>/i', '<?xml version="1.0" encoding="UTF-8"?>', $raw, 1);
+            $prev = libxml_use_internal_errors(true);
+            $xml = simplexml_load_string($raw, SimpleXMLElement::class, LIBXML_NOCDATA | LIBXML_NONET);
+            libxml_clear_errors();
+            libxml_use_internal_errors($prev);
+            if (!$xml instanceof SimpleXMLElement) {
+                continue;
+            }
+            $out = $empty;
+            foreach ($xml->item as $top) {
+                if ((string) ($top['id'] ?? '') !== 'Data') {
+                    continue;
+                }
+                foreach ($top->item as $dataItem) {
+                    if ((string) ($dataItem['id'] ?? '') !== 'language') {
+                        continue;
+                    }
+                    foreach ($dataItem->item as $sec) {
+                        $secName = (string) ($sec['id'] ?? '');
+                        if ($secName !== 'scriptlang' && $secName !== 'templatelang') {
+                            continue;
+                        }
+                        foreach ($sec->item as $entry) {
+                            $k = (string) ($entry['id'] ?? '');
+                            if ($k !== '') {
+                                $out[$secName][$k] = (string) $entry;
+                            }
+                        }
+                    }
+                }
+            }
+            return $out;
+        }
+        return $empty;
+    }
+}
+
+if (!function_exists('moiradi_load_all_plugin_langs')) {
+    /**
+     * @return array<string, array<string, string>>
+     */
+    function moiradi_load_all_plugin_langs(string $section = 'scriptlang'): array
+    {
+        $legacyRoot = (string) ($GLOBALS['__MOIRADI_LEGACY_ROOT'] ?? '');
+        if ($legacyRoot === '') {
+            return [];
+        }
+        $ids = class_exists('LegacyPluginRunner', false)
+            ? LegacyPluginRunner::discoverPluginIds($legacyRoot, null)
+            : [];
+        $all = [];
+        foreach ($ids as $pid) {
+            $xmlLang = moiradi_load_plugin_xml_lang($pid);
+            if ($xmlLang[$section] !== []) {
+                $all[$pid] = $xmlLang[$section];
+            }
+        }
+        return $all;
     }
 }
 
@@ -484,10 +627,10 @@ final class DiscuzShowMessageException extends RuntimeException
 
 if (!function_exists('dhtmlspecialchars')) {
     /**
-     * @param string|array<mixed> $string
+     * @param mixed $string
      * @return string|array<mixed>
      */
-    function dhtmlspecialchars(string|array $string, int $flags = ENT_QUOTES): string|array
+    function dhtmlspecialchars(mixed $string, int $flags = ENT_QUOTES): string|array
     {
         if (is_array($string)) {
             $out = [];
@@ -496,7 +639,7 @@ if (!function_exists('dhtmlspecialchars')) {
             }
             return $out;
         }
-        return htmlspecialchars($string, $flags, 'UTF-8');
+        return htmlspecialchars((string) ($string ?? ''), $flags, 'UTF-8');
     }
 }
 
@@ -528,6 +671,19 @@ if (!function_exists('lang')) {
                     include $cand;
                     if (is_array($lang)) {
                         $loaded = $lang;
+                    }
+                }
+                if (str_starts_with($file, 'plugin/')) {
+                    $pluginId = substr($file, 7);
+                    if (preg_match('/^[a-zA-Z0-9_]+$/', $pluginId) === 1) {
+                        $xmlLang = moiradi_load_plugin_xml_lang($pluginId);
+                        $loaded = array_merge($xmlLang['templatelang'], $xmlLang['scriptlang'], $loaded);
+                        if (isset($GLOBALS['_G']['cache']['pluginlanguage_template'][$pluginId]) && is_array($GLOBALS['_G']['cache']['pluginlanguage_template'][$pluginId])) {
+                            $loaded = array_merge($loaded, $GLOBALS['_G']['cache']['pluginlanguage_template'][$pluginId]);
+                        }
+                        if (isset($GLOBALS['_G']['cache']['pluginlanguage_script'][$pluginId]) && is_array($GLOBALS['_G']['cache']['pluginlanguage_script'][$pluginId])) {
+                            $loaded = array_merge($loaded, $GLOBALS['_G']['cache']['pluginlanguage_script'][$pluginId]);
+                        }
                     }
                 }
                 // For `lang('template', $key)`, also merge module-specific `source/language/<script>/lang_template.php`
@@ -644,14 +800,14 @@ if (!function_exists('dheader')) {
 if (!function_exists('dsetcookie')) {
     function dsetcookie(
         string $var,
-        string $value = '',
+        mixed $value = '',
         int $life = 0,
         int $prefix = 1,
         bool $httponly = false
     ): void {
         $collector = $GLOBALS['__MOIRADI_SIDE_EFFECTS'] ?? null;
         if ($collector instanceof SideEffectCollector) {
-            $collector->setCookie($var, $value, $life > 0 ? $life : null, $httponly, '/');
+            $collector->setCookie($var, (string) ($value ?? ''), $life > 0 ? $life : null, $httponly, '/');
         }
     }
 }
@@ -1115,6 +1271,69 @@ if (!class_exists('discuz_process', false)) {
         {
             unset(self::$locks[$process]);
         }
+    }
+}
+
+if (!function_exists('authcode')) {
+    /**
+     * Discuz! X3.5 reversible RC4+MD5 `authcode()` helper for legacy plugin data.
+     */
+    function authcode(string $string, string $operation = 'DECODE', string $key = '', int $expiry = 0): string
+    {
+        $ckeyLength = 4;
+        $authKey = $key !== '' ? $key : (string) ($GLOBALS['_G']['config']['security']['authkey'] ?? 'moiradi-compat');
+        $keyMd5 = md5($authKey);
+        $keya = md5(substr($keyMd5, 0, 16));
+        $keyb = md5(substr($keyMd5, 16, 16));
+        $keyc = $operation === 'DECODE'
+            ? substr($string, 0, $ckeyLength)
+            : substr(md5(microtime()), -$ckeyLength);
+
+        $cryptkey = $keya . md5($keya . $keyc);
+        $keyLength = strlen($cryptkey);
+
+        if ($operation === 'DECODE') {
+            $decoded = base64_decode(substr($string, $ckeyLength), false);
+            $str = is_string($decoded) ? $decoded : '';
+        } else {
+            $str = sprintf('%010d', $expiry > 0 ? $expiry + time() : 0) . substr(md5($string . $keyb), 0, 16) . $string;
+        }
+        $strLen = strlen($str);
+        $result = '';
+        $box = range(0, 255);
+        $rndkey = [];
+        for ($i = 0; $i <= 255; $i++) {
+            $rndkey[$i] = ord($cryptkey[$i % $keyLength]);
+        }
+        for ($j = $i = 0; $i < 256; $i++) {
+            $j = ($j + $box[$i] + $rndkey[$i]) % 256;
+            $tmp = $box[$i];
+            $box[$i] = $box[$j];
+            $box[$j] = $tmp;
+        }
+        for ($a = $j = $i = 0; $i < $strLen; $i++) {
+            $a = ($a + 1) % 256;
+            $j = ($j + $box[$a]) % 256;
+            $tmp = $box[$a];
+            $box[$a] = $box[$j];
+            $box[$j] = $tmp;
+            $result .= chr(ord($str[$i]) ^ ($box[($box[$a] + $box[$j]) % 256]));
+        }
+        if ($operation === 'DECODE') {
+            $ts = (int) substr($result, 0, 10);
+            if (($ts === 0 || $ts - time() > 0) && substr($result, 10, 16) === substr(md5(substr($result, 26) . $keyb), 0, 16)) {
+                return substr($result, 26);
+            }
+            return '';
+        }
+        return $keyc . str_replace('=', '', base64_encode($result));
+    }
+}
+
+if (!function_exists('censormod')) {
+    function censormod(string $message): bool
+    {
+        return false;
     }
 }
 

@@ -298,7 +298,8 @@ final class DiscuzShim
             }
         }
 
-        $_GET = $query;
+        // Mirror Discuz! X3.5 `_init_input()`: merge POST fields into `$_GET` since legacy plugins read POST inputs from `$_GET`
+        $_GET = array_merge($query, $postData);
         $_POST = $postData;
         $_REQUEST = array_merge($query, $postData);
         $_COOKIE = $cookies;
@@ -389,6 +390,25 @@ final class DiscuzShim
         if (!in_array($script, self::ALLOWED_SCRIPTS, true)) {
             return self::errorResponse(400, 'INVALID_SCRIPT', 'Unsupported legacy script.', $collector);
         }
+
+        // Mirror Discuz! class_core.php: pre-load enabled plugin vars & optional legacy settings
+        loadcache(['plugin', 'pluginlanguage_script', 'pluginlanguage_template']);
+        if (class_exists('DB', false) && DB::object() !== null) {
+            try {
+                $rows = DB::fetch_all('SELECT skey, svalue FROM %t', ['common_setting']);
+                $protectedSettings = ['bbname' => true, 'sitename' => true, 'siteurl' => true, 'membersplit' => true, 'threadtableids' => true, 'posttableids' => true, 'extcredits' => true, 'moiradi_extcredits_map' => true];
+                foreach ($rows as $row) {
+                    $skey = (string) ($row['skey'] ?? '');
+                    if ($skey !== '' && !isset($protectedSettings[$skey]) && !isset($G['setting'][$skey])) {
+                        $G['setting'][$skey] = (string) ($row['svalue'] ?? '');
+                    }
+                }
+            } catch (Throwable) {
+                // common_setting table is optional
+            }
+        }
+        $G['cache'] = $GLOBALS['_G']['cache'] ?? $G['cache'];
+        $GLOBALS['_G'] = $G;
 
         if ($mode === 'run-plugin') {
             $rawId = (string) (($req['query']['id'] ?? '') ?: '');
@@ -595,6 +615,13 @@ final class DiscuzShim
                 }
                 $GLOBALS['_G'] = $G;
             }
+            $spacecpPluginScript = null;
+            if (isset($viewModel['spacecpPluginId']) && is_string($viewModel['spacecpPluginId']) && str_contains($viewModel['spacecpPluginId'], ':')) {
+                [$spPlugId, $spPlugMod] = explode(':', $viewModel['spacecpPluginId'], 2);
+                if (preg_match(self::SAFE_IDENT_PATTERN, $spPlugId) === 1 && preg_match(self::SAFE_IDENT_PATTERN, $spPlugMod) === 1) {
+                    $spacecpPluginScript = LegacyPluginRunner::resolveConfinedPluginFile($root, $spPlugId, $spPlugMod . '.inc.php');
+                }
+            }
             try {
                 $compiledPath = template($viewModel['template']);
             } catch (Throwable $e) {
@@ -608,7 +635,7 @@ final class DiscuzShim
                     $collector
                 );
             }
-            return self::executeBufferedPhp($compiledPath, $G, $collector, $viewModel);
+            return self::executeBufferedPhp($compiledPath, $G, $collector, $viewModel, $spacecpPluginScript);
         }
 
         $entryFile = $script === 'archiver'
@@ -654,10 +681,12 @@ final class DiscuzShim
         string $filePath,
         array $G,
         SideEffectCollector $collector,
-        array $templateVars = []
+        array $templateVars = [],
+        ?string $preIncludeScript = null
     ): array {
         $GLOBALS['__MOIRADI_RESPONSE_HEADERS'] = [];
         $GLOBALS['__MOIRADI_RESPONSE_STATUS'] = 0;
+        $GLOBALS['__MOIRADI_IN_BUFFERED_PHP'] = true;
         $prevCwd = getcwd();
         $legacyRoot = (string) ($GLOBALS['__MOIRADI_LEGACY_ROOT'] ?? '');
         if ($legacyRoot !== '' && is_dir($legacyRoot)) {
@@ -678,7 +707,7 @@ final class DiscuzShim
             /**
              * @param array<string, mixed> $__templateVars
              */
-            public function run(string $__filePath, array $__templateVars): void
+            public function run(string $__filePath, array $__templateVars, ?string $__preIncludeScript = null): void
             {
                 // Mirror Discuz!'s top-level script scope: bind `$_G` and plugin-defined globals by reference
                 // so `loadcache()` / `include_once` helpers loaded during hook discovery stay visible to `.inc.php`.
@@ -688,7 +717,7 @@ final class DiscuzShim
                         is_string($__gKey) &&
                         preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*$/', $__gKey) === 1 &&
                         !str_starts_with($__gKey, '__MOIRADI_') &&
-                        !in_array($__gKey, ['_G', 'G', '__filePath', '__templateVars', '__k', '__v', '__gKey', '__gVal', 'GLOBALS', '_SERVER', '_GET', '_POST', '_COOKIE', '_FILES', '_ENV', '_REQUEST', 'this'], true)
+                        !in_array($__gKey, ['_G', 'G', '__filePath', '__templateVars', '__preIncludeScript', '__k', '__v', '__gKey', '__gVal', 'GLOBALS', '_SERVER', '_GET', '_POST', '_COOKIE', '_FILES', '_ENV', '_REQUEST', 'this'], true)
                     ) {
                         ${$__gKey} = &$__gVal;
                     }
@@ -699,11 +728,14 @@ final class DiscuzShim
                     if (
                         is_string($__k) &&
                         preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*$/', $__k) === 1 &&
-                        !in_array($__k, ['_G', 'G', '__filePath', '__templateVars', '__k', '__v', '__gKey', '__gVal', 'GLOBALS', '_SERVER', '_GET', '_POST', '_COOKIE', '_FILES', '_ENV', '_REQUEST', 'this'], true)
+                        !in_array($__k, ['_G', 'G', '__filePath', '__templateVars', '__preIncludeScript', '__k', '__v', '__gKey', '__gVal', 'GLOBALS', '_SERVER', '_GET', '_POST', '_COOKIE', '_FILES', '_ENV', '_REQUEST', 'this'], true)
                     ) {
                         ${$__k} = $__v;
                         $GLOBALS[$__k] = $__v;
                     }
+                }
+                if ($__preIncludeScript !== null) {
+                    include $__preIncludeScript;
                 }
                 include $__filePath;
             }
@@ -711,7 +743,9 @@ final class DiscuzShim
         $GLOBALS['_G'] = $G;
         ob_start();
         try {
-            $runner->run($filePath, $templateVars);
+            $runner->run($filePath, $templateVars, $preIncludeScript);
+            $html = (string) ob_get_clean();
+        } catch (DiscuzExitException) {
             $html = (string) ob_get_clean();
         } catch (DiscuzShowMessageException $msg) {
             ob_end_clean();
@@ -719,7 +753,12 @@ final class DiscuzShim
                 ? $GLOBALS['__MOIRADI_RESPONSE_HEADERS']
                 : [];
             $status = (int) ($GLOBALS['__MOIRADI_RESPONSE_STATUS'] ?: $msg->statusCode);
-            $renderedMsg = lang('message', $msg->messageKey, $msg->values, $msg->messageKey);
+            if (str_contains($msg->messageKey, ':')) {
+                [$msgPlug, $msgVar] = explode(':', $msg->messageKey, 2);
+                $renderedMsg = lang('plugin/' . $msgPlug, $msgVar, $msg->values, $msg->messageKey);
+            } else {
+                $renderedMsg = lang('message', $msg->messageKey, $msg->values, $msg->messageKey);
+            }
             $isAjax = (int) ($G['inajax'] ?? 0) === 1;
             if ($isAjax) {
                 return [
@@ -756,6 +795,7 @@ final class DiscuzShim
                 $collector
             );
         } finally {
+            $GLOBALS['__MOIRADI_IN_BUFFERED_PHP'] = false;
             if (is_string($prevCwd) && $prevCwd !== '' && is_dir($prevCwd)) {
                 @chdir($prevCwd);
             }
@@ -765,11 +805,12 @@ final class DiscuzShim
             ? $GLOBALS['__MOIRADI_RESPONSE_HEADERS']
             : [];
         $capturedStatus = (int) ($GLOBALS['__MOIRADI_RESPONSE_STATUS'] ?? 0);
+        $isAjax = (int) ($G['inajax'] ?? 0) === 1;
 
         return [
             'ok' => true,
             'status' => $capturedStatus > 0 ? $capturedStatus : (http_response_code() ?: 200),
-            'contentType' => 'text/html; charset=utf-8',
+            'contentType' => $isAjax ? 'text/xml; charset=utf-8' : 'text/html; charset=utf-8',
             'headers' => $capturedHeaders !== [] ? $capturedHeaders : new stdClass(),
             'body' => $html,
             'sideEffects' => $collector->toArray(),
