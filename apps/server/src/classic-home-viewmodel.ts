@@ -153,6 +153,7 @@ export async function buildClassicHomeViewModel(input: {
     filter: rawFilter,
     subop: rawSubop,
     touid: rawTouid,
+    id: rawPluginId,
     plid: rawPlid,
   } = params;
   const page = Math.max(1, Number.parseInt(rawPage ?? '1', 10) || 1);
@@ -172,7 +173,20 @@ export async function buildClassicHomeViewModel(input: {
     const ac = (rawAc ?? 'profile').toLowerCase();
     const op = (rawOp ?? '').toLowerCase();
 
-    // 1a. Full-page Send PM (`home.php?mod=spacecp&ac=pm`)
+    // 1a. Settings-embedded legacy Discuz! plugin (`home.php?mod=spacecp&ac=plugin&id=<plugin>:<mod>`)
+    if (ac === 'plugin' && rawPluginId && /^[a-zA-Z0-9_]+:[a-zA-Z0-9_]+$/.test(rawPluginId)) {
+      return {
+        template: 'home/spacecp_plugin',
+        spacecpPluginId: rawPluginId,
+        navtitle: '插件设置',
+        op: op || '',
+        actives: { plugin: ' class="a"' },
+        GET: { ac: 'plugin', id: rawPluginId, op },
+        G: baseG,
+      };
+    }
+
+    // 1b. Full-page Send PM (`home.php?mod=spacecp&ac=pm`)
     if (ac === 'pm') {
       const touid = Math.max(0, Number.parseInt(rawTouid ?? '0', 10) || 0);
       const pmType = rawType === '1' ? 1 : 0;
