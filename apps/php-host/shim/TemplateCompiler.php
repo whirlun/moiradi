@@ -83,7 +83,7 @@ final class TemplateCompiler
             throw new RuntimeException('Failed to create template cache directory.');
         }
 
-        $cacheKey = hash('sha256', 'v11:' . $sourcePath);
+        $cacheKey = hash('sha256', 'v13:' . $sourcePath);
         $compiledPath = rtrim($dir, '/') . '/' . $cacheKey . '.tpl.php';
         $srcMtime = (int) (filemtime($sourcePath) ?: 0);
         $cacheMtime = is_file($compiledPath) ? (int) (filemtime($compiledPath) ?: 0) : 0;
@@ -120,6 +120,14 @@ final class TemplateCompiler
 
         // Normalize Discuz! HTML-commented tags `<!--{...}-->` to `{...}`
         $template = (string) preg_replace('/<!--\{(.+?)\}-->/s', '{$1}', $template);
+        // Route optional-library template helpers through `moiradi_*` wrappers so plugins requiring
+        // `function_forum.php`, `function_forumlist.php`, `function_credit.php`, `function_home.php`,
+        // or `function_spacecp.php` never hit PHP function-redeclaration fatals.
+        $template = (string) preg_replace(
+            '/\b(rssforumperm|getreplybg|showstars|makecreditlog|allowverify|ckfollow)\s*\(/',
+            'moiradi_$1(',
+            $template
+        );
 
         // 0. Strip Discuz! ad tags (`{ad/...}` & `{ad varname/...}`) and expand `{csstemplate}`
         $template = (string) preg_replace('/\{ad(?:\s+[a-zA-Z0-9_]+)?\/[^}]+\}/i', '', $template);

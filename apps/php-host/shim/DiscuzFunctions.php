@@ -15,9 +15,9 @@ if (!function_exists('dintval')) {
      * @param mixed $int
      * @return int|array<mixed>
      */
-    function dintval(mixed $int, bool $allowarray = false): int|array
+    function dintval(mixed $int, mixed $allowarray = false): int|array
     {
-        if (is_array($int) && $allowarray) {
+        if (is_array($int) && (bool) $allowarray) {
             $out = [];
             foreach ($int as $k => $v) {
                 $out[$k] = dintval($v, true);
@@ -63,13 +63,17 @@ if (!function_exists('setglobal')) {
 }
 
 if (!function_exists('submitcheck')) {
-    function submitcheck(string $var, int $allowget = 0): bool
+    function submitcheck(mixed $var, mixed $allowget = 0): bool
     {
-        $gpVal = $GLOBALS['_G']['gp_' . $var] ?? ($_POST[$var] ?? ($_GET[$var] ?? null));
+        $varName = (string) ($var ?? '');
+        if ($varName === '') {
+            return false;
+        }
+        $gpVal = $GLOBALS['_G']['gp_' . $varName] ?? ($_POST[$varName] ?? ($_GET[$varName] ?? null));
         if (empty($gpVal)) {
             return false;
         }
-        if ($allowget === 1) {
+        if ((int) $allowget === 1) {
             return true;
         }
         $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
@@ -83,29 +87,35 @@ if (!function_exists('submitcheck')) {
 }
 
 if (!function_exists('dgmdate')) {
-    function dgmdate(mixed $timestamp, string $format = 'dt', string|int|float $timeoffset = '9999'): string
+    function dgmdate(mixed $timestamp, mixed $format = 'dt', mixed $timeoffset = '9999'): string
     {
         $ts = is_numeric($timestamp) ? (int) $timestamp : time();
+        $fmt = (string) ($format ?? 'dt');
+        if ($fmt === '') {
+            $fmt = 'dt';
+        }
         if (is_numeric($timeoffset) && (float) $timeoffset != 9999.0) {
             $ts += (int) round(((float) $timeoffset) * 3600);
         }
-        return match ($format) {
+        return match ($fmt) {
             'd' => gmdate('Y-m-d', $ts),
             't' => gmdate('H:i', $ts),
             'dt', 'u' => gmdate('Y-m-d H:i', $ts),
-            default => gmdate($format, $ts),
+            default => gmdate($fmt, $ts),
         };
     }
 }
 
 if (!function_exists('cutstr')) {
-    function cutstr(mixed $string, int $length, string $dot = ' ...'): string
+    function cutstr(mixed $string, mixed $length, mixed $dot = ' ...'): string
     {
         $str = (string) ($string ?? '');
-        if (mb_strlen($str, 'UTF-8') <= $length) {
+        $len = (int) $length;
+        $suffix = (string) ($dot ?? ' ...');
+        if ($len <= 0 || mb_strlen($str, 'UTF-8') <= $len) {
             return $str;
         }
-        return mb_substr($str, 0, max(0, $length), 'UTF-8') . $dot;
+        return mb_substr($str, 0, $len, 'UTF-8') . $suffix;
     }
 }
 
@@ -136,15 +146,15 @@ if (!function_exists('avatar')) {
 }
 
 if (!function_exists('random')) {
-    function random(int $length, int $numeric = 0): string
+    function random(mixed $length, mixed $numeric = 0): string
     {
-        $length = max(1, min(256, $length));
-        $chars = $numeric === 1
+        $len = max(1, min(256, (int) $length));
+        $chars = (int) $numeric === 1
             ? '0123456789'
             : '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
         $max = strlen($chars) - 1;
         $out = '';
-        for ($i = 0; $i < $length; $i++) {
+        for ($i = 0; $i < $len; $i++) {
             $out .= $chars[random_int(0, $max)];
         }
         return $out;
@@ -178,55 +188,57 @@ if (!function_exists('dnumber')) {
 }
 
 if (!function_exists('sizecount')) {
-    function sizecount(int|float $size): string
+    function sizecount(mixed $size): string
     {
-        if ($size >= 1073741824) {
-            return round($size / 1073741824, 2) . ' GB';
+        $n = is_numeric($size) ? (float) $size : 0.0;
+        if ($n >= 1073741824) {
+            return round($n / 1073741824, 2) . ' GB';
         }
-        if ($size >= 1048576) {
-            return round($size / 1048576, 2) . ' MB';
+        if ($n >= 1048576) {
+            return round($n / 1048576, 2) . ' MB';
         }
-        if ($size >= 1024) {
-            return round($size / 1024, 2) . ' KB';
+        if ($n >= 1024) {
+            return round($n / 1024, 2) . ' KB';
         }
-        return (int) $size . ' Bytes';
+        return (int) $n . ' Bytes';
     }
 }
 
 if (!function_exists('dstrlen')) {
-    function dstrlen(string $str): int
+    function dstrlen(mixed $str): int
     {
-        return mb_strlen($str, 'UTF-8');
+        return mb_strlen((string) ($str ?? ''), 'UTF-8');
     }
 }
 
 if (!function_exists('strexists')) {
-    function strexists(string $string, string $find): bool
+    function strexists(mixed $string, mixed $find): bool
     {
-        return $find !== '' && str_contains($string, $find);
+        $needle = (string) ($find ?? '');
+        return $needle !== '' && str_contains((string) ($string ?? ''), $needle);
     }
 }
 
 if (!function_exists('diconv')) {
-    function diconv(string $str, string $inCharset, string $outCharset = 'UTF-8', bool $forceTable = false): string
+    function diconv(mixed $str, mixed $inCharset, mixed $outCharset = 'UTF-8', mixed $forceTable = false): string
     {
-        if (strcasecmp($inCharset, $outCharset) === 0 || $str === '') {
-            return $str;
+        $s = (string) ($str ?? '');
+        $in = (string) ($inCharset ?? 'UTF-8');
+        $out = (string) ($outCharset ?? 'UTF-8');
+        if ($in === '' || $out === '' || strcasecmp($in, $out) === 0 || $s === '') {
+            return $s;
         }
         if (function_exists('mb_convert_encoding')) {
-            return (string) mb_convert_encoding($str, $outCharset, $inCharset);
+            return (string) mb_convert_encoding($s, $out, $in);
         }
-        return $str;
+        return $s;
     }
 }
 
 if (!function_exists('dimplode')) {
-    /**
-     * @param array<mixed> $array
-     */
-    function dimplode(array $array): string
+    function dimplode(mixed $array): string
     {
-        if ($array === []) {
+        if (!is_array($array) || $array === []) {
             return '0';
         }
         return implode(',', array_map(static fn ($v): string => (string) DB::quote(is_scalar($v) ? $v : '', true), $array));
@@ -372,16 +384,22 @@ if (!function_exists('memory')) {
 
 if (!function_exists('multi')) {
     /**
-     * Minimal Discuz! `multi()` pagination HTML builder.
+     * Minimal Discuz! `multi()` pagination HTML builder (widened to mixed for PHP 5-7 legacy plugins).
      */
     function multi(
-        int $num,
-        int $perpage,
-        int $curpage,
-        string $mpurl,
-        int $maxpages = 0,
-        int $page = 10
+        mixed $num,
+        mixed $perpage,
+        mixed $curpage,
+        mixed $mpurl,
+        mixed $maxpages = 0,
+        mixed $page = 10
     ): string {
+        $num = (int) $num;
+        $perpage = (int) $perpage;
+        $curpage = (int) $curpage;
+        $mpurl = (string) $mpurl;
+        $maxpages = (int) $maxpages;
+        $page = (int) $page;
         if ($num <= $perpage || $perpage <= 0) {
             return '';
         }
@@ -409,6 +427,12 @@ if (!function_exists('libfile')) {
      */
     function libfile(string $libname, string $folder = ''): string
     {
+        // `function/cache` (`updatecache`) and `function/plugin` (`runquery`) are shimmed with
+        // Ring-0 guardrails and SideEffectCollector in DiscuzFunctions.php; return a safe no-op
+        // stub so plugins calling `require_once libfile(...)` never hit PHP redeclaration fatals.
+        if ($folder === '' && ($libname === 'function/cache' || $libname === 'function/plugin')) {
+            return __DIR__ . '/libfile_noop.php';
+        }
         $legacyRoot = (string) ($GLOBALS['__MOIRADI_LEGACY_ROOT'] ?? getenv('MOIRADI_LEGACY_ROOT') ?: '');
         $realRoot = $legacyRoot !== '' ? realpath($legacyRoot) : false;
         if ($realRoot === false) {
@@ -1013,9 +1037,9 @@ if (!function_exists('output')) {
 }
 
 if (!function_exists('getstatus')) {
-    function getstatus(mixed $status, int $position): int
+    function getstatus(mixed $status, mixed $position): int
     {
-        return (int) ((((int) $status) >> max(0, $position - 1)) & 1);
+        return (int) ((((int) $status) >> max(0, ((int) $position) - 1)) & 1);
     }
 }
 
@@ -1033,10 +1057,14 @@ if (!function_exists('debuginfo')) {
     }
 }
 
-if (!function_exists('rssforumperm')) {
-    function rssforumperm(mixed $forum = null): bool
+if (!function_exists('moiradi_rssforumperm')) {
+    /**
+     * Safe wrapper for Discuz! `rssforumperm()` used by compiled templates without
+     * colliding with `source/function/function_forum.php` when plugins require it.
+     */
+    function moiradi_rssforumperm(mixed $forum = null): bool
     {
-        return true;
+        return function_exists('rssforumperm') ? (bool) rssforumperm($forum) : true;
     }
 }
 
@@ -1047,10 +1075,10 @@ if (!function_exists('forumperm')) {
     }
 }
 
-if (!function_exists('getreplybg')) {
-    function getreplybg(mixed $bg = ''): string
+if (!function_exists('moiradi_getreplybg')) {
+    function moiradi_getreplybg(mixed $bg = ''): string
     {
-        return '';
+        return function_exists('getreplybg') ? (string) getreplybg($bg) : '';
     }
 }
 
@@ -1084,9 +1112,13 @@ if (!function_exists('viewthread_profile_node')) {
     }
 }
 
-if (!function_exists('showstars')) {
-    function showstars(mixed $num): void
+if (!function_exists('moiradi_showstars')) {
+    function moiradi_showstars(mixed $num): void
     {
+        if (function_exists('showstars')) {
+            showstars($num);
+            return;
+        }
         $n = max(0, min(10, (int) $num));
         echo str_repeat('★', $n);
     }
@@ -1108,32 +1140,28 @@ if (!function_exists('check_diy_perm')) {
 }
 
 if (!function_exists('dreferer')) {
-    function dreferer(string $default = ''): string
+    function dreferer(mixed $default = ''): string
     {
-        $raw = (string) ($_SERVER['HTTP_REFERER'] ?? '');
+        $raw = trim((string) ($_SERVER['HTTP_REFERER'] ?? ''));
+        if ($raw !== '' && preg_match('/^https?:\/\//i', $raw) === 1) {
+            $parsed = parse_url($raw);
+            $siteParsed = parse_url((string) ($GLOBALS['_G']['siteurl'] ?? ''));
+            $refHost = strtolower((string) ($parsed['host'] ?? ''));
+            $siteHost = strtolower((string) ($siteParsed['host'] ?? ''));
+            $refPort = (int) ($parsed['port'] ?? 0);
+            $sitePort = (int) ($siteParsed['port'] ?? 0);
+            if ($refHost !== '' && $siteHost !== '' && $refHost === $siteHost && $refPort === $sitePort) {
+                $path = (string) ($parsed['path'] ?? '/');
+                $query = isset($parsed['query']) && $parsed['query'] !== '' ? ('?' . $parsed['query']) : '';
+                $raw = $path . $query;
+            }
+        }
         $safe = $raw !== '' ? moiradi_sanitize_redirect_url($raw) : null;
         if ($safe !== null) {
             return $safe;
         }
-        return $default !== '' ? $default : '/';
-    }
-}
-
-if (!function_exists('daddslashes')) {
-    /**
-     * @param string|array<mixed> $string
-     * @return string|array<mixed>
-     */
-    function daddslashes(string|array $string, int $force = 1): string|array
-    {
-        if (is_array($string)) {
-            $out = [];
-            foreach ($string as $k => $v) {
-                $out[$k] = is_string($v) || is_array($v) ? daddslashes($v, $force) : $v;
-            }
-            return $out;
-        }
-        return addslashes($string);
+        $fallback = (string) ($default ?? '');
+        return $fallback !== '' ? $fallback : '/';
     }
 }
 
@@ -1161,48 +1189,43 @@ if (!function_exists('getuserprofile')) {
     }
 }
 
-if (!function_exists('makecreditlog')) {
+if (!function_exists('moiradi_makecreditlog')) {
     /**
-     * @param array<string, mixed> $log
-     * @param array<string, mixed> $otherinfo
+     * @param mixed $log
+     * @param mixed $otherinfo
      * @return array<string, mixed>
      */
-    function makecreditlog(array $log, array $otherinfo = []): array
+    function moiradi_makecreditlog(mixed $log, mixed $otherinfo = []): array
     {
+        if (function_exists('makecreditlog')) {
+            /** @var array<string, mixed> $res */
+            $res = makecreditlog(is_array($log) ? $log : [], is_array($otherinfo) ? $otherinfo : []);
+            return $res;
+        }
+        $row = is_array($log) ? $log : [];
         return array_merge([
             'operation' => '',
-            'optype' => (string) ($log['title'] ?? '积分变动'),
-            'title' => (string) ($log['title'] ?? '积分变动'),
-            'credit' => (string) ($log['credit'] ?? ''),
-            'opinfo' => (string) ($log['text'] ?? ''),
-            'text' => (string) ($log['text'] ?? ''),
-            'dateline' => (string) ($log['dateline'] ?? ''),
-        ], $log);
+            'optype' => (string) ($row['title'] ?? '积分变动'),
+            'title' => (string) ($row['title'] ?? '积分变动'),
+            'credit' => (string) ($row['credit'] ?? ''),
+            'opinfo' => (string) ($row['text'] ?? ''),
+            'text' => (string) ($row['text'] ?? ''),
+            'dateline' => (string) ($row['dateline'] ?? ''),
+        ], $row);
     }
 }
 
-if (!function_exists('dimplode')) {
-    /** @param array<mixed> $array */
-    function dimplode(array $array): string
+if (!function_exists('moiradi_allowverify')) {
+    function moiradi_allowverify(): bool
     {
-        if ($array === []) {
-            return '0';
-        }
-        return "'" . implode("','", array_map(static fn (mixed $v): string => addslashes((string) $v), $array)) . "'";
+        return function_exists('allowverify') ? (bool) allowverify() : false;
     }
 }
 
-if (!function_exists('allowverify')) {
-    function allowverify(): bool
+if (!function_exists('moiradi_ckfollow')) {
+    function moiradi_ckfollow(mixed $uid = 0): bool
     {
-        return false;
-    }
-}
-
-if (!function_exists('ckfollow')) {
-    function ckfollow(int $uid): bool
-    {
-        return false;
+        return function_exists('ckfollow') ? (bool) ckfollow((int) $uid) : false;
     }
 }
 
@@ -1230,24 +1253,29 @@ if (!function_exists('checkmobile')) {
 }
 
 if (!function_exists('getcookie')) {
-    function getcookie(string $key): string
+    function getcookie(mixed $key): string
     {
-        $cookies = $GLOBALS['_G']['cookie'] ?? null;
-        if (is_array($cookies) && isset($cookies[$key])) {
-            return (string) $cookies[$key];
+        $k = (string) ($key ?? '');
+        if ($k === '') {
+            return '';
         }
-        return isset($_COOKIE[$key]) ? (string) $_COOKIE[$key] : '';
+        $cookies = $GLOBALS['_G']['cookie'] ?? null;
+        if (is_array($cookies) && isset($cookies[$k])) {
+            return (string) $cookies[$k];
+        }
+        return isset($_COOKIE[$k]) ? (string) $_COOKIE[$k] : '';
     }
 }
 
 if (!function_exists('getuserbyuid')) {
     /** @return array<string, mixed> */
-    function getuserbyuid(int $uid, int $fetchArchive = 0): array
+    function getuserbyuid(mixed $uid, mixed $fetchArchive = 0): array
     {
-        if ($uid <= 0 || !class_exists('DB', false) || DB::object() === null) {
+        $safeUid = is_numeric($uid) ? (int) $uid : 0;
+        if ($safeUid <= 0 || !class_exists('DB', false) || DB::object() === null) {
             return [];
         }
-        return DB::fetch_first('SELECT uid, username, groupid, adminid FROM %t WHERE uid=%d', ['common_member', $uid]);
+        return DB::fetch_first('SELECT uid, username, groupid, adminid FROM %t WHERE uid=%d', ['common_member', $safeUid]);
     }
 }
 
@@ -1278,8 +1306,12 @@ if (!function_exists('authcode')) {
     /**
      * Discuz! X3.5 reversible RC4+MD5 `authcode()` helper for legacy plugin data.
      */
-    function authcode(string $string, string $operation = 'DECODE', string $key = '', int $expiry = 0): string
+    function authcode(mixed $string, mixed $operation = 'DECODE', mixed $key = '', mixed $expiry = 0): string
     {
+        $string = (string) ($string ?? '');
+        $operation = (string) ($operation ?? 'DECODE');
+        $key = (string) ($key ?? '');
+        $expiry = (int) $expiry;
         $ckeyLength = 4;
         $authKey = $key !== '' ? $key : (string) ($GLOBALS['_G']['config']['security']['authkey'] ?? 'moiradi-compat');
         $keyMd5 = md5($authKey);
@@ -1331,7 +1363,7 @@ if (!function_exists('authcode')) {
 }
 
 if (!function_exists('censormod')) {
-    function censormod(string $message): bool
+    function censormod(mixed $message): bool
     {
         return false;
     }

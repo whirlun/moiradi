@@ -120,6 +120,17 @@ final class DiscuzShim
         $tsPluginHooks = is_array($envelope['tsPluginHooks'] ?? null) ? $envelope['tsPluginHooks'] : [];
         $tablePrefix = getenv('LEGACY_TABLE_PREFIX') ?: 'pre_';
 
+        // Compute full Discuz! `$_G['siteurl']` (`http(s)://<host>/`) so client-side `hostconvert()` in
+        // `common.js`/`ajax.js` never concatenates `'/' + '/path'` into a cross-origin protocol-relative URL.
+        $reqHeaders = is_array($req['headers'] ?? null) ? $req['headers'] : [];
+        $rawProto = strtolower(trim((string) ($reqHeaders['x-forwarded-proto'] ?? 'http')));
+        $scheme = $rawProto === 'https' ? 'https' : 'http';
+        $rawHost = trim((string) ($reqHeaders['host'] ?? ''));
+        $siteUrl = ($rawHost !== '' && preg_match('/^[a-zA-Z0-9._-]+(?::\d{1,5})?$/', $rawHost) === 1)
+            ? ($scheme . '://' . $rawHost . '/')
+            : '/';
+        $isInvisible = ($cookies['dz_invisible'] ?? '') === '1' ? 1 : 0;
+
         $G = [
             'uid' => $uid,
             'username' => $username,
@@ -132,8 +143,8 @@ final class DiscuzShim
             'timenow' => ['time' => gmdate('Y-m-d H:i'), 'offset' => '+0'],
             'charset' => 'utf-8',
             'siteroot' => '/',
-            'siteurl' => '/',
-            'scheme' => 'http',
+            'siteurl' => $siteUrl,
+            'scheme' => $scheme,
             'currenturl_encode' => rawurlencode((string) ($req['url'] ?? '/')),
             'dynamicurl' => '',
             'inajax' => $isAjax ? 1 : 0,
@@ -158,8 +169,9 @@ final class DiscuzShim
             'setting' => [
                 'bbname' => 'Moiradi',
                 'sitename' => 'Moiradi',
-                'siteurl' => '/',
+                'siteurl' => $siteUrl,
                 'version' => 'X3.5',
+                'regname' => 'register',
                 'reglinkname' => '立即注册',
                 'anonymoustext' => '匿名',
                 'homepagestyle' => 0,
@@ -282,6 +294,10 @@ final class DiscuzShim
                 'freeze' => 0,
                 'groupexpiry' => 0,
                 'timeoffset' => '9999',
+                'invisible' => $isInvisible,
+            ],
+            'session' => [
+                'invisible' => $isInvisible,
             ],
             'forum' => [],
             'thread' => [],
@@ -306,6 +322,7 @@ final class DiscuzShim
         $_SERVER['REQUEST_METHOD'] = strtoupper((string) ($req['method'] ?? 'GET'));
         $_SERVER['REQUEST_URI'] = (string) ($req['url'] ?? '/');
         $_SERVER['REMOTE_ADDR'] = $clientIp;
+        $_SERVER['HTTP_REFERER'] = (string) ($reqHeaders['referer'] ?? '');
 
         foreach (array_merge($query, $postData) as $gpKey => $gpVal) {
             if (is_string($gpKey) && preg_match('/^[a-zA-Z0-9_]+$/', $gpKey) === 1) {
@@ -532,6 +549,16 @@ final class DiscuzShim
                 'sideEffects' => $collector->toArray(),
             ];
         }
+        if ($script === 'forum' && $mod === 'ajax') {
+            return [
+                'ok' => true,
+                'status' => 200,
+                'contentType' => 'text/xml; charset=utf-8',
+                'headers' => new stdClass(),
+                'body' => '<?xml version="1.0" encoding="utf-8"?><root><![CDATA[]]></root>',
+                'sideEffects' => $collector->toArray(),
+            ];
+        }
         if ($script === 'forum' && $mod === 'post') {
             $fid = max(0, (int) ($queryMap['fid'] ?? 0));
             $tid = max(0, (int) ($queryMap['tid'] ?? 0));
@@ -539,8 +566,8 @@ final class DiscuzShim
             $isAjaxReq = (int) ($G['inajax'] ?? 0) === 1;
             $isReply = $action === 'reply' && $tid > 0;
             $formAction = $isReply
-                ? '/forum.php?mod=post&amp;action=reply&amp;fid=' . $fid . '&amp;tid=' . $tid . '&amp;replysubmit=yes&amp;inajax=1'
-                : '/forum.php?mod=post&amp;action=newthread&amp;fid=' . $fid . '&amp;topicsubmit=yes&amp;inajax=1';
+                ? 'forum.php?mod=post&amp;action=reply&amp;fid=' . $fid . '&amp;tid=' . $tid . '&amp;replysubmit=yes&amp;inajax=1'
+                : 'forum.php?mod=post&amp;action=newthread&amp;fid=' . $fid . '&amp;topicsubmit=yes&amp;inajax=1';
             $nativeFallback = $isReply ? '/t/' . $tid : ($fid > 0 ? '/f/' . $fid . '/new' : '/');
             $subjectRow = $isReply
                 ? ''
@@ -740,6 +767,14 @@ final class DiscuzShim
                 include $__filePath;
             }
         };
+        // Provide standard Discuz! `$searchparams` default so `#scbar_form` submits via GET with query
+        // params (`search.php?mod=forum&searchsubmit=yes&srchtxt=...`), keeping `_blank` popups & reloads intact.
+        if (!isset($templateVars['searchparams'])) {
+            $templateVars['searchparams'] = [
+                'url' => 'search.php',
+                'params' => ['mod' => 'forum', 'searchsubmit' => 'yes'],
+            ];
+        }
         $GLOBALS['_G'] = $G;
         ob_start();
         try {

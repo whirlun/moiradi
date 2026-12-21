@@ -1002,6 +1002,43 @@ XML);
         'style' => ['styleId' => 1, 'isMobile' => false, 'isAjax' => false],
     ], new SideEffectCollector(), $plugRoot);
     assert($postMergeRes['ok'] === true && $postMergeRes['body'] === 'got:alice', 'Expected POST fields merged into $_GET and null-safe dsetcookie');
+
+    // SITEURL computed from validated Host header, HTTP_REFERER hydrated for dreferer(), regname='register',
+    // forum/ajax checkpostrule returns 200 XML, null-safe multi(), and rssforumperm() template rewrite
+    $hydratedHostG = DiscuzShim::hydrateGlobals([
+        'auth' => ['userId' => 1, 'username' => 'admin', 'primaryRoleId' => 1, 'adminRole' => 1, 'formhash' => 'a1b2c3d4', 'sessionId' => 's1', 'clientIp' => '127.0.0.1'],
+        'request' => [
+            'method' => 'GET',
+            'url' => '/plugin.php?id=demo_checkin',
+            'script' => 'plugin',
+            'mod' => 'index',
+            'query' => [],
+            'headers' => ['host' => 'localhost:3100', 'referer' => 'http://localhost:3100/plugin.php?id=demo_checkin'],
+            'cookies' => ['dz_invisible' => '1'],
+        ],
+        'style' => ['styleId' => 1, 'isMobile' => false, 'isAjax' => false],
+    ], new SideEffectCollector(), $plugRoot);
+    assert($hydratedHostG['siteurl'] === 'http://localhost:3100/', 'Expected full siteurl from validated Host header');
+    assert($hydratedHostG['setting']['regname'] === 'register', 'Expected regname=register in setting');
+    assert(($hydratedHostG['session']['invisible'] ?? 0) === 1, 'Expected dz_invisible cookie hydrated into session.invisible');
+    assert(dreferer('/') === '/plugin.php?id=demo_checkin', 'Expected dreferer() to preserve hydrated HTTP_REFERER path');
+
+    $ajaxRuleRes = DiscuzShim::dispatch('render-template', [
+        'auth' => ['userId' => 1, 'username' => 'admin', 'primaryRoleId' => 1, 'adminRole' => 1, 'formhash' => 'a1b2c3d4', 'sessionId' => 's1', 'clientIp' => '127.0.0.1'],
+        'request' => ['method' => 'GET', 'url' => '/forum.php?mod=ajax&action=checkpostrule&inajax=yes', 'script' => 'forum', 'mod' => 'ajax', 'query' => ['action' => 'checkpostrule'], 'headers' => [], 'cookies' => []],
+        'style' => ['styleId' => 1, 'isMobile' => false, 'isAjax' => true],
+    ], new SideEffectCollector(), $plugRoot);
+    assert($ajaxRuleRes['ok'] === true && $ajaxRuleRes['status'] === 200 && str_contains((string) $ajaxRuleRes['body'], '<root><![CDATA[]]></root>'), 'Expected 200 XML for forum/ajax checkpostrule');
+
+    assert(multi(null, 20, 1, 'plugin.php?id=demo') === '', 'Expected multi() to accept null num without TypeError');
+    assert(dstrlen(null) === 0 && strexists(null, 'a') === false && dimplode(null) === '0', 'Expected PHP 5-7 null-safe shim helpers');
+    assert(getuserbyuid(null) === [] && getcookie(null) === '' && authcode(null, 'DECODE') === '' && censormod(null) === false, 'Expected widened mixed signatures on hot Discuz shims');
+    assert(str_ends_with(libfile('function/cache'), '/libfile_noop.php') && str_ends_with(libfile('function/plugin'), '/libfile_noop.php'), 'Expected libfile(function/cache|plugin) to resolve to safe no-op stub');
+    $compiledOptHelpers = TemplateCompiler::compileSource('<!--{if rssforumperm($_G[forum]) && allowverify() && ckfollow(1)}--><!--{eval showstars(3); $bg = getreplybg(); $cl = makecreditlog(array());}--><!--{/if}-->');
+    foreach (['moiradi_rssforumperm(', 'moiradi_allowverify(', 'moiradi_ckfollow(', 'moiradi_showstars(', 'moiradi_getreplybg(', 'moiradi_makecreditlog('] as $wrapped) {
+        assert(str_contains($compiledOptHelpers, $wrapped), 'Expected optional-library helper wrapped as ' . $wrapped);
+    }
+    assert(moiradi_rssforumperm([]) === true && moiradi_getreplybg('') === '' && moiradi_allowverify() === false && moiradi_ckfollow(1) === false, 'Expected moiradi_* template wrappers to return safe defaults');
 } finally {
     DB::init(null, 'pre_');
     $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($plugRoot, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
