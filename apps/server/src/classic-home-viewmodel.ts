@@ -146,6 +146,8 @@ export async function buildClassicHomeViewModel(input: {
     ac: rawAc,
     op: rawOp,
     saved: rawSaved,
+    pwerror: rawPwError,
+    avatarerror: rawAvatarError,
     do: rawDo,
     uid: rawUid,
     username: rawUsername,
@@ -205,6 +207,40 @@ export async function buildClassicHomeViewModel(input: {
 
     // 1b. Avatar Settings (`home.php?mod=spacecp&ac=avatar`)
     if (ac === 'avatar') {
+      const existingSetting =
+        typeof baseSetting === 'object' && baseSetting !== null
+          ? (baseSetting as Record<string, unknown>)
+          : {};
+      const { pluginhooks: rawExistingHooks } = existingSetting;
+      const existingHooks =
+        typeof rawExistingHooks === 'object' && rawExistingHooks !== null
+          ? (rawExistingHooks as Record<string, unknown>)
+          : {};
+      let avatarNotice = '';
+      if (rawSaved === '1') {
+        avatarNotice =
+          '<p class="tbms mtm" style="color:#2b7acd;margin-bottom:10px;">头像已更新。</p>';
+      } else if (rawAvatarError) {
+        const errText =
+          rawAvatarError === 'type'
+            ? '头像文件必须为 PNG、JPEG、GIF 或 WebP 图片。'
+            : rawAvatarError === 'upload'
+              ? '头像上传失败，请检查文件大小后重试。'
+              : '请选择图片文件或输入有效的头像链接（https:// 或 / 开头）。';
+        avatarNotice = `<p class="tbms tbms_r mtm" style="color:#c00;margin-bottom:10px;">${errText}</p>`;
+      }
+      const avatarUploadWidget = `${avatarNotice}<div class="bm bw0" style="padding:10px 0 14px;border-bottom:1px dashed #CDCDCD;margin-bottom:12px;">
+<form id="moiradi_classic_avatar_form" method="post" action="home.php?mod=spacecp&amp;ac=avatar" autocomplete="off">
+<input type="hidden" name="avatarDataBase64" id="moiradi_avatar_b64" value="" />
+<input type="hidden" name="avatarFilename" id="moiradi_avatar_fname" value="" />
+<table cellspacing="0" cellpadding="0" class="tfm">
+<tr><th><label for="moiradi_avatar_file">上传本地图片</label></th><td><input type="file" id="moiradi_avatar_file" accept="image/png,image/jpeg,image/gif,image/webp" /><p class="d">支持 PNG / JPEG / GIF / WebP，选择图片后点击保存即可更新头像。</p></td></tr>
+<tr><th><label for="moiradi_avatar_url">或输入头像链接</label></th><td><input type="text" name="avatarUrl" id="moiradi_avatar_url" class="px" placeholder="https://example.com/avatar.png" /></td></tr>
+<tr><th>&nbsp;</th><td><button type="submit" id="moiradi_avatar_submit" class="pn pnc"><strong>保存头像</strong></button> <button type="submit" name="avatarReset" value="1" class="pn" style="margin-left:8px;"><span>恢复默认头像</span></button></td></tr>
+</table>
+</form>
+<script type="text/javascript">(function(){var f=document.getElementById('moiradi_avatar_file'),b=document.getElementById('moiradi_avatar_b64'),n=document.getElementById('moiradi_avatar_fname');if(!f||!b||!n)return;f.addEventListener('change',function(){var file=f.files&&f.files[0];if(!file){b.value='';n.value='';return;}n.value=file.name||'avatar.png';var r=new FileReader();r.onload=function(){var res=typeof r.result==='string'?r.result:'';var idx=res.indexOf(',');b.value=idx>=0?res.slice(idx+1):'';};r.readAsDataURL(file);});})();</script>
+</div>`;
       return {
         template: 'home/spacecp_avatar',
         navtitle: '修改头像',
@@ -216,7 +252,16 @@ export async function buildClassicHomeViewModel(input: {
           username: auth.username || '游客',
         },
         GET: { ac: 'avatar' },
-        G: baseG,
+        G: {
+          ...baseG,
+          setting: {
+            ...existingSetting,
+            pluginhooks: {
+              ...existingHooks,
+              spacecp_avatar_top: avatarUploadWidget,
+            },
+          },
+        },
       };
     }
 
@@ -607,6 +652,34 @@ export async function buildClassicHomeViewModel(input: {
       allowitems = ['displayName', 'bio', 'location', 'website', 'sightml'];
     }
 
+    let passwordBanner = '';
+    if (operation === 'password') {
+      if (rawSaved === '1') {
+        passwordBanner =
+          '<div class="bm bw0" style="margin:8px 0;padding:10px 14px;background:#eef7ff;border:1px solid #b8d8f8;color:#1b5e9e;"><strong>密码已成功修改。</strong></div>';
+      } else if (rawPwError) {
+        const pwErrMap: Record<string, string> = {
+          empty: '请输入原密码和新密码。',
+          mismatch: '两次输入的新密码不一致，请重新输入。',
+          weak: '新密码长度至少为 8 位，请重新输入。',
+          invalid: '原密码不正确，请检查后重试。',
+          unavailable: '当前环境暂不支持在线修改密码。',
+        };
+        const pwErrText = pwErrMap[rawPwError] ?? '密码修改失败，请稍后重试。';
+        passwordBanner = `<div class="bm bw0" style="margin:8px 0;padding:10px 14px;background:#fff1f0;border:1px solid #ffa39e;color:#cf1322;"><strong>${pwErrText}</strong></div>`;
+      }
+    }
+    const existingSettingForProfile =
+      typeof baseSetting === 'object' && baseSetting !== null
+        ? (baseSetting as Record<string, unknown>)
+        : {};
+    const { pluginhooks: rawHooksForProfile } = existingSettingForProfile;
+    const existingHooksForProfile =
+      typeof rawHooksForProfile === 'object' && rawHooksForProfile !== null
+        ? (rawHooksForProfile as Record<string, unknown>)
+        : {};
+    const { global_header: prevGlobalHeader } = existingHooksForProfile;
+
     return {
       template: 'home/spacecp_profile',
       navtitle: operation === 'password' ? '密码安全' : '设置',
@@ -633,6 +706,17 @@ export async function buildClassicHomeViewModel(input: {
       GET: { ac: 'profile', op: operation },
       G: {
         ...baseG,
+        setting: {
+          ...existingSettingForProfile,
+          ...(passwordBanner
+            ? {
+                pluginhooks: {
+                  ...existingHooksForProfile,
+                  global_header: `${String(prevGlobalHeader ?? '')}${passwordBanner}`,
+                },
+              }
+            : {}),
+        },
         group: {
           ...((baseGroup as Record<string, unknown> | undefined) ?? {}),
           maxsigsize: 200,
@@ -708,23 +792,40 @@ export async function buildClassicHomeViewModel(input: {
           }
         } else if (filter !== 'announcepm') {
           for (const c of convs.items) {
+            if (c.isMuted) continue;
             const peerId = peerByConvId.get(c.id) ?? c.creatorId;
             const peerProf = profiles.get(peerId);
             const peerLabel = peerProf?.username ?? (c.subject || `对话 #${c.id}`);
+            let lastSummary = c.subject || `与 ${peerLabel} 的私信对话`;
+            let lastAuthorId = c.creatorId;
+            let totalMsgs = Math.max(1, c.unreadCount);
+            try {
+              const latest = await dmService.listMessages(c.id, auth.userId, 1, 50);
+              if (latest.items.length > 0) {
+                const lastMsg = latest.items[latest.items.length - 1];
+                if (lastMsg) {
+                  lastSummary = escapeHtml(lastMsg.body.slice(0, 120));
+                  lastAuthorId = lastMsg.senderId;
+                }
+                totalMsgs = latest.total;
+              }
+            } catch {
+              // Keep fallback summary
+            }
             pmList.push({
               plid: c.id,
               pmtype: c.type === 'group' ? 2 : 1,
               touid: peerId,
               tousername: peerLabel,
               subject: c.subject || peerLabel,
-              lastauthorid: c.creatorId,
+              lastauthorid: lastAuthorId,
               lastauthor: peerLabel,
-              lastsummary: c.subject || `与 ${peerLabel} 的私信对话`,
+              lastsummary: lastSummary,
               lastdateline: toUnixSec(c.lastMessageAt),
               isnew: c.unreadCount > 0 ? 1 : 0,
-              pmnum: Math.max(1, c.unreadCount),
+              pmnum: totalMsgs,
               members: 2,
-              daterange: 3,
+              daterange: 0,
             });
           }
         }
@@ -759,7 +860,7 @@ export async function buildClassicHomeViewModel(input: {
       touid: viewTouid,
       tousername: viewTousername,
       type: 0,
-      daterange: 3,
+      daterange: subop === 'view' && viewTouid > 0 ? 0 : 3,
       count: pmList.length,
       multi: '',
       GET: { do: 'pm', filter, subop },

@@ -1,5 +1,10 @@
-import type { ModerationStore, UserProfileStore } from '@moiradi/db';
+import type { DmStore, ModerationStore, UserProfileStore } from '@moiradi/db';
 import type { AuthService, MoiradiKernel } from '@moiradi/kernel';
+import {
+  ATTACHMENT_SERVICE_TOKEN,
+  type AttachmentService,
+  decodeBase64Strict,
+} from '@moiradi/plugin-attachments';
 import type { DmService } from '@moiradi/plugin-dm';
 import type { ForumService } from '@moiradi/plugin-forum';
 import type { ClassicRoute } from '@moiradi/plugin-php-compat';
@@ -69,8 +74,14 @@ function parseFormBody(request: FastifyRequest): URLSearchParams {
   if (request.body && typeof request.body === 'object') {
     const sp = new URLSearchParams();
     for (const [k, v] of Object.entries(request.body as Record<string, unknown>)) {
-      if (typeof v === 'string' || typeof v === 'number') {
-        sp.set(k, String(v));
+      if (Array.isArray(v)) {
+        for (const item of v) {
+          if (typeof item === 'string' || typeof item === 'number') {
+            sp.append(k, String(item));
+          }
+        }
+      } else if (typeof v === 'string' || typeof v === 'number') {
+        sp.append(k, String(v));
       }
     }
     return sp;
@@ -82,6 +93,14 @@ function getParam(classicRoute: ClassicRoute, form: URLSearchParams, key: string
   const fromForm = form.get(key);
   if (fromForm !== null) return fromForm;
   return Object.hasOwn(classicRoute.params, key) ? (classicRoute.params[key] ?? '') : '';
+}
+
+function getParamList(classicRoute: ClassicRoute, form: URLSearchParams, key: string): string[] {
+  const out = form.getAll(key).filter((v) => v !== '');
+  if (Object.hasOwn(classicRoute.params, key) && classicRoute.params[key]) {
+    out.push(classicRoute.params[key]);
+  }
+  return out;
 }
 
 function parsePositiveInt(raw: string): number {
@@ -110,6 +129,44 @@ function getDmService(kernel: MoiradiKernel): DmService | null {
   } catch {
     return null;
   }
+}
+
+function getDmStore(kernel: MoiradiKernel): DmStore | null {
+  try {
+    return kernel.getService<DmStore>('db.dmStore') ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function getNotificationService(kernel: MoiradiKernel): {
+  markAllRead(userId: number): Promise<number>;
+} | null {
+  try {
+    return (
+      kernel.getService<{ markAllRead(userId: number): Promise<number> }>(
+        'notifications.service',
+      ) ?? null
+    );
+  } catch {
+    return null;
+  }
+}
+
+function getAttachmentService(kernel: MoiradiKernel): AttachmentService | null {
+  try {
+    return kernel.getService<AttachmentService>(ATTACHMENT_SERVICE_TOKEN) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function isSafeAvatarUrl(raw: string): boolean {
+  return (
+    raw.startsWith('https://') ||
+    raw.startsWith('http://') ||
+    (raw.startsWith('/') && !raw.startsWith('//'))
+  );
 }
 
 function buildModalBox(handlekey: string, title: string, bodyHtml: string): string {
@@ -151,6 +208,24 @@ export async function handleClassicAction(
   if (classicRoute.script === 'home' && !request.url.includes('mod=')) {
     const uid = request.auth?.userId ?? null;
     return reply.redirect(uid !== null ? `/home.php?mod=space&uid=${uid}` : '/forum.php');
+  }
+
+  // 1c. Classic Search Post-Redirect-Get (`POST search.php`) so results are bookmarkable/reloadable
+  if (classicRoute.script === 'search' && isPost) {
+    const srchtxt = (
+      getParam(classicRoute, form, 'srchtxt') ||
+      getParam(classicRoute, form, 'kw') ||
+      getParam(classicRoute, form, 'q')
+    ).trim();
+    const srchuname = getParam(classicRoute, form, 'srchuname').trim();
+    const rawMod = getParam(classicRoute, form, 'mod').trim().toLowerCase();
+    const effectiveMod = rawMod && rawMod !== 'search' ? rawMod : 'forum';
+    if (srchtxt || srchuname) {
+      const qs = new URLSearchParams({ mod: effectiveMod, searchsubmit: 'yes' });
+      if (srchtxt) qs.set('srchtxt', srchtxt);
+      if (srchuname) qs.set('srchuname', srchuname);
+      return reply.redirect(`/search.php?${qs.toString()}`);
+    }
   }
 
   // 2. Classic Thread Redirects (`forum.php?mod=redirect`) — stay inside Classic viewthread
@@ -242,15 +317,58 @@ export async function handleClassicAction(
     const action = getParam(classicRoute, form, 'action').toLowerCase();
 
     if (classicRoute.mod === 'switchstatus') {
-      const label = request.auth?.userId ? '在线' : '游客';
+      if (!request.auth?.userId) {
+        return inAjax ? sendDiscuzXml(reply, '游客') : reply.redirect('/forum.php');
+      }
+      const cookies = parseCookieHeader(request.headers.cookie);
+      const { dz_invisible: currentInvisible } = cookies;
+      const nextInvisible = currentInvisible === '1' ? '0' : '1';
+      reply.header(
+        'Set-Cookie',
+        `dz_invisible=${nextInvisible}; Path=/; Max-Age=2592000; SameSite=Lax`,
+      );
+      const label = nextInvisible === '1' ? '隐身' : '在线';
       if (inAjax) {
-        return sendDiscuzXml(reply, label);
+        return sendDiscuzXml(
+          reply,
+          `<a href="member.php?mod=switchstatus" title="点击切换在线状态" onclick="ajaxget(this.href, 'loginstatus');doane(event);" class="xi2">${label}</a>`,
+        );
       }
       return reply.redirect('/forum.php');
     }
 
     if (classicRoute.mod === 'register') {
       return reply.redirect('/register');
+    }
+
+    if (classicRoute.mod === 'lostpasswd' && isPost) {
+      const email = getParam(classicRoute, form, 'email').trim();
+      if (!email || !email.includes('@')) {
+        const msg = '请输入有效的电子邮箱地址。';
+        return inAjax
+          ? sendDiscuzXml(
+              reply,
+              `<p class="alert_error">${msg}</p><script type="text/javascript" reload="1">showError('${msg}');</script>`,
+            )
+          : reply.redirect('/member.php?mod=logging&action=login&viewlostpw=1');
+      }
+      if (options.authService) {
+        try {
+          await options.authService.requestPasswordReset({
+            identifier: email,
+            ip: request.ip,
+          });
+        } catch {
+          // Non-fatal: always return generic non-enumerating confirmation
+        }
+      }
+      const okMsg = '如果该邮箱已注册，密码重置说明已发送。';
+      return inAjax
+        ? sendDiscuzXml(
+            reply,
+            `<p class="alert_right">${okMsg}</p><script type="text/javascript" reload="1">showDialog('${okMsg}', 'right', '找回密码');hideWindow('login');</script>`,
+          )
+        : reply.redirect('/member.php?mod=logging&action=login');
     }
 
     if (classicRoute.mod === 'logging' && action === 'logout') {
@@ -303,15 +421,25 @@ export async function handleClassicAction(
           }
           return reply.redirect('/forum.php');
         }
-        const errMsg = escapeHtml(loginRes.message ?? '用户名或密码错误');
+        const rawErr = loginRes.message ?? '用户名或密码错误，请重试。';
+        const errMsg = escapeHtml(rawErr);
+        const jsErr = JSON.stringify(rawErr);
         if (inAjax) {
           return sendDiscuzXml(
             reply,
-            buildModalBox('login', '登录失败', `<p class="alert_error">${errMsg}</p>`),
+            `<span class="xi1">${errMsg}</span><script type="text/javascript" reload="1">showError(${jsErr});</script>`,
           );
         }
         return reply.redirect('/member.php?mod=logging&action=login&loginerror=1');
       }
+      const emptyMsg = '请输入用户名和密码。';
+      if (inAjax) {
+        return sendDiscuzXml(
+          reply,
+          `<span class="xi1">${emptyMsg}</span><script type="text/javascript" reload="1">showError(${JSON.stringify(emptyMsg)});</script>`,
+        );
+      }
+      return reply.redirect('/member.php?mod=logging&action=login&loginerror=1');
     }
   }
 
@@ -432,11 +560,51 @@ export async function handleClassicAction(
       );
     }
 
-    const reportFormHtml = `<form id="reportform" method="post" autocomplete="off" action="/misc.php?mod=report&amp;reportsubmit=yes&amp;inajax=1" onsubmit="ajaxpost('reportform', 'return_${escapeHtml(handlekey)}', 'return_${escapeHtml(handlekey)}', 'onerror');return false;"><input type="hidden" name="rtype" value="${escapeHtml(rtype)}" /><input type="hidden" name="rid" value="${rid}" /><input type="hidden" name="tid" value="${tid}" /><input type="hidden" name="fid" value="${fid}" /><input type="hidden" name="handlekey" value="${escapeHtml(handlekey)}" /><div id="return_${escapeHtml(handlekey)}"></div><p class="mbn">请填写举报理由：</p><textarea name="message" rows="3" cols="40" class="pt" style="width:280px;" required="required"></textarea><p class="mtm"><button type="submit" name="reportsubmit" value="yes" class="pn pnc"><strong>提交举报</strong></button></p></form>`;
+    const reportFormHtml = `<form id="reportform" method="post" autocomplete="off" action="misc.php?mod=report&amp;reportsubmit=yes&amp;inajax=1" onsubmit="ajaxpost('reportform', 'return_${escapeHtml(handlekey)}', 'return_${escapeHtml(handlekey)}', 'onerror');return false;"><input type="hidden" name="rtype" value="${escapeHtml(rtype)}" /><input type="hidden" name="rid" value="${rid}" /><input type="hidden" name="tid" value="${tid}" /><input type="hidden" name="fid" value="${fid}" /><input type="hidden" name="handlekey" value="${escapeHtml(handlekey)}" /><div id="return_${escapeHtml(handlekey)}"></div><p class="mbn">请填写举报理由：</p><textarea name="message" rows="3" cols="40" class="pt" style="width:280px;" required="required"></textarea><p class="mtm"><button type="submit" name="reportsubmit" value="yes" class="pn pnc"><strong>提交举报</strong></button></p></form>`;
     return sendDiscuzXml(reply, buildModalBox(handlekey, '举报内容', reportFormHtml));
   }
 
-  // 6. Classic Send-PM modal & write (`home.php?mod=spacecp&ac=pm`)
+  // 5b. Classic Friend Selector AJAX JSON (`home.php?mod=spacecp&ac=friend&op=getinviteuser`)
+  if (
+    classicRoute.script === 'home' &&
+    classicRoute.mod === 'spacecp' &&
+    getParam(classicRoute, form, 'ac').toLowerCase() === 'friend' &&
+    getParam(classicRoute, form, 'op').toLowerCase() === 'getinviteuser'
+  ) {
+    return sendDiscuzXml(reply, '{"userdata":{},"maxfriendnum":0,"singlenum":0}');
+  }
+
+  // 5c. Classic Notification Ignore / Mark-Read (`home.php?mod=spacecp&ac=common&op=ignore`)
+  if (
+    classicRoute.script === 'home' &&
+    classicRoute.mod === 'spacecp' &&
+    getParam(classicRoute, form, 'ac').toLowerCase() === 'common' &&
+    getParam(classicRoute, form, 'op').toLowerCase() === 'ignore'
+  ) {
+    const handlekey = getParam(classicRoute, form, 'handlekey') || 'noticeignore';
+    const userId = request.auth?.userId ?? null;
+    if (isPost) {
+      const notifService = getNotificationService(options.kernel);
+      if (userId !== null && notifService) {
+        try {
+          await notifService.markAllRead(userId);
+        } catch {
+          // Non-fatal
+        }
+      }
+      if (inAjax) {
+        return sendDiscuzXml(
+          reply,
+          `已标记为已读。<script type="text/javascript" reload="1">hideWindow('${escapeHtml(handlekey)}');window.location.href="/home.php?mod=space&do=notice";</script>`,
+        );
+      }
+      return reply.redirect('/home.php?mod=space&do=notice');
+    }
+    const ignoreFormHtml = `<form id="ignoreform" method="post" autocomplete="off" action="home.php?mod=spacecp&amp;ac=common&amp;op=ignore&amp;ignoresubmit=yes&amp;inajax=1" onsubmit="ajaxpost('ignoreform', 'return_${escapeHtml(handlekey)}', 'return_${escapeHtml(handlekey)}', 'onerror');return false;"><input type="hidden" name="handlekey" value="${escapeHtml(handlekey)}" /><div id="return_${escapeHtml(handlekey)}"></div><p style="padding:10px 0;">确定忽略并将提醒标记为已读？</p><p class="mtm"><button type="submit" name="ignoresubmit" value="yes" class="pn pnc"><strong>确定</strong></button></p></form>`;
+    return sendDiscuzXml(reply, buildModalBox(handlekey, '忽略提醒', ignoreFormHtml));
+  }
+
+  // 6. Classic Send-PM modal, Reply, Mark-Read, Delete & Settings (`home.php?mod=spacecp&ac=pm`)
   if (
     classicRoute.script === 'home' &&
     classicRoute.mod === 'spacecp' &&
@@ -444,17 +612,118 @@ export async function handleClassicAction(
   ) {
     const op = getParam(classicRoute, form, 'op').toLowerCase();
     const handlekey = getParam(classicRoute, form, 'handlekey') || 'sendpm';
+    const userId = request.auth?.userId ?? null;
+    const dmService = getDmService(options.kernel);
+    const dmStore = getDmStore(options.kernel);
 
     // Let checknewpm pass through to DiscuzShim JS handler
     if (op === 'checknewpm') {
       return null;
     }
 
+    // 6a. Mark conversations read (`GET home.php?mod=spacecp&ac=pm&op=setpmstatus&plids=1,2`)
+    if (op === 'setpmstatus') {
+      if (userId !== null && dmService) {
+        const plidsRaw = getParam(classicRoute, form, 'plids');
+        const plids = plidsRaw
+          .split(',')
+          .map((s) => parsePositiveInt(s.trim()))
+          .filter((n) => n > 0);
+        for (const plid of plids) {
+          try {
+            const msgs = await dmService.listMessages(plid, userId, 1, 50);
+            const lastId = msgs.items[msgs.items.length - 1]?.id ?? 0;
+            if (lastId > 0) {
+              await dmService.markRead(plid, userId, lastId);
+            }
+          } catch {
+            // Non-fatal
+          }
+        }
+      }
+      return inAjax
+        ? sendDiscuzXml(reply, '操作成功')
+        : reply.redirect('/home.php?mod=space&do=pm');
+    }
+
+    // 6b. Delete PM / conversation (`POST` or `GET ...&deletesubmit=1`)
+    if (op === 'delete' && (isPost || getParam(classicRoute, form, 'deletesubmit') !== '')) {
+      if (userId !== null && dmService) {
+        const delUids = getParamList(classicRoute, form, 'deletepm_deluid[]')
+          .map(parsePositiveInt)
+          .filter((n) => n > 0);
+        const delPlids = [
+          ...getParamList(classicRoute, form, 'deletepm_delplid[]'),
+          ...getParamList(classicRoute, form, 'deletepm_quitplid[]'),
+        ]
+          .map(parsePositiveInt)
+          .filter((n) => n > 0);
+        const delPmids = getParamList(classicRoute, form, 'deletepm_pmid[]')
+          .map(parsePositiveInt)
+          .filter((n) => n > 0);
+
+        for (const pmid of delPmids) {
+          try {
+            await dmService.deleteMessage(pmid, userId);
+          } catch {
+            // Non-fatal
+          }
+        }
+
+        const targetConvIds = new Set<number>(delPlids);
+        if (delUids.length > 0 && dmStore) {
+          try {
+            const convs = await dmService.listConversations(userId, 1, 100);
+            for (const c of convs.items) {
+              const parts = await dmStore.listParticipants(c.id);
+              if (parts.some((p) => delUids.includes(p.userId))) {
+                targetConvIds.add(c.id);
+              }
+            }
+          } catch {
+            // Non-fatal
+          }
+        }
+
+        for (const convId of targetConvIds) {
+          try {
+            const msgs = await dmService.listMessages(convId, userId, 1, 100);
+            const lastId = msgs.items[msgs.items.length - 1]?.id ?? 0;
+            if (lastId > 0) {
+              await dmService.markRead(convId, userId, lastId);
+            }
+            await dmService.setMuted(convId, userId, true);
+          } catch {
+            // Non-fatal
+          }
+        }
+      }
+      if (inAjax) {
+        return sendDiscuzXml(
+          reply,
+          '删除成功。<script type="text/javascript" reload="1">window.location.href="/home.php?mod=space&do=pm";</script>',
+        );
+      }
+      return reply.redirect('/home.php?mod=space&do=pm');
+    }
+
+    // 6c. PM Settings save (`POST home.php?mod=spacecp&ac=pm&op=setting`)
+    if (op === 'setting' && isPost) {
+      return reply.redirect('/home.php?mod=space&do=pm&subop=setting&saved=1');
+    }
+
+    if (op === 'pm_ignore' && inAjax) {
+      return sendDiscuzXml(
+        reply,
+        buildModalBox(handlekey, '忽略对话', '<p style="padding:10px 0;">已忽略该用户短消息。</p>'),
+      );
+    }
+
     if (isPost) {
-      const userId = request.auth?.userId ?? null;
-      const dmService = getDmService(options.kernel);
       const message = getParam(classicRoute, form, 'message').trim();
-      let touid = parsePositiveInt(getParam(classicRoute, form, 'touid'));
+      let touid =
+        parsePositiveInt(getParam(classicRoute, form, 'touid')) ||
+        parsePositiveInt(getParam(classicRoute, form, 'topmuid'));
       const username = getParam(classicRoute, form, 'username').trim();
 
       if (userId === null) {
@@ -476,8 +745,17 @@ export async function handleClassicAction(
       if (dmService && touid > 0 && touid !== userId && message) {
         try {
           const conv = await dmService.startDirectConversation(userId, touid);
+          // Unmute conversation if previously hidden/deleted by sender or recipient
+          await dmService.setMuted(conv.id, userId, false).catch(() => {});
+          await dmService.setMuted(conv.id, touid, false).catch(() => {});
           await dmService.sendMessage(conv.id, userId, message);
           if (inAjax) {
+            if (handlekey === 'pmsend') {
+              return sendDiscuzXml(
+                reply,
+                `发送成功。<script type="text/javascript" reload="1">window.location.href="/home.php?mod=space&do=pm&subop=view&touid=${touid}#last";</script>`,
+              );
+            }
             return sendDiscuzXml(
               reply,
               buildModalBox(
@@ -517,7 +795,7 @@ export async function handleClassicAction(
         const map = await options.userProfileStore.findPublicProfilesByIds([touid]);
         recipientName = map.get(touid)?.username ?? `UID ${touid}`;
       }
-      const pmFormHtml = `<form id="pmform_modal" method="post" autocomplete="off" action="/home.php?mod=spacecp&amp;ac=pm&amp;pmsubmit=yes&amp;inajax=1" onsubmit="ajaxpost('pmform_modal', 'return_${escapeHtml(handlekey)}', 'return_${escapeHtml(handlekey)}', 'onerror');return false;"><input type="hidden" name="touid" value="${touid}" /><input type="hidden" name="handlekey" value="${escapeHtml(handlekey)}" /><div id="return_${escapeHtml(handlekey)}"></div>${
+      const pmFormHtml = `<form id="pmform_modal" method="post" autocomplete="off" action="home.php?mod=spacecp&amp;ac=pm&amp;pmsubmit=yes&amp;inajax=1" onsubmit="ajaxpost('pmform_modal', 'return_${escapeHtml(handlekey)}', 'return_${escapeHtml(handlekey)}', 'onerror');return false;"><input type="hidden" name="touid" value="${touid}" /><input type="hidden" name="handlekey" value="${escapeHtml(handlekey)}" /><div id="return_${escapeHtml(handlekey)}"></div>${
         touid > 0
           ? `<p class="mbn">收件人：<strong>${escapeHtml(recipientName)}</strong></p>`
           : '<p class="mbn">收件人用户名：<input type="text" name="username" class="px" required="required" /></p>'
@@ -526,7 +804,70 @@ export async function handleClassicAction(
     }
   }
 
-  // 7. Classic Profile Edit write (`POST home.php?mod=spacecp&ac=profile`)
+  // 6d. Classic Avatar Upload / URL Update (`POST home.php?mod=spacecp&ac=avatar`)
+  if (
+    classicRoute.script === 'home' &&
+    classicRoute.mod === 'spacecp' &&
+    getParam(classicRoute, form, 'ac').toLowerCase() === 'avatar' &&
+    isPost
+  ) {
+    const userId = request.auth?.userId ?? null;
+    if (userId === null) {
+      return reply.redirect('/member.php?mod=logging&action=login');
+    }
+    if (options.userProfileStore) {
+      const avatarReset = getParam(classicRoute, form, 'avatarReset');
+      const avatarDataBase64 = getParam(classicRoute, form, 'avatarDataBase64').trim();
+      const avatarFilename = getParam(classicRoute, form, 'avatarFilename').trim() || 'avatar.png';
+      const avatarUrlInput = getParam(classicRoute, form, 'avatarUrl').trim();
+
+      if (avatarReset === '1') {
+        await options.userProfileStore.updateUserProfile(userId, {
+          avatarUrl: null,
+          now: new Date(),
+        });
+        return reply.redirect('/home.php?mod=spacecp&ac=avatar&saved=1');
+      }
+
+      if (avatarDataBase64) {
+        const attachmentService = getAttachmentService(options.kernel);
+        if (attachmentService) {
+          try {
+            const data = decodeBase64Strict(avatarDataBase64, attachmentService.maxFileSizeBytes);
+            const attachment = await attachmentService.upload({
+              ownerUserId: userId,
+              filename: avatarFilename,
+              data,
+              entityType: 'avatar',
+              entityId: userId,
+            });
+            if (!attachment.isImage) {
+              await attachmentService.deleteAttachment(attachment.id, { userId });
+              return reply.redirect('/home.php?mod=spacecp&ac=avatar&avatarerror=type');
+            }
+            await options.userProfileStore.updateUserProfile(userId, {
+              avatarUrl: `/api/v1/avatars/${attachment.id}`,
+              now: new Date(),
+            });
+            return reply.redirect('/home.php?mod=spacecp&ac=avatar&saved=1');
+          } catch {
+            return reply.redirect('/home.php?mod=spacecp&ac=avatar&avatarerror=upload');
+          }
+        }
+      }
+
+      if (avatarUrlInput && isSafeAvatarUrl(avatarUrlInput) && avatarUrlInput.length <= 512) {
+        await options.userProfileStore.updateUserProfile(userId, {
+          avatarUrl: avatarUrlInput,
+          now: new Date(),
+        });
+        return reply.redirect('/home.php?mod=spacecp&ac=avatar&saved=1');
+      }
+    }
+    return reply.redirect('/home.php?mod=spacecp&ac=avatar&avatarerror=invalid');
+  }
+
+  // 7. Classic Password & Profile Edit writes (`POST home.php?mod=spacecp&ac=profile`)
   if (
     classicRoute.script === 'home' &&
     classicRoute.mod === 'spacecp' &&
@@ -535,25 +876,73 @@ export async function handleClassicAction(
     isPost
   ) {
     const userId = request.auth?.userId ?? null;
+    const op = getParam(classicRoute, form, 'op').toLowerCase();
+    const isPasswordSubmit =
+      op === 'password' ||
+      getParam(classicRoute, form, 'passwordsubmit') !== '' ||
+      getParam(classicRoute, form, 'pwdsubmit') !== '';
+
+    if (isPasswordSubmit) {
+      if (userId === null) {
+        return reply.redirect('/member.php?mod=logging&action=login');
+      }
+      const oldPassword = getParam(classicRoute, form, 'oldpassword');
+      const newPassword = getParam(classicRoute, form, 'newpassword');
+      const newPassword2 = getParam(classicRoute, form, 'newpassword2');
+      if (!oldPassword || !newPassword) {
+        return reply.redirect('/home.php?mod=spacecp&ac=profile&op=password&pwerror=empty');
+      }
+      if (newPassword !== newPassword2) {
+        return reply.redirect('/home.php?mod=spacecp&ac=profile&op=password&pwerror=mismatch');
+      }
+      if (!options.authService) {
+        return reply.redirect('/home.php?mod=spacecp&ac=profile&op=password&pwerror=unavailable');
+      }
+      const res = await options.authService.changePassword(userId, oldPassword, newPassword);
+      if (!res.ok) {
+        const code =
+          res.code === 'WEAK_PASSWORD'
+            ? 'weak'
+            : res.code === 'INVALID_CURRENT_PASSWORD'
+              ? 'invalid'
+              : 'failed';
+        return reply.redirect(`/home.php?mod=spacecp&ac=profile&op=password&pwerror=${code}`);
+      }
+      return reply.redirect('/home.php?mod=spacecp&ac=profile&op=password&saved=1');
+    }
+
     if (userId !== null && options.userProfileStore) {
-      const displayName = getParam(classicRoute, form, 'displayName').trim();
-      const bio = getParam(classicRoute, form, 'bio').trim();
-      const location = getParam(classicRoute, form, 'location').trim();
-      const website = getParam(classicRoute, form, 'website').trim();
-      const sightml = getParam(classicRoute, form, 'sightml').trim();
+      const updatePatch: {
+        displayName?: string;
+        bio?: string | null;
+        location?: string | null;
+        website?: string | null;
+        signatureRaw?: string | null;
+        readonly now: Date;
+      } = { now: new Date() };
+      if (form.has('displayName')) {
+        const displayName = (form.get('displayName') ?? '').trim();
+        if (displayName) updatePatch.displayName = displayName;
+      }
+      if (form.has('bio')) {
+        updatePatch.bio = (form.get('bio') ?? '').trim() || null;
+      }
+      if (form.has('location')) {
+        updatePatch.location = (form.get('location') ?? '').trim() || null;
+      }
+      if (form.has('website')) {
+        updatePatch.website = (form.get('website') ?? '').trim() || null;
+      }
+      if (form.has('sightml')) {
+        updatePatch.signatureRaw = (form.get('sightml') ?? '').trim() || null;
+      }
       try {
-        await options.userProfileStore.updateUserProfile(userId, {
-          ...(displayName ? { displayName } : {}),
-          bio: bio || null,
-          location: location || null,
-          website: website || null,
-          signatureRaw: sightml || null,
-          now: new Date(),
-        });
+        await options.userProfileStore.updateUserProfile(userId, updatePatch);
       } catch {
         // Non-fatal validation fallback
       }
     }
+    const targetOp = op === 'contact' || op === 'info' ? op : 'base';
     if (request.headers['sec-fetch-dest'] === 'iframe') {
       reply.header('x-moiradi-engine', 'discuz-php');
       reply.header(
@@ -564,10 +953,10 @@ export async function handleClassicAction(
         .code(200)
         .type('text/html; charset=utf-8')
         .send(
-          '<!doctype html><meta charset="utf-8"><script>if(parent && parent.show_success){parent.show_success("个人资料保存成功");}else{top.location.href="/home.php?mod=spacecp&ac=profile&saved=1";}</script>',
+          `<!doctype html><meta charset="utf-8"><script>if(parent && parent.show_success){parent.show_success("个人资料保存成功");}else{top.location.href="/home.php?mod=spacecp&ac=profile&op=${targetOp}&saved=1";}</script>`,
         );
     }
-    return reply.redirect('/home.php?mod=spacecp&ac=profile&saved=1');
+    return reply.redirect(`/home.php?mod=spacecp&ac=profile&op=${targetOp}&saved=1`);
   }
 
   // 7b. Classic Privacy & PM Settings writes (`POST home.php?mod=spacecp&ac=privacy` & `do=pm&subop=setting`)

@@ -727,13 +727,53 @@ export async function buildClassicViewModel(input: {
   }
 
   if (classicRoute.script === 'member') {
+    const {
+      infloat: rawInfloat,
+      handlekey: rawHandlekey,
+      viewlostpw: rawViewLostPw,
+      loginerror: rawLoginError,
+    } = classicRoute.params;
+    const loginGet: Record<string, string> = {
+      ...(rawInfloat ? { infloat: rawInfloat } : {}),
+      ...(rawHandlekey ? { handlekey: rawHandlekey } : {}),
+      ...(rawViewLostPw !== undefined ? { viewlostpw: rawViewLostPw || '1' } : {}),
+    };
+    const loginErrorBanner =
+      rawLoginError === '1'
+        ? '<p class="alert_error" style="margin:8px 0;color:#c00;">用户名或密码错误，请重试。</p>'
+        : '';
+    const { setting: rawBaseSetting } = baseG;
+    const existingSetting =
+      typeof rawBaseSetting === 'object' && rawBaseSetting !== null
+        ? (rawBaseSetting as Record<string, unknown>)
+        : {};
+    const { pluginhooks: rawExistingHooks } = existingSetting;
+    const existingHooks =
+      typeof rawExistingHooks === 'object' && rawExistingHooks !== null
+        ? (rawExistingHooks as Record<string, unknown>)
+        : {};
     return {
       template: 'member/login',
       navtitle: '登录',
+      auth: '',
+      username: '',
+      invite: '',
       loginhash: 'L0001',
       seccodecheck: 0,
       secqaacheck: 0,
-      G: baseG,
+      secchecklogin2: 0,
+      questionexist: 0,
+      cookietimecheck: '',
+      GET: loginGet,
+      G: {
+        ...baseG,
+        setting: {
+          ...existingSetting,
+          ...(loginErrorBanner
+            ? { pluginhooks: { ...existingHooks, logging_top: loginErrorBanner } }
+            : {}),
+        },
+      },
     };
   }
 
@@ -742,10 +782,18 @@ export async function buildClassicViewModel(input: {
     const {
       srchtxt: rawSrchtxt,
       kw: rawKw,
+      q: rawQ,
       adv: rawAdv,
       page: rawSearchPage,
     } = classicRoute.params;
-    const srchtxt = (bodyParams.get('srchtxt') ?? rawSrchtxt ?? rawKw ?? '').trim();
+    const srchtxt = (
+      bodyParams.get('srchtxt') ??
+      bodyParams.get('q') ??
+      rawSrchtxt ??
+      rawKw ??
+      rawQ ??
+      ''
+    ).trim();
     const isAdv = rawAdv === 'yes' && !srchtxt;
     const page = Math.max(1, Number.parseInt(rawSearchPage ?? '1', 10) || 1);
 

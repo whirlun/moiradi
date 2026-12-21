@@ -95,6 +95,35 @@ function getFallbackGuestAuth(request: FastifyRequest): RequestAuthContext {
   };
 }
 
+function serializeRequestBodyForClassic(request: FastifyRequest): string | undefined {
+  if (typeof request.body === 'string') {
+    return request.body;
+  }
+  if (request.body === undefined || request.body === null) {
+    return undefined;
+  }
+  const contentType = String(request.headers['content-type'] ?? '').toLowerCase();
+  if (
+    typeof request.body === 'object' &&
+    (contentType === '' || contentType.includes('application/x-www-form-urlencoded'))
+  ) {
+    const sp = new URLSearchParams();
+    for (const [k, v] of Object.entries(request.body as Record<string, unknown>)) {
+      if (Array.isArray(v)) {
+        for (const item of v) {
+          if (typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean') {
+            sp.append(k, String(item));
+          }
+        }
+      } else if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+        sp.set(k, String(v));
+      }
+    }
+    return sp.toString();
+  }
+  return JSON.stringify(request.body);
+}
+
 const STRIPPED_PHP_HEADERS = new Set([
   'cookie',
   'authorization',
@@ -199,6 +228,7 @@ async function dispatchToPhpHost(
       .getRegisteredSlotNames()
       .filter((name) => name.startsWith('classic.diy.'))
       .map((name) => name.slice('classic.diy.'.length));
+    const classicRawBody = serializeRequestBodyForClassic(request);
     const [collected, builtViewModel] = await Promise.all([
       collectTsPluginHooksForClassic({
         resolveLegacySlotHtml: (slotName, viewer) =>
@@ -221,7 +251,7 @@ async function dispatchToPhpHost(
         classicRoute,
         kernel: options.kernel,
         auth,
-        ...(typeof request.body === 'string' ? { rawBody: request.body } : {}),
+        ...(classicRawBody !== undefined ? { rawBody: classicRawBody } : {}),
         ...(options.adminStore !== undefined ? { adminStore: options.adminStore } : {}),
         ...(options.userProfileStore !== undefined
           ? { userProfileStore: options.userProfileStore }
@@ -291,12 +321,7 @@ async function dispatchToPhpHost(
     };
   }
 
-  const rawBody =
-    typeof request.body === 'string'
-      ? request.body
-      : request.body !== undefined && request.body !== null
-        ? JSON.stringify(request.body)
-        : undefined;
+  const rawBody = serializeRequestBodyForClassic(request);
 
   const envelope = buildContextEnvelope({
     mode,
