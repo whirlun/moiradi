@@ -19,7 +19,7 @@ import {
 } from '@moiradi/plugin-php-compat';
 import { type RenderMode, negotiateAcceptLanguage } from '@moiradi/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { SESSION_COOKIE_NAME, parseCookieHeader } from './auth-routes.js';
+import { SESSION_COOKIE_NAME, parseCookieHeader, serializeSessionCookie } from './auth-routes.js';
 import { handleClassicAction } from './classic-actions.js';
 import { buildClassicViewModel } from './classic-viewmodel.js';
 
@@ -338,8 +338,47 @@ async function dispatchToPhpHost(
   });
 
   const bridgeRes = await options.phpHostClient.invoke(envelope);
+  let sessionLoginFailed = false;
+  let sessionLoginErrorMsg = '';
   const setCookieHeaders = await replayBridgeSideEffects(bridgeRes.sideEffects, {
     emitEvent: (name, payload) => options.kernel.emitEvent(name, payload),
+    onSessionLogin: async (req) => {
+      if (!options.authService) {
+        sessionLoginFailed = true;
+        sessionLoginErrorMsg = '当前环境未启用认证服务，无法切换账号。';
+        return null;
+      }
+      const loginRes = await options.authService.loginWithPassword({
+        identifier: req.username,
+        password: req.password,
+        ip: request.ip,
+        userAgent: String(request.headers['user-agent'] ?? ''),
+      });
+      if (!loginRes.ok) {
+        sessionLoginFailed = true;
+        sessionLoginErrorMsg = loginRes.message ?? '账号或密码验证失败，无法切换。';
+        return null;
+      }
+      const maxAgeSec =
+        req.cookietime > 0 ? Math.min(req.cookietime, 60 * 60 * 24 * 30) : 60 * 60 * 24 * 7;
+      return serializeSessionCookie(loginRes.rawToken, {
+        maxAgeSec,
+        secure: Boolean(options.isProduction),
+      });
+    },
+    onSessionLogout: async () => {
+      if (options.authService) {
+        const rawCookies = parseCookieHeader(request.headers.cookie);
+        const rawToken = Object.hasOwn(rawCookies, SESSION_COOKIE_NAME)
+          ? rawCookies[SESSION_COOKIE_NAME]
+          : undefined;
+        await options.authService.logout(rawToken);
+      }
+      return serializeSessionCookie('', {
+        maxAgeSec: 0,
+        secure: Boolean(options.isProduction),
+      });
+    },
     onCreditAdjustment: async (adj) => {
       try {
         const creditService = options.kernel.getService<{
@@ -469,6 +508,26 @@ async function dispatchToPhpHost(
     : [...setCookieHeaders];
   if (allCookies.length > 0) {
     reply.header('set-cookie', allCookies);
+  }
+
+  if (sessionLoginFailed) {
+    reply.removeHeader('location');
+    const safeErr = (sessionLoginErrorMsg || '账号或密码验证失败，无法切换。')
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&#39;');
+    if (classicRoute.isAjax) {
+      reply.header('content-type', 'text/xml; charset=utf-8');
+      return reply
+        .code(200)
+        .send(
+          `<?xml version="1.0" encoding="utf-8"?><root><![CDATA[<div class="f_c"><h3 class="flb"><em>切换失败</em><span><a href="javascript:;" class="flbc" onclick="hideWindow('myrepeat');" title="关闭">关闭</a></span></h3><div class="c altw"><div class="alert_error"><p>${safeErr}</p></div></div></div>]]></root>`,
+        );
+    }
+    reply.header('content-type', 'text/html; charset=utf-8');
+    return reply.code(401).send(`<div class="moiradi-legacy-message">${safeErr}</div>`);
   }
 
   if (!bridgeRes.ok && bridgeRes.body === undefined) {

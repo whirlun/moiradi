@@ -4,6 +4,7 @@ import {
   type BridgeDirectMessage,
   type BridgeMode,
   type BridgeNotification,
+  type BridgeSessionLogin,
   type BridgeSideEffects,
   type ContextEnvelope,
   DISCUZ_GUEST_GROUP_ID,
@@ -89,6 +90,14 @@ export interface SideEffectReplayHooks {
   readonly onNotification?: (notif: BridgeNotification) => void | Promise<void>;
   readonly onDirectMessage?: (dm: BridgeDirectMessage) => void | Promise<void>;
   readonly onAuditLog?: (entry: BridgeAuditLog) => void | Promise<void>;
+  /**
+   * Ring-0 credential verification & session cookie issuance for legacy Discuz!
+   * `function/member` (`userlogin` + `setloginstatus`) plugins. Must verify password
+   * cryptographically in Ring-0 before returning a `Set-Cookie` header string.
+   */
+  readonly onSessionLogin?: (req: BridgeSessionLogin) => Promise<string | null>;
+  /** Ring-0 session revocation (`clearcookies()`); may return a clearing `Set-Cookie` header. */
+  readonly onSessionLogout?: () => Promise<string | null>;
 }
 
 export async function replayBridgeSideEffects(
@@ -151,5 +160,18 @@ export async function replayBridgeSideEffects(
     parts.push('SameSite=Lax');
     setCookieHeaders.push(parts.join('; '));
   }
+
+  if (sideEffects.sessionLogin && hooks.onSessionLogin) {
+    const authCookie = await hooks.onSessionLogin(sideEffects.sessionLogin);
+    if (authCookie) {
+      setCookieHeaders.push(authCookie);
+    }
+  } else if (sideEffects.sessionLogout && hooks.onSessionLogout) {
+    const clearCookie = await hooks.onSessionLogout();
+    if (clearCookie) {
+      setCookieHeaders.push(clearCookie);
+    }
+  }
+
   return setCookieHeaders;
 }

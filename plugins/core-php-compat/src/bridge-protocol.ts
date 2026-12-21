@@ -103,6 +103,13 @@ export const BridgeAuditLogSchema = z.object({
 });
 export type BridgeAuditLog = z.infer<typeof BridgeAuditLogSchema>;
 
+export const BridgeSessionLoginSchema = z.object({
+  username: z.string().min(1).max(128),
+  password: z.string().min(1).max(256),
+  cookietime: z.number().int().nonnegative().default(0),
+});
+export type BridgeSessionLogin = z.infer<typeof BridgeSessionLoginSchema>;
+
 export const BridgeSideEffectsSchema = z.object({
   invalidateCaches: z.array(z.string()).default([]),
   events: z
@@ -118,6 +125,8 @@ export const BridgeSideEffectsSchema = z.object({
   notifications: z.array(BridgeNotificationSchema).default([]),
   directMessages: z.array(BridgeDirectMessageSchema).default([]),
   auditLogs: z.array(BridgeAuditLogSchema).default([]),
+  sessionLogin: BridgeSessionLoginSchema.optional(),
+  sessionLogout: z.boolean().optional(),
 });
 export type BridgeSideEffects = z.infer<typeof BridgeSideEffectsSchema>;
 

@@ -1,9 +1,12 @@
+import { MoiradiKernel, ThemeRegistry } from '@moiradi/kernel';
 import {
   type ContextEnvelope,
   PhpHostClient,
   type PhpHostTransport,
 } from '@moiradi/plugin-php-compat';
+import Fastify from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
+import { registerStranglerGateway } from './gateway-routes.js';
 import { createServer } from './index.js';
 
 function createMockPhpHost() {
@@ -239,6 +242,80 @@ describe('Strangler-Fig 3-Mode Gateway', () => {
       });
       expect(evilRes.statusCode).toBe(200);
       expect(mockPhp.captured[3]?.style.tplDir).toBeUndefined();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('verifies legacy PHP sessionLogin side effects via Ring-0 AuthService before minting mr_session', async () => {
+    const loginWithPassword = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, rawToken: 'ring0-alice-token' })
+      .mockResolvedValueOnce({ ok: false, message: 'Invalid credentials.' });
+
+    const app = Fastify({ logger: false });
+    const kernel = new MoiradiKernel();
+    const themeRegistry = new ThemeRegistry();
+    registerStranglerGateway(app, {
+      renderMode: 'hybrid',
+      kernel,
+      themeRegistry,
+      authService: { loginWithPassword } as never,
+      phpHostClient: new PhpHostClient({
+        socketPath: '/run/moiradi/php-host.sock',
+        secret: 'gateway-test-secret',
+        transport: async () => ({
+          statusCode: 200,
+          body: JSON.stringify({
+            ok: true,
+            status: 200,
+            contentType: 'text/xml; charset=utf-8',
+            headers: {},
+            body: '<?xml version="1.0" encoding="utf-8"?><root><![CDATA[switched]]></root>',
+            sideEffects: {
+              invalidateCaches: [],
+              events: [],
+              setCookies: [],
+              creditAdjustments: [],
+              notifications: [],
+              directMessages: [],
+              auditLogs: [],
+              sessionLogin: {
+                username: 'alice',
+                password: 'AlicePass123!',
+                cookietime: 2592000,
+              },
+            },
+          }),
+        }),
+      }),
+    });
+
+    try {
+      // Valid credentials -> Ring-0 verifies & issues mr_session cookie
+      const okRes = await app.inject({
+        method: 'GET',
+        url: '/plugin.php?id=myrepeats:switch&username=alice&inajax=1',
+      });
+      expect(okRes.statusCode).toBe(200);
+      expect(loginWithPassword).toHaveBeenCalledWith(
+        expect.objectContaining({ identifier: 'alice', password: 'AlicePass123!' }),
+      );
+      const cookies = okRes.headers['set-cookie'];
+      const list = Array.isArray(cookies) ? cookies : cookies ? [cookies] : [];
+      expect(list.some((c) => c.startsWith('mr_session=ring0-alice-token;'))).toBe(true);
+
+      // Invalid credentials -> Ring-0 blocks impersonation (no mr_session cookie + XML error)
+      const failRes = await app.inject({
+        method: 'GET',
+        url: '/plugin.php?id=myrepeats:switch&username=alice&inajax=1',
+      });
+      expect(failRes.statusCode).toBe(200);
+      expect(failRes.headers['content-type']).toContain('text/xml');
+      expect(failRes.body).toContain('Invalid credentials.');
+      const failCookies = failRes.headers['set-cookie'];
+      const failList = Array.isArray(failCookies) ? failCookies : failCookies ? [failCookies] : [];
+      expect(failList.some((c) => c.startsWith('mr_session='))).toBe(false);
     } finally {
       await app.close();
     }
