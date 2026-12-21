@@ -579,8 +579,8 @@ final class DB
         string $table,
         array $data,
         array|string $condition = '',
-        bool $unbuffered = false,
-        bool $lowPriority = false
+        mixed $unbuffered = false,
+        mixed $lowPriority = false
     ): int|bool {
         if ($data === []) {
             return false;
@@ -772,11 +772,26 @@ class discuz_table
     public function update(
         int|string|array $val,
         array $data,
-        bool $unbuffered = false,
-        bool $lowPriority = false
+        mixed $unbuffered = false,
+        mixed $lowPriority = false
     ): int|bool {
         if ($data === [] || $this->_pk === '') {
             return false;
+        }
+        // `common_member_status` is a read-only Ring-0 compatibility view; cosmetic presence
+        // timestamp bumps (`lastvisit`/`lastactivity`) are handled by Ring-0 AuthService.
+        if ($this->_table === 'common_member_status') {
+            $cosmeticCols = ['lastvisit' => true, 'lastactivity' => true, 'lastip' => true, 'port' => true, 'lastpost' => true, 'invisible' => true];
+            $allCosmetic = true;
+            foreach (array_keys($data) as $col) {
+                if (!isset($cosmeticCols[strtolower((string) $col)])) {
+                    $allCosmetic = false;
+                    break;
+                }
+            }
+            if ($allCosmetic) {
+                return 1;
+            }
         }
         $cond = is_array($val)
             ? ['where' => (string) DB::quote_field($this->_pk) . ' IN (%n)', 'arg' => [$val]]

@@ -114,6 +114,27 @@ header('Content-Type: application/json; charset=utf-8');
         if (!empty($GLOBALS['__MOIRADI_BRIDGE_EMITTED']) || empty($GLOBALS['__MOIRADI_IN_BUFFERED_PHP'])) {
             return;
         }
+        $lastErr = error_get_last();
+        $isFatal = is_array($lastErr) && in_array($lastErr['type'] ?? 0, [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR], true);
+        if ($isFatal) {
+            while (ob_get_level() > 0) {
+                @ob_end_clean();
+            }
+            http_response_code(500);
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode([
+                'ok' => false,
+                'status' => 500,
+                'contentType' => 'application/json; charset=utf-8',
+                'headers' => new stdClass(),
+                'sideEffects' => (new SideEffectCollector())->toArray(),
+                'error' => [
+                    'code' => 'LEGACY_PHP_FATAL',
+                    'message' => 'Internal legacy PHP fatal error.',
+                ],
+            ]);
+            return;
+        }
         $html = ob_get_level() > 0 ? (string) ob_get_clean() : '';
         $capturedHeaders = is_array($GLOBALS['__MOIRADI_RESPONSE_HEADERS'] ?? null)
             ? $GLOBALS['__MOIRADI_RESPONSE_HEADERS']

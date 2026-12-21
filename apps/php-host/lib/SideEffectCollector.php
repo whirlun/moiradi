@@ -29,6 +29,11 @@ final class SideEffectCollector
     /** @var list<array{actorUserId?: int|null, action: string, entityType: string, entityId: int, metadata: array<string, mixed>}> */
     private array $auditLogs = [];
 
+    /** @var array{username: string, password: string, cookietime: int}|null */
+    private ?array $sessionLogin = null;
+
+    private bool $sessionLogout = false;
+
     public function invalidateCache(string $cacheKey): void
     {
         if ($cacheKey !== '') {
@@ -166,22 +171,33 @@ final class SideEffectCollector
         ];
     }
 
+    public function sessionLogin(string $username, string $password, int $cookietime = 0): void
+    {
+        if (trim($username) === '' || $password === '') {
+            return;
+        }
+        $this->sessionLogout = false;
+        $this->sessionLogin = [
+            'username' => trim($username),
+            'password' => $password,
+            'cookietime' => max(0, $cookietime),
+        ];
+    }
+
+    public function sessionLogout(): void
+    {
+        $this->sessionLogin = null;
+        $this->sessionLogout = true;
+    }
+
     /**
      * Returns an array matching BridgeSideEffectsSchema in TS.
      *
-     * @return array{
-     *   invalidateCaches: list<string>,
-     *   events: list<array{name: string, payload: array<string, mixed>}>,
-     *   setCookies: list<array{name: string, value: string, maxAge?: int, httpOnly?: bool, path?: string}>,
-     *   creditAdjustments: list<array{userId: int, currencyCode: string, delta: int, operation: string, reason?: string}>,
-     *   notifications: list<array{userId: int, type: string, title: string, body?: string, linkUrl?: string, actorUserId?: int|null}>,
-     *   directMessages: list<array{fromUserId: int, toUserId: int, body: string, subject?: string}>,
-     *   auditLogs: list<array{actorUserId?: int|null, action: string, entityType: string, entityId: int, metadata: array<string, mixed>}>
-     * }
+     * @return array<string, mixed>
      */
     public function toArray(): array
     {
-        return [
+        $out = [
             'invalidateCaches' => array_keys($this->invalidateCaches),
             'events' => $this->events,
             'setCookies' => $this->setCookies,
@@ -190,5 +206,12 @@ final class SideEffectCollector
             'directMessages' => $this->directMessages,
             'auditLogs' => $this->auditLogs,
         ];
+        if ($this->sessionLogin !== null) {
+            $out['sessionLogin'] = $this->sessionLogin;
+        }
+        if ($this->sessionLogout) {
+            $out['sessionLogout'] = true;
+        }
+        return $out;
     }
 }

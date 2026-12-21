@@ -1039,6 +1039,39 @@ XML);
         assert(str_contains($compiledOptHelpers, $wrapped), 'Expected optional-library helper wrapped as ' . $wrapped);
     }
     assert(moiradi_rssforumperm([]) === true && moiradi_getreplybg('') === '' && moiradi_allowverify() === false && moiradi_ckfollow(1) === false, 'Expected moiradi_* template wrappers to return safe defaults');
+
+    // Generalized `libfile('function/member')` shim: userlogin() + setloginstatus() emits Ring-0 `sessionLogin` side effect,
+    // and AJAX showmessage() returns valid Discuz! XML `<root><![CDATA[...]]></root>` (stripping Location header).
+    assert(str_ends_with(libfile('function/member'), '/libfile_member.php'), 'Expected libfile(function/member) to resolve to libfile_member.php');
+    file_put_contents($plugRoot . '/source/plugin/demo_checkin/switch_test.inc.php', <<<'PHP'
+<?php
+require_once libfile('function/member');
+loaducenter();
+$perm = logincheck('alice');
+$res = userlogin('alice', 'AlicePass123!', '', '', 'username', '127.0.0.1');
+if ($res['status'] > 0) {
+    setloginstatus($res['member'], 2592000);
+    C::t('common_member_status')->update($_G['uid'], ['lastvisit' => TIMESTAMP], 'UNBUFFERED');
+    showmessage('demo_checkin:hello', '/forum.php', ['name' => $_G['username']], ['locationtime' => 2]);
+}
+PHP);
+    $plugPdo->exec('DROP TABLE IF EXISTS pre_common_member');
+    $plugPdo->exec('CREATE TABLE pre_common_member (uid INTEGER PRIMARY KEY, username TEXT, groupid INTEGER, adminid INTEGER)');
+    $plugPdo->exec('CREATE TABLE IF NOT EXISTS pre_common_member_status (uid INTEGER PRIMARY KEY, lastvisit INTEGER)');
+    $plugPdo->exec("INSERT OR REPLACE INTO pre_common_member (uid, username, groupid, adminid) VALUES (2, 'alice', 4, 0)");
+    $plugPdo->exec('INSERT OR REPLACE INTO pre_common_member_status (uid, lastvisit) VALUES (2, 0)');
+    $switchCollector = new SideEffectCollector();
+    $switchRes = DiscuzShim::dispatch('run-plugin', [
+        'auth' => ['userId' => 1, 'username' => 'admin', 'primaryRoleId' => 1, 'adminRole' => 1, 'formhash' => 'a1b2c3d4', 'sessionId' => 's1', 'clientIp' => '127.0.0.1'],
+        'request' => ['method' => 'GET', 'url' => '/plugin.php?id=demo_checkin:switch_test&inajax=1', 'script' => 'plugin', 'mod' => 'index', 'query' => ['id' => 'demo_checkin:switch_test', 'inajax' => '1'], 'headers' => [], 'cookies' => []],
+        'style' => ['styleId' => 1, 'isMobile' => false, 'isAjax' => true],
+    ], $switchCollector, $plugRoot);
+    assert($switchRes['ok'] === true && $switchRes['status'] === 200, 'Expected 200 from AJAX switch_test');
+    assert(str_contains((string) $switchRes['contentType'], 'text/xml'), 'Expected text/xml contentType for AJAX showmessage');
+    assert(str_contains((string) $switchRes['body'], '<root><![CDATA[') && str_contains((string) $switchRes['body'], '你好 alice'), 'Expected Discuz XML body with interpolated target username, got: ' . (string) ($switchRes['body'] ?? ''));
+    assert(!isset(((array) $switchRes['headers'])['location']), 'Expected Location header stripped on AJAX showmessage XML');
+    assert(($switchRes['sideEffects']['sessionLogin']['username'] ?? '') === 'alice' && ($switchRes['sideEffects']['sessionLogin']['password'] ?? '') === 'AlicePass123!', 'Expected sessionLogin side effect emitted for Ring-0 verification');
+    assert(!defined('IN_MOBILE'), 'Expected IN_MOBILE to stay undefined on desktop requests');
 } finally {
     DB::init(null, 'pre_');
     $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($plugRoot, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);

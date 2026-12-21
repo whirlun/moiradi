@@ -400,8 +400,8 @@ final class DiscuzShim
         if (!defined('IS_ROBOT')) {
             define('IS_ROBOT', false);
         }
-        if (!defined('IN_MOBILE')) {
-            define('IN_MOBILE', ($G['mobile'] ?? '') !== '');
+        if (!defined('IN_MOBILE') && ($G['mobile'] ?? '') !== '') {
+            define('IN_MOBILE', (string) $G['mobile']);
         }
 
         if (!in_array($script, self::ALLOWED_SCRIPTS, true)) {
@@ -796,15 +796,38 @@ final class DiscuzShim
             }
             $isAjax = (int) ($G['inajax'] ?? 0) === 1;
             if ($isAjax) {
+                // Discuz! `ajax.js` / `showWindow()` requires valid XML `<root><![CDATA[...]]></root>`
+                // with HTTP 200 (never a raw 302 Location header or JSON, which causes `内部错误，无法显示此内容`).
+                $ajaxHeaders = [];
+                foreach ($capturedHeaders as $hk => $hv) {
+                    if (strtolower((string) $hk) !== 'location') {
+                        $ajaxHeaders[$hk] = $hv;
+                    }
+                }
+                $handlekey = preg_replace('/[^a-zA-Z0-9_-]/', '', (string) ($_GET['handlekey'] ?? 'message')) ?: 'message';
+                $escapedMsg = htmlspecialchars($renderedMsg, ENT_QUOTES, 'UTF-8');
+                $redirectScript = '';
+                $forwardLink = '';
+                if ($msg->urlForward !== '') {
+                    $safeFwd = moiradi_sanitize_redirect_url($msg->urlForward) ?? '';
+                    if ($safeFwd !== '') {
+                        $delayMs = max(500, min(5000, ((int) ($msg->extraparam['locationtime'] ?? 2)) * 1000));
+                        $redirectScript = '<script type="text/javascript" reload="1">setTimeout(function(){window.location.href=' . json_encode($safeFwd, JSON_UNESCAPED_SLASHES) . ';}, ' . $delayMs . ');</script>';
+                        $forwardLink = '<p class="alert_btnleft"><a href="' . htmlspecialchars($safeFwd, ENT_QUOTES, 'UTF-8') . '">如果您的浏览器没有自动跳转，请点击此链接</a></p>';
+                    }
+                }
+                $alertClass = $msg->urlForward !== '' ? 'alert_right' : 'alert_info';
+                $xmlInner = '<div class="f_c"><h3 class="flb"><em id="return_' . $handlekey . '">提示信息</em>'
+                    . '<span><a href="javascript:;" class="flbc" onclick="hideWindow(\'' . $handlekey . '\');" title="关闭">关闭</a></span></h3>'
+                    . '<div class="c altw"><div class="' . $alertClass . '"><p>' . $escapedMsg . '</p>' . $forwardLink . '</div></div></div>'
+                    . $redirectScript;
+                $safeCdata = str_replace(']]>', ']]]]><![CDATA[>', $xmlInner);
                 return [
-                    'ok' => $status < 400,
-                    'status' => $status,
-                    'contentType' => 'application/json; charset=utf-8',
-                    'headers' => $capturedHeaders !== [] ? $capturedHeaders : new stdClass(),
-                    'body' => json_encode([
-                        'message' => $renderedMsg,
-                        'urlForward' => $msg->urlForward,
-                    ]),
+                    'ok' => true,
+                    'status' => 200,
+                    'contentType' => 'text/xml; charset=utf-8',
+                    'headers' => $ajaxHeaders !== [] ? $ajaxHeaders : new stdClass(),
+                    'body' => '<?xml version="1.0" encoding="utf-8"?><root><![CDATA[' . $safeCdata . ']]></root>',
                     'sideEffects' => $collector->toArray(),
                 ];
             }

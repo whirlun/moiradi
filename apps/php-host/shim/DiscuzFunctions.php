@@ -433,6 +433,9 @@ if (!function_exists('libfile')) {
         if ($folder === '' && ($libname === 'function/cache' || $libname === 'function/plugin')) {
             return __DIR__ . '/libfile_noop.php';
         }
+        if ($folder === '' && $libname === 'function/member') {
+            return __DIR__ . '/libfile_member.php';
+        }
         $legacyRoot = (string) ($GLOBALS['__MOIRADI_LEGACY_ROOT'] ?? getenv('MOIRADI_LEGACY_ROOT') ?: '');
         $realRoot = $legacyRoot !== '' ? realpath($legacyRoot) : false;
         if ($realRoot === false) {
